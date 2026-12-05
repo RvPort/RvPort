@@ -81,6 +81,12 @@ class MigrationStatusWriterDbTests {
                         +"from report_review_items where report_id=? and original_snapshot->'evidence'->>'scannerFindingId'=?",report,fid1.toString()).get(0);
                 assertThat(reset.get("state")).isEqualTo("NOT_MIGRATED");
                 assertThat(reset.get("run")).isEqualTo(failedRun.toString());
+                // id::text 通道：按条目主键（覆写后的投影身份）回写同样命中
+                UUID itemId=db.fetchOne("select id from report_review_items where report_id=? "
+                        +"and original_snapshot->'evidence'->>'scannerFindingId'=?",report,fid2.toString()).get("id",UUID.class);
+                UUID anotherRun=UUID.randomUUID();
+                assertThat(writer.writeStatuses(report,anotherRun,List.of(
+                        new MigrationStatusWriter.StatusEntry(itemId.toString(),"MIGRATED")))).isEqualTo(1);
 
         // 运行报告绑定反查与条目读取的真实 SQL（未知运行 → 空）
         var repository=new AiMigrationRepository(db,mapper);

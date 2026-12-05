@@ -175,11 +175,16 @@ public class MigrationRollbackService {
         for(var item:runs.reportItemsFor(runs.reportIdOf(run.id()).orElseThrow())) {
             var original=item.get("originalSnapshot") instanceof Map<?,?> value?value:Map.of();
             var evidence=original.get("evidence") instanceof Map<?,?> value?value:Map.of();
-            Object scanner=evidence.get("scannerFindingId");if(scanner==null || !projected.contains(scanner.toString()))continue;
+            // 双身份匹配：legacy 运行 projected=stable id；新运行 projected=条目 UUID（evidence 里是 stable id，不命中）
+            String stable=Objects.toString(evidence.get("scannerFindingId"),null);
+            String entryId=Objects.toString(original.get("id"),null);
+            String matchId=stable!=null && projected.contains(stable)?stable
+                    :entryId!=null && projected.contains(entryId)?entryId:null;
+            if(matchId==null)continue;
             String file=Objects.toString(original.get("filePath"),Objects.toString(item.get("relativePath"),""));
             String relative=rollbackPath(file);
             // 部分回滚后的旧 DONE 不能冒充已验证，发生差异的条目重新待处理。
-            result.add(new MigrationStatusWriter.StatusEntry(scanner.toString(),relative==null || changed.contains("source/"+relative)?"MIGRATION_PENDING":"NOT_MIGRATED"));
+            result.add(new MigrationStatusWriter.StatusEntry(matchId,relative==null || changed.contains("source/"+relative)?"MIGRATION_PENDING":"NOT_MIGRATED"));
         }
         return result;
     }

@@ -57,7 +57,7 @@ class AiMigrationControllerTests {
     }
 
     @Test
-    void 创建端点委托服务返回任务() {
+    void createsEndpointDelegatesToServiceAndReturnsTask() {
         ApiResponse<TaskResponse> response = controller.create(principal, project, new AiMigrationRequest(null), request);
         assertThat(response.data().type()).isEqualTo("AI_MIGRATION");
         verify(service).create(org.mockito.ArgumentMatchers.eq(project), org.mockito.ArgumentMatchers.any(),
@@ -65,7 +65,7 @@ class AiMigrationControllerTests {
     }
 
     @Test
-    void 列表与详情端点委托服务() {
+    void listsAndDetailsEndpointsDelegateToService() {
         ApiResponse<PageResponse<AiMigrationResponse>> list = controller.list(principal, project, 0, 20, request);
         assertThat(list.data().items()).isEmpty();
 
@@ -76,7 +76,7 @@ class AiMigrationControllerTests {
     }
 
     @Test
-    void 下载端点返回附件响应() {
+    void downloadEndpointReturnsAttachmentResponse() {
         var resource = new org.springframework.core.io.ByteArrayResource("+line".getBytes());
         when(service.downloadArtifact(org.mockito.ArgumentMatchers.eq(runId),
                 org.mockito.ArgumentMatchers.eq(AiMigrationService.ArtifactKind.DIFF),
@@ -93,7 +93,7 @@ class AiMigrationControllerTests {
     }
 
     @Test
-    void 产物内容端点委托服务并回传文本() {
+    void artifactContentEndpointDelegatesToServiceAndReturnsText() {
         when(service.artifactContent(runId, AiMigrationService.ArtifactKind.DIFF, actor, false))
                 .thenReturn(new AiMigrationService.ArtifactContent("diff", "migration-diff.patch", "+line", false));
 
@@ -104,21 +104,21 @@ class AiMigrationControllerTests {
     }
 
     @Test
-    void 产物内容端点拒绝未知产物类型() {
+    void artifactContentEndpointRejectsUnknownArtifactKind() {
         assertThatThrownBy(() -> controller.artifactContent(principal, runId, "nope", request))
                 .isInstanceOf(cn.rvport.backend.common.error.ApiException.class)
                 .extracting("code").isEqualTo("AI_MIGRATION_ARTIFACT_KIND_INVALID");
     }
 
     @Test
-    void 下载端点拒绝未知产物类型() {
+    void downloadEndpointRejectsUnknownArtifactKind() {
         assertThatThrownBy(() -> controller.downloadArtifact(principal, runId, "nope", request))
                 .isInstanceOf(cn.rvport.backend.common.error.ApiException.class)
                 .extracting("code").isEqualTo("AI_MIGRATION_ARTIFACT_KIND_INVALID");
     }
 
     @Test
-    void 历史三端点委托历史服务() {
+    void historyEndpointsDelegateToHistoryService() {
         when(historyService.history(runId, actor, false)).thenReturn(List.of());
         when(historyService.repoFile(org.mockito.ArgumentMatchers.eq(runId),
                 org.mockito.ArgumentMatchers.eq("source/src/a.c"), org.mockito.ArgumentMatchers.isNull(),

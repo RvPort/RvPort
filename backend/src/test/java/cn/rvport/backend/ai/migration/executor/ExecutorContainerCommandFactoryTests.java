@@ -16,7 +16,7 @@ class ExecutorContainerCommandFactoryTests {
     private static final String SKILL_DIR = "/root/.pi/agent/skills";
 
     @Test
-    void run命令包含全部契约要素() {
+    void runCommandIncludesAllContractElements() {
         Map<String, String> env = new LinkedHashMap<>();
         env.put("API_KEY", "secret-value");
         env.put("MODEL", "demo-model");
@@ -45,7 +45,7 @@ class ExecutorContainerCommandFactoryTests {
     }
 
     @Test
-    void 迁移技能随镜像内置因而不挂载任何技能卷() {
+    void mountsNoSkillVolumeForBundledSkills() {
         // 技能不再经 named volume 装载：命令里不得出现技能目录的 bind mount，
         // 否则会用卷里的（可能过期的）技能盖住镜像内置的技能。
         Map<String, String> env = Map.of("K", "v");
@@ -65,7 +65,7 @@ class ExecutorContainerCommandFactoryTests {
     }
 
     @Test
-    void 代理键全部显式置空() {
+    void explicitlyClearsAllProxyKeys() {
         List<String> command = ExecutorContainerCommandFactory.runCommand(
                 "img", "c1", Path.of("/w"), Map.of(), null);
         String joined = String.join(" ", command);
@@ -75,7 +75,7 @@ class ExecutorContainerCommandFactoryTests {
     }
 
     @Test
-    void kill与remove命令形态() {
+    void buildsKillAndRemoveCommandsInExpectedShape() {
         assertThat(ExecutorContainerCommandFactory.killCommand("c1"))
                 .containsExactly("docker", "kill", "c1");
         assertThat(ExecutorContainerCommandFactory.removeCommand("c1"))
@@ -83,7 +83,7 @@ class ExecutorContainerCommandFactoryTests {
     }
 
     @Test
-    void 默认配置兜底与非法值防御() {
+    void fallsBackToDefaultsAndDefendsAgainstInvalidValues() {
         var props = new ExecutorContainerProperties(null, null);
         assertThat(props.image()).isEqualTo("rvport-ai-executor:local");
         assertThat(props.dockerTimeout()).isEqualTo(Duration.ofHours(2));
@@ -101,7 +101,7 @@ class ExecutorContainerCommandFactoryTests {
     }
 
     @Test
-    void null值环境变量与代理变量分支() {
+    void branchesOnNullEnvValueAndProxyVariables() {
         Map<String, String> env = new LinkedHashMap<>();
         env.put("EMPTY_VAL", null);
         List<String> command = ExecutorContainerCommandFactory.runCommand(
@@ -112,7 +112,7 @@ class ExecutorContainerCommandFactoryTests {
     }
 
     @Test
-    void 结果语义() {
+    void treatsOnlyExitZeroWithoutTimeoutAsSucceeded() {
         var ok = new ExecutorContainerResult(0, false, "o", "e", "o\ne");
         assertThat(ok.succeeded()).isTrue();
         var fail = new ExecutorContainerResult(1, false, "", "", "");

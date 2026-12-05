@@ -116,7 +116,10 @@ public class AiMigrationRuntimeService {
             // 兼容路径：旧运行（无报告输入键）按既有 findings 直读；新运行不落此分支
             findings = kbScanRepository.listAllFindingViews(input.scanRunId());
         }
-        AiMigrationProjector.Projection projection = AiMigrationProjector.project(input.scanRunId(), findings);
+        // 报告路径：一比一投影（人工复核为唯一过滤器）；legacy 无报告路径保持旧规则
+        AiMigrationProjector.Projection projection = reportItems != null
+                ? AiMigrationProjector.projectReportEntries(input.scanRunId(), findings)
+                : AiMigrationProjector.project(input.scanRunId(), findings);
         if (projection.suggestionClass().isEmpty()) {
             throw new TaskExecutionException(TaskErrorCode.AI_MIGRATION_NO_ENTRIES,
                     "当前报告没有可迁移条目 / No projectable entries", null);

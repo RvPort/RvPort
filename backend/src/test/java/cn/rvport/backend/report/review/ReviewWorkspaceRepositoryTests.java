@@ -39,7 +39,7 @@ class ReviewWorkspaceRepositoryTests {
                     .containsKey("originalSnapshot").doesNotContainKeys("displayEvidence", "displayEvidenceOrigin"));
             assertThat(db.lastExecution().sql()).doesNotContain("manifest", "display_evidence");
             enqueue(db, Map.of("total", 3L)); assertThat(repo.migrationItemCount(report)).isEqualTo(3);
-            assertThat(db.lastExecution().sql()).contains("origin='SCANNER'", "jsonb_typeof", "btrim").doesNotContain("manifest", "review_state");
+            assertThat(db.lastExecution().sql()).contains("review_state<>'EXCLUDED'").doesNotContain("origin='SCANNER'", "jsonb_typeof", "btrim").doesNotContain("manifest", "display_evidence");
             enqueue(db, Map.of("total", 0L)); assertThat(repo.migrationItemCount(report)).isZero();
             db.verifyComplete();
         }
@@ -219,8 +219,10 @@ class ReviewWorkspaceRepositoryTests {
             var sql=db.lastExecution().sql();
             // 轻量查询：只读 items 表，不触 manifest/display_evidence
             assertThat(sql).doesNotContain("manifest","display_evidence","report_review_runs");
-            // 复刻投影资格规则：SCANNER 需 findingId；MANUAL 需路径；test_asset/非 uncertain actionable=false/inactive/info 非 actionable 跳过
-            assertThat(sql).contains("origin='SCANNER'","origin='MANUAL'","scannerFindingId","test_asset","actionable","conclusionStatus","relative_path");
+            // 塌缩后的资格规则：唯一过滤是人工 EXCLUDED（一比一投影，spec §5）
+            assertThat(sql).contains("review_state<>'EXCLUDED'");
+            assertThat(sql).doesNotContain("test_asset","actionable","conclusionStatus","merge_key",
+                    "scannerFindingId","origin='SCANNER'","origin='MANUAL'");
             assertThat(db.lastExecution().bindings()).containsExactly(report);
             db.verifyComplete();
         }

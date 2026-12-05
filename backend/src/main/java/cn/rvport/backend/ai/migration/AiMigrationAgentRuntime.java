@@ -437,19 +437,118 @@ public class AiMigrationAgentRuntime {
         }
         // 迁移技能随执行器镜像内置，无需在宿主侧克隆或挂载技能卷。
         Path promptFile = workspace.resolve(".prompt.txt");
+        // 防御：历史失败可能在此路径残留 docker 自动创建的同名目录（bind mount 源自动建目录），
+        // writeString 对目录会抛 IOException → pi 收不到 prompt 静默失败。删除目录让文件写入成功。
+        if (Files.isDirectory(promptFile)) {
+            try {
+                try (var walk = java.nio.file.Files.walk(promptFile)) {
+                    walk.sorted(java.util.Comparator.reverseOrder()).forEach(p2 -> p2.toFile().delete());
+                }
+            } catch (IOException cleanupFailure) {
+                throw new IOException("AI_MIGRATION_PROMPT_DIR_CONFLICT " + promptFile, cleanupFailure);
+            }
+        }
         Files.writeString(promptFile, containerPrompt(), StandardCharsets.UTF_8);
         Map<String, String> environment = new LinkedHashMap<>();
         environment.put("API_KEY", config.model().apiKey());
         environment.put("MODEL", config.model().model());
         environment.put("BASE_URL", config.model().baseUrl());
-        cn.rvport.backend.ai.migration.executor.ExecutorContainerResult result = executorContainers.executeAttempt(
-                taskId, workspace, hostWorkspace(workspace), environment,
-                cn.rvport.backend.ai.migration.executor.ExecutorContainerService.CancellationToken.none(),
-                // 用户取消任务时由任务框架先终止执行器容器，再中断 worker 线程；
-                // 只中断线程不会结束 docker run 子进程，容器会带着模型密钥继续运行。
-                killContainer -> context.registerCancellableResource(killContainer::run),context.attemptId());
+        // 方案③：实时行聚合器——执行器输出逐行批量写入任务日志（三窗口实时跟随），
+        // 同时全量落盘到运行仓库 output/（方案②不变，该目录在 .gitignore，不进迁移 diff）
+        BatchedTaskLogSink liveSink = new BatchedTaskLogSink(context);
+        // 方案④：lineSink 收到的是 pi --mode json 的 ndjson 事件行，
+        // 先经 PiEventStreamParser 转为用户可读行（token delta / 工具动作行）再进批量聚合器
+        java.util.function.Consumer<String> userFacingSink = jsonLine -> {
+            PiEventStreamParser.Parsed parsed = PiEventStreamParser.parse(jsonLine);
+            if (parsed == null) {
+                liveSink.accept(jsonLine); // 非 ndjson 行（旧协议文本/DONE-FAIL 行）原样透传
+            } else {
+                parsed.lines().forEach(liveSink::accept);
+            }
+        };
+        cn.rvport.backend.ai.migration.executor.ExecutorContainerResult result;
+        try {
+            result = executorContainers.executeAttempt(
+                    taskId, workspace, hostWorkspace(workspace), environment,
+                    cn.rvport.backend.ai.migration.executor.ExecutorContainerService.CancellationToken.none(),
+                    // 用户取消任务时由任务框架先终止执行器容器，再中断 worker 线程；
+                    // 只中断线程不会结束 docker run 子进程，容器会带着模型密钥继续运行。
+                    killContainer -> context.registerCancellableResource(killContainer::run), context.attemptId(),
+                    workspace.resolve("output").resolve("executor.log"),
+                    userFacingSink);
+        } finally {
+            liveSink.flush(); // 取消/超时/异常路径同样保证残余行落库
+        }
+        // 方案①（退化）：正文由实时流承载，终态仅写一行统计避免重复
+        logExecutorOutcomeToTask(context, result);
         return new cn.rvport.backend.codexprovider.CodexProcessResult(
                 result.exitCode(), result.timedOut(), result.stdout(), result.stderr(), result.mergedOutput());
+    }
+
+    /**
+     * 方案③：执行器输出的实时批量聚合器。
+     * 攒满 {@link #FLUSH_LINES} 行或距上次落库超过 {@link #FLUSH_INTERVAL_MS} 毫秒即
+     * 以对应流类型写入任务日志（三窗口通过 log-content/log-increments 立即可见）；
+     * {@link #flush()} 供容器结束/取消/异常路径清空残余。写入失败（任务日志通道异常）
+     * 按失败流处理：缓存丢弃并告警，不中断执行器主流程。
+     */
+    static final class BatchedTaskLogSink implements java.util.function.Consumer<String> {
+        static final int FLUSH_LINES = 20;
+        static final long FLUSH_INTERVAL_MS = 800;
+        private final TaskExecutionContext context;
+        private final StringBuilder stdoutBuffer = new StringBuilder();
+        private final StringBuilder stderrBuffer = new StringBuilder();
+        private int bufferedLines;
+        private long lastFlushAt = System.currentTimeMillis();
+
+        BatchedTaskLogSink(TaskExecutionContext context) {
+            this.context = context;
+        }
+
+        @Override
+        public void accept(String line) {
+            if (line == null || line.isBlank()) return;
+            if (line.startsWith("[STDERR]")) {
+                stderrBuffer.append(line).append('\n');
+            } else {
+                stdoutBuffer.append(line).append('\n');
+            }
+            bufferedLines++;
+            long now = System.currentTimeMillis();
+            if (bufferedLines >= FLUSH_LINES || now - lastFlushAt >= FLUSH_INTERVAL_MS) {
+                flush();
+            }
+        }
+
+        /** 残余行落库；仅在缓冲非空时写入。调用点：容器终态/取消/异常的 finally。 */
+        void flush() {
+            if (stdoutBuffer.length() > 0) {
+                context.log(cn.rvport.backend.task.TaskLogType.STDOUT, stdoutBuffer.toString());
+                stdoutBuffer.setLength(0);
+            }
+            if (stderrBuffer.length() > 0) {
+                context.log(cn.rvport.backend.task.TaskLogType.STDERR, stderrBuffer.toString());
+                stderrBuffer.setLength(0);
+            }
+            bufferedLines = 0;
+            lastFlushAt = System.currentTimeMillis();
+        }
+    }
+
+    /**
+     * 方案①（退化形态）：正文由实时流（BatchedTaskLogSink）承载，终态仅写一行统计——
+     * 输出全空时跳过（实时流同样没有内容，避免噪声行）。
+     */
+    static void logExecutorOutcomeToTask(TaskExecutionContext context,
+            cn.rvport.backend.ai.migration.executor.ExecutorContainerResult result) {
+        String stdout = result.stdout() == null ? "" : result.stdout();
+        String stderr = result.stderr() == null ? "" : result.stderr();
+        if (stdout.isBlank() && stderr.isBlank()) {
+            return;
+        }
+        context.log(cn.rvport.backend.task.TaskLogType.STDOUT, "[执行器输出] exit=" + result.exitCode()
+                + " timedOut=" + result.timedOut() + " stdoutChars=" + stdout.length()
+                + " stderrChars=" + stderr.length());
     }
 
     /**

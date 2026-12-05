@@ -95,7 +95,7 @@ class AiMigrationAgentRuntimeTests {
     }
 
     @Test
-    void 同文件多条目幂等物化() throws Exception {
+    void materializesIdempotentlyForMultipleEntriesInSameFile() throws Exception {
         Files.createDirectories(sourceRoot.resolve("src"));
         Files.writeString(sourceRoot.resolve("src/shared.h"), "#define A 1\n");
         FindingView first = finding("finding:s1", "src/shared.h", "intrinsic_call");
@@ -117,13 +117,13 @@ class AiMigrationAgentRuntimeTests {
     }
 
     @Test
-    void null投影拒绝() {
+    void rejectsNullProjection() {
         assertThatThrownBy(() -> service.run(null, sourceRoot, selection, context))
                 .isInstanceOf(IOException.class).hasMessage("AI_MIGRATION_NO_ENTRIES");
     }
 
     @Test
-    void 空白文件条目跳过物化不中断() throws Exception {
+    void skipsBlankFileEntriesWithoutInterruptingMaterialization() throws Exception {
         FindingView blankFile = new FindingView(UUID.randomUUID(), project, UUID.randomUUID(), UUID.randomUUID(),
                 "rule", "category", "high", "标题", "原因", "  ", 1, 1, "sym",
                 Map.of("scannerFindingId", "finding:blank", "factKind", "macros", "actionable", true),
@@ -150,7 +150,7 @@ class AiMigrationAgentRuntimeTests {
     }
 
     @Test
-    void 空条目集合直接拒绝不触碰模型() {
+    void rejectsEmptyEntriesSetWithoutTouchingModel() {
         assertThatThrownBy(() -> service.run(
                 new AiMigrationProjector.Projection("/app/source", 0, 0, List.of(), List.of(),
                         AiMigrationProjector.SCHEMA_VERSION, UUID.randomUUID()),
@@ -160,7 +160,7 @@ class AiMigrationAgentRuntimeTests {
     }
 
     @Test
-    void 完整执行链组装workspace校验结果并产出diff() throws Exception {
+    void assemblesWorkspaceValidatesResultsAndProducesDiffThroughFullChain() throws Exception {
         Files.createDirectories(sourceRoot.resolve("src"));
         Files.writeString(sourceRoot.resolve("src/a.c"), "#include <immintrin.h>\n_mm256_add_epi32(a, b);\n");
         Files.writeString(sourceRoot.resolve("src/b.h"), "#ifdef HAVE_SSE2\nint pad;\n#endif\n");
@@ -197,7 +197,7 @@ class AiMigrationAgentRuntimeTests {
     }
 
     @Test
-    void 大补丁重复生成时内容始终完整() throws Exception {
+    void keepsLargePatchContentIntactAcrossRepeatedGenerations() throws Exception {
         // 回归：diff 退出后若仍 destroyForcibly，会以小概率扰动仍在读取 stdout 的线程
         // （JDK 25 实测约 3%），读取线程拿到残缺内容；若再把 IO 异常吞掉，就会返回残缺/空的补丁
         // 而运行记为成功。让每一行都发生变化以保证补丁本身很大，并重复多次覆盖该竞态。
@@ -254,7 +254,7 @@ class AiMigrationAgentRuntimeTests {
     }
 
     @Test
-    void 基准被代理覆盖时拒绝而非产出空补丁() throws Exception {
+    void rejectsInsteadOfProducingEmptyPatchWhenAgentOverwritesBaseline() throws Exception {
         // 回归：baseline/ 是补丁的比对基准。agent 把它覆盖成与 source 相同，
         // 真实改动会从补丁里消失而运行仍记为成功。
         prepareSource();
@@ -275,7 +275,7 @@ class AiMigrationAgentRuntimeTests {
     }
 
     @Test
-    void 基准新增或删除文件同样被识别() throws Exception {
+    void detectsBaselineAddedOrDeletedFilesAsWell() throws Exception {
         prepareSource();
         when(adapter.run(any())).thenAnswer(invocation -> {
             AgentRuntimeExecutionRequest request = invocation.getArgument(0);
@@ -288,7 +288,7 @@ class AiMigrationAgentRuntimeTests {
     }
 
     @Test
-    void 迁移结果里的符号链接被拒绝且不进入补丁() throws Exception {
+    void rejectsSymlinksInMigrationResultAndKeepsThemOutOfPatch() throws Exception {
         // 回归：diff 运行在 worker 容器内，跟随 source/ 里的符号链接会把 worker 可读的
         // 任意文件内容写进补丁（其他项目源码等）。物化阶段已拒绝链接，source/ 里的链接
         // 只可能来自 agent，因此直接判失败。
@@ -311,7 +311,7 @@ class AiMigrationAgentRuntimeTests {
     }
 
     @Test
-    void 子目录内的符号链接同样被拒绝() throws Exception {
+    void rejectsSymlinksInsideSubdirectoriesAsWell() throws Exception {
         prepareSource();
         when(adapter.run(any())).thenAnswer(invocation -> {
             AgentRuntimeExecutionRequest request = invocation.getArgument(0);
@@ -326,7 +326,7 @@ class AiMigrationAgentRuntimeTests {
     }
 
     @Test
-    void 正常改动不产生符号链接时补丁照常生成() throws Exception {
+    void generatesPatchNormallyWhenChangesProduceNoSymlinks() throws Exception {
         // 对照：拒绝符号链接不得误伤普通迁移结果。
         prepareSource();
         when(adapter.run(any())).thenAnswer(invocation -> {
@@ -342,7 +342,7 @@ class AiMigrationAgentRuntimeTests {
     }
 
     @Test
-    void 符号链接过多时日志只列前若干条但仍然拒绝() throws Exception {
+    void truncatesSymlinkDiagnosticsInLogButStillRejectsWhenTooMany() throws Exception {
         prepareSource();
         Path target = Files.writeString(sourceRoot.resolve("target.c"), "int x;\n");
         when(adapter.run(any())).thenAnswer(invocation -> {
@@ -360,7 +360,7 @@ class AiMigrationAgentRuntimeTests {
     }
 
     @Test
-    void 目录树指纹对增删改与类型替换敏感且与遍历顺序无关() throws Exception {
+    void treeDigestSensesAddDeleteModifyAndTypeSwapRegardlessOfTraversalOrder() throws Exception {
         Path root = Files.createDirectories(sourceRoot.resolve("tree"));
         Files.createDirectories(root.resolve("d"));
         Files.writeString(root.resolve("d/a.c"), "one\n");
@@ -389,7 +389,7 @@ class AiMigrationAgentRuntimeTests {
     }
 
     @Test
-    void 源文件缺失计入missingFiles不中断() throws Exception {
+    void countsAbsentSourceFilesIntoMissingFilesWithoutInterruptingRun() throws Exception {
         when(adapter.run(any())).thenAnswer(invocation -> {
             AgentRuntimeExecutionRequest request = invocation.getArgument(0);
             var manifest = json.readTree(Files.readString(request.workspace().resolve("input/manifest.json")));
@@ -412,7 +412,7 @@ class AiMigrationAgentRuntimeTests {
     }
 
     @Test
-    void 路径逃逸拒绝() throws Exception {
+    void rejectsPathEscape() throws Exception {
         FindingView dotFile = finding("finding:a", ".", "intrinsic_call");
         var dotProjection = AiMigrationProjector.project(UUID.randomUUID(), List.of(dotFile));
         assertThatThrownBy(() -> service.run(dotProjection, sourceRoot, selection, context))
@@ -427,7 +427,7 @@ class AiMigrationAgentRuntimeTests {
     }
 
     @Test
-    void 超时拒绝() throws Exception {
+    void rejectsAgentTimeout() throws Exception {
         Files.createDirectories(sourceRoot.resolve("src"));
         Files.writeString(sourceRoot.resolve("src/a.c"), "x");
         Files.writeString(sourceRoot.resolve("src/b.h"), "y");
@@ -437,7 +437,7 @@ class AiMigrationAgentRuntimeTests {
     }
 
     @Test
-    void 非零退出码拒绝() throws Exception {
+    void rejectsNonZeroExitCode() throws Exception {
         Files.createDirectories(sourceRoot.resolve("src"));
         Files.writeString(sourceRoot.resolve("src/a.c"), "x");
         Files.writeString(sourceRoot.resolve("src/b.h"), "y");
@@ -447,7 +447,7 @@ class AiMigrationAgentRuntimeTests {
     }
 
     @Test
-    void 篡改输入拒绝() throws Exception {
+    void rejectsTamperedInput() throws Exception {
         Files.createDirectories(sourceRoot.resolve("src"));
         Files.writeString(sourceRoot.resolve("src/a.c"), "x");
         Files.writeString(sourceRoot.resolve("src/b.h"), "y");
@@ -462,7 +462,7 @@ class AiMigrationAgentRuntimeTests {
     }
 
     @Test
-    void 全部未知条目的输出拒绝() throws Exception {
+    void rejectsOutputWithAllUnknownEntries() throws Exception {
         Files.createDirectories(sourceRoot.resolve("src"));
         Files.writeString(sourceRoot.resolve("src/a.c"), "x");
         Files.writeString(sourceRoot.resolve("src/b.h"), "y");
@@ -477,7 +477,7 @@ class AiMigrationAgentRuntimeTests {
     }
 
     @Test
-    void 输出文件缺失拒绝() throws Exception {
+    void rejectsMissingOutputFile() throws Exception {
         Files.createDirectories(sourceRoot.resolve("src"));
         when(adapter.run(any())).thenAnswer(invocation -> new CodexProcessResult(0, false, "DONE", ""));
         assertThatThrownBy(() -> service.run(projection(), sourceRoot, selection, context))
@@ -485,7 +485,7 @@ class AiMigrationAgentRuntimeTests {
     }
 
     @Test
-    void 模型选择缺失拒绝与静态工具边界() throws Exception {
+    void rejectsMissingModelSelectionAndCoversStaticUtilityBoundaries() throws Exception {
         assertThatThrownBy(() -> service.resolveExecution(null, actor, project))
                 .isInstanceOf(Exception.class);
         var tmp = java.nio.file.Files.createTempDirectory("agent-runtime-statics");
@@ -507,7 +507,7 @@ class AiMigrationAgentRuntimeTests {
     }
 
     @Test
-    void 全量物化让非条目文件进入工作区() throws Exception {
+    void materializesAllNonEntryFilesIntoWorkspace() throws Exception {
         prepareSource();
         Files.writeString(sourceRoot.resolve("Makefile"), "all:\n\ttrue\n");
         AtomicReference<Path> captured = new AtomicReference<>();
@@ -528,7 +528,7 @@ class AiMigrationAgentRuntimeTests {
     }
 
     @Test
-    void 非条目文件改动仅告警不阻断() throws Exception {
+    void warnsButDoesNotBlockOnNonEntryFileChanges() throws Exception {
         prepareSource();
         when(adapter.run(any())).thenAnswer(invocation -> {
             var request = invocation.getArgument(0, AgentRuntimeExecutionRequest.class);
@@ -545,7 +545,7 @@ class AiMigrationAgentRuntimeTests {
     }
 
     @Test
-    void 模型连接信息缺失在起容器前快速失败() throws Exception {
+    void failsFastBeforeStartingContainerWhenModelConnectionInfoMissing() throws Exception {
         prepareSource();
         // Base URL 缺失：不触达 adapter（不起容器/子进程），以业务错误码快速失败
         var blank = new AgentModelRuntimeConfig(new AgentRuntimesRecord(), new ModelProfilesRecord(),
@@ -570,6 +570,15 @@ class AiMigrationAgentRuntimeTests {
                 new CodexProviderResolvedConfig(true, "opencode", CodexProviderType.OPENAI_COMPATIBLE,
                         "http://mock.invalid", " ", CodexProviderWireApi.CHAT, "k", 10, 1800));
         when(models.resolveExecution(actor, project, profileId, runtimeId)).thenReturn(noModel);
+        assertThatThrownBy(() -> service.run(projection(), sourceRoot, selection, context))
+                .isInstanceOf(java.io.IOException.class)
+                .hasMessageContaining("AI_MIGRATION_MODEL_NOT_CONFIGURED");
+        verify(adapter, never()).run(any());
+        // 字段为 null（而非空白）：isBlank 的 null 分支同样快速失败
+        var nullFields = new AgentModelRuntimeConfig(new AgentRuntimesRecord(), new ModelProfilesRecord(),
+                new CodexProviderResolvedConfig(true, "opencode", CodexProviderType.OPENAI_COMPATIBLE,
+                        null, "fixture", CodexProviderWireApi.CHAT, null, 10, 1800));
+        when(models.resolveExecution(actor, project, profileId, runtimeId)).thenReturn(nullFields);
         assertThatThrownBy(() -> service.run(projection(), sourceRoot, selection, context))
                 .isInstanceOf(java.io.IOException.class)
                 .hasMessageContaining("AI_MIGRATION_MODEL_NOT_CONFIGURED");

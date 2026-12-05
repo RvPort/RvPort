@@ -8,20 +8,20 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * 报告条目 → 迁移投影的输入适配（change add-migration-report-loop 任务 1.1）。
+ * 报告条目 → 迁移投影的输入适配（change add-migration-report-loop 任务 1.1；一比一投影改造 2026-12-03）。
  *
  * <p>迁移输入源从 KB 扫描 findings 切换为当前评估报告的全部条目。报告条目经
  * {@code ReviewWorkspaceRepository.items(reportId)} 读出为 {@code Map}（camelCase 键），
- * 本适配器将其还原为投影器消费的 {@link FindingView} 形态——身份经
- * {@code originalSnapshot.evidence.scannerFindingId} 对齐（双轨同源，投影合同零改动）。
+ * 本适配器将其还原为投影器消费的 {@link FindingView} 形态。
  *
- * <p>语义（spec：迁移输入必须取自当前评估报告的全部条目）：
+ * <p>语义（spec：人工复核是唯一过滤器，一比一投影）：
  * <ul>
- *   <li>全部 SCANNER 条目投影，MUST NOT 以 reviewState（TO_FIX 与否）过滤；</li>
- *   <li>MANUAL 条目也参与迁移：以条目自身 UUID 合成 scannerFindingId（回写匹配键），
- *       agent 按人工描述执行迁移，结果回写到同一 MANUAL 条目；</li>
+ *   <li>{@code review_state='EXCLUDED'}（人工明确排除）是唯一业务过滤；</li>
+ *   <li>其余全部条目（SCANNER 与 MANUAL、含 TO_FIX/无路径）一比一放行；</li>
+ *   <li>全部条目以自身 UUID 为唯一身份：无条件覆写 {@code evidence.scannerFindingId = 条目 id}
+ *       （回写匹配键），并注入 {@code evidence.sourceType} 供投影器 uncertain 标记；</li>
  *   <li>report_review_items.id 即条目身份——适配层保证每条产出的
- *       evidence.scannerFindingId 非空，供 MigrationStatusWriter 回写定位。</li>
+ *       evidence.scannerFindingId 非空（脏数据缺失时投影器回退确定性键），供 MigrationStatusWriter 回写定位。</li>
  * </ul>
  */
 final class AiMigrationReportItems {
@@ -38,35 +38,34 @@ final class AiMigrationReportItems {
         List<String> skipped = new ArrayList<>();
         for (Map<String, Object> item : reportItems) {
             String origin = text(item.get("origin"));
+            // 人工复核是唯一过滤器（spec §3）：EXCLUDED = 人工明确排除，不进迁移；
+            // PENDING_REVIEW/TO_FIX 在报告确认门禁下不复存在（confirm 要求 pendingReviewCount==0）。
+            if ("EXCLUDED".equals(text(item.get("reviewState")))) {
+                skipped.add(text(item.get("title")));
+                continue;
+            }
             Map<String, Object> original = map(item.get("originalSnapshot"));
             Map<String, Object> evidence = map(original.get("evidence"));
             // 条目自身 UUID（report_review_items.id）：所有条目类型的唯一身份与回写匹配键
             String itemId = text(item.get("id"));
-
+            if (!"MANUAL".equals(origin) && !"SCANNER".equals(origin)) {
+                skipped.add(text(item.get("title")));
+                continue;
+            }
+            // 无条件覆写 scannerFindingId := 条目 UUID（不能 putIfAbsent：快照工厂按 DB UUID 去重，
+            // 两条共享 stable id 会产出重复条目 id，被结果校验以重复 id 拒掉整个运行）。
+            // 覆写只发生在内存对象，DB 快照中的 stable id 原样保留可追溯。
+            Map<String, Object> synthEvidence = new LinkedHashMap<>(evidence);
+            synthEvidence.put("scannerFindingId", itemId);
+            synthEvidence.put("sourceType", text(item.get("sourceType")));
             if ("MANUAL".equals(origin)) {
-                // ── 人工条目：以条目 UUID 合成 scannerFindingId，与 SCANNER 条目同流程迁移 ──
                 String filePath = text(original.get("filePath")) != null
                         ? text(original.get("filePath"))
                         : text(item.get("relativePath"));
-                if (filePath == null || filePath.isBlank()) {
-                    skipped.add(text(item.get("title")));
-                    continue;
-                }
-                // 合成 evidence：注入 scannerFindingId = 条目 UUID（回写匹配键）
-                Map<String, Object> synthEvidence = new LinkedHashMap<>(evidence);
-                synthEvidence.putIfAbsent("scannerFindingId", itemId);
                 synthEvidence.putIfAbsent("factKind", "manual");
-                findings.add(toManualFinding(item, original, Map.copyOf(synthEvidence), filePath));
-            } else if ("SCANNER".equals(origin)) {
-                // ── 扫描条目：走既有逻辑（上游的 instanceof 空白校验形态） ──
-                if (!(evidence.get("scannerFindingId") instanceof String scannerId) || scannerId.isBlank()) {
-                    // SCANNER 条目必带 scannerFindingId（快照工厂契约）；防御性跳过
-                    skipped.add(text(item.get("title")));
-                    continue;
-                }
-                findings.add(toFinding(item, original, evidence));
+                findings.add(toManualFinding(item, original, copyOf(synthEvidence), filePath));
             } else {
-                skipped.add(text(item.get("title")));
+                findings.add(toFinding(item, original, copyOf(synthEvidence)));
             }
         }
         return new Adapted(List.copyOf(findings), List.copyOf(skipped));
@@ -120,7 +119,7 @@ final class AiMigrationReportItems {
                 null,
                 evidence,
                 text(original.get("suggestion")),
-                itemId.toString(),
+                itemId == null ? null : itemId.toString(),
                 "OPEN",
                 null);
     }
@@ -135,6 +134,15 @@ final class AiMigrationReportItems {
 
     private static UUID uuid(Object value) {
         return value == null ? null : UUID.fromString(value.toString());
+    }
+
+    /** evidence 复制为不可变 Map；null 值（脏数据覆写路径）转 HashMap 以容忍。 */
+    private static Map<String, Object> copyOf(Map<String, Object> evidence) {
+        try {
+            return Map.copyOf(evidence);
+        } catch (NullPointerException ex) {
+            return java.util.Collections.unmodifiableMap(new java.util.HashMap<>(evidence));
+        }
     }
 
     private static Map<String, Object> map(Object value) {

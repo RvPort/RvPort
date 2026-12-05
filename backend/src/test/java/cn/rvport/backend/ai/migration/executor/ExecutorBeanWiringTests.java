@@ -24,7 +24,7 @@ class ExecutorBeanWiringTests {
             .withUserConfiguration(ExecutorContainerService.class);
 
     @Test
-    void 执行器服务可被容器装配() {
+    void executorContainerServiceIsWiredInApplicationContext() {
         runner.run(context -> {
             assertThat(context).hasNotFailed();
             assertThat(context).hasSingleBean(ExecutorContainerService.class);
@@ -32,7 +32,7 @@ class ExecutorBeanWiringTests {
     }
 
     @Test
-    void 执行器服务读取统一配置且不依赖技能卷配置() {
+    void executorContainerServiceResolvesUnifiedPropertiesWithoutSkillConfig() {
         new ApplicationContextRunner()
                 .withBean(AiMigrationExecutorProperties.class, () -> new AiMigrationExecutorProperties(
                         "container", "my-img:1", null, null, null, null, null, null, null, "/w", "/hw"))

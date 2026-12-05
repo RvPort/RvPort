@@ -157,31 +157,37 @@ class MigrationStatusWritebackTests {
 
     private void stubSuccessfulAgent() throws Exception {
         // 桩以 run(projection, sourceRoot, ...) 的参数为准（argument 0 是 projection）；
-        // 回写测试不需要真实 workspace，直接返回既有结果形态。
+        // 回写测试不需要真实 workspace，从投影参数派生 id（身份已是条目 UUID）。
         when(agentRuntime.run(any(), any(), any(), any(), any())).thenAnswer(invocation -> {
-            var result = cn.rvport.backend.ai.migration.AiMigrationResultValidator.validate(
-                    List.of("finding:a", "finding:b"),
-                    mapper.readTree(mapper.writeValueAsString(Map.of("entries", List.of(
-                            Map.of("id", "finding:a", "status", "DONE"),
-                            Map.of("id", "finding:b", "status", "NO_WORK_NEEDED"))))));
+            var projection = (AiMigrationProjector.Projection) invocation.getArgument(0);
+            var ids = projection.suggestionClass().stream().map(AiMigrationProjector.Item::id).toList();
+            var entries = new java.util.ArrayList<Map<String, Object>>();
+            for (int n = 0; n < ids.size(); n++) {
+                entries.add(Map.of("id", ids.get(n), "status", n == 0 ? "DONE" : "NO_WORK_NEEDED"));
+            }
+            var result = cn.rvport.backend.ai.migration.AiMigrationResultValidator.validate(ids,
+                    mapper.readTree(mapper.writeValueAsString(Map.of("entries", entries))));
             return new cn.rvport.backend.ai.migration.AiMigrationAgentRuntime.Executed(result, new byte[0],
                     new byte[0], new byte[0]);
         });
     }
 
     @Test
-    void 成功运行逐条目状态回写() throws Exception {
+    void writesPerEntryStatusesOnSuccessfulRun() throws Exception {
         stubReportItems();
         stubSuccessfulAgent();
         service.migrate(input(true), context);
-        verify(statusWriter).writeStatuses(eq(reportId), eq(runId), eq(List.of(
-                new MigrationStatusWriter.StatusEntry("finding:a", "MIGRATED"),
-                new MigrationStatusWriter.StatusEntry("finding:b", "MIGRATION_NO_WORK"))));
+        @SuppressWarnings("unchecked") var captor = org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(statusWriter).writeStatuses(eq(reportId), eq(runId), captor.capture());
+        assertThat(captor.getValue()).hasSize(2);
+        // 首条 DONE → MIGRATED，其余 NO_WORK_NEEDED（id 为条目 UUID，从投影派生）
+        assertThat(captor.getValue()).extracting("state")
+                .containsExactly("MIGRATED", "MIGRATION_NO_WORK");
         verify(statusWriter, never()).writeFailed(any(), any(), anyList());
     }
 
     @Test
-    void 失败运行整批置失败状态() throws Exception {
+    void marksWholeBatchFailedOnFailedRun() throws Exception {
         stubReportItems();
         when(agentRuntime.run(any(), any(), any(), any(), any()))
                 .thenThrow(new java.io.IOException("AI_MIGRATION_AGENT_FAILED"));
@@ -190,12 +196,13 @@ class MigrationStatusWritebackTests {
         } catch (cn.rvport.backend.task.TaskExecutionException expected) {
             // 翻译后的 AGENT_FAILED
         }
-        verify(statusWriter).writeFailed(eq(reportId), eq(runId),
-                eq(List.of("finding:a", "finding:b")));
+        @SuppressWarnings("unchecked") var captor = org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(statusWriter).writeFailed(eq(reportId), eq(runId), captor.capture());
+        assertThat(captor.getValue()).hasSize(2);
     }
 
     @Test
-    void 回写异常不阻塞终态() throws Exception {
+    void toleratesWritebackExceptionWithoutBlockingTerminalState() throws Exception {
         stubReportItems();
         stubSuccessfulAgent();
         when(statusWriter.writeStatuses(any(), any(), anyList()))
@@ -207,7 +214,7 @@ class MigrationStatusWritebackTests {
     }
 
     @Test
-    void 兼容路径不回写() throws Exception {
+    void skipsStatusWritebackForLegacyRunWithoutReportInput() throws Exception {
         // 旧运行：无 reportId → 直读 findings、不回写
         when(kbScanRepository.listAllFindingViews(any())).thenReturn(List.of(
                 findingOf("finding:a", 1), findingOf("finding:b", 5)));
@@ -215,6 +222,84 @@ class MigrationStatusWritebackTests {
         service.migrate(input(false), context);
         verify(statusWriter, never()).writeStatuses(any(), any(), anyList());
         verify(statusWriter, never()).writeFailed(any(), any(), anyList());
+    }
+
+    @Test
+    void projectsAllReportEntriesIncludingEvidenceFilteredKinds() throws Exception {
+        stubReportItems();
+        // 在既有两条 stub 之外，追加 test_asset 条目（旧 skipped() 规则会丢弃它）
+        var extra = new java.util.LinkedHashMap<String, Object>();
+        extra.put("filePath", "tests/t.c");
+        extra.put("lineStart", 9);
+        extra.put("lineEnd", 9);
+        extra.put("severity", "low");
+        extra.put("ruleId", "rule");
+        extra.put("category", "cat");
+        extra.put("title", "测试资产");
+        extra.put("description", "d");
+        extra.put("suggestion", "s");
+        extra.put("fingerprint", "fp");
+        extra.put("status", "DETECTED");
+        extra.put("evidence", Map.of("scannerFindingId", "finding:t",
+                "factKind", "test_asset", "actionable", true));
+        var extraItem = new java.util.LinkedHashMap<String, Object>();
+        extraItem.put("origin", "SCANNER");
+        extraItem.put("sourceType", "KB_FINDING");
+        extraItem.put("sourceRefId", UUID.randomUUID().toString());
+        extraItem.put("id", UUID.randomUUID().toString());
+        extraItem.put("relativePath", "tests/t.c");
+        extraItem.put("startLine", 9);
+        extraItem.put("endLine", 9);
+        extraItem.put("projectId", project.toString());
+        extraItem.put("originalSnapshot", extra);
+        var existing = new java.util.ArrayList<Map<String, Object>>();
+        when(reportSource.requireUnchanged(any(), eq(reportId), any())).thenAnswer(inv -> {
+            if (existing.isEmpty()) existing.addAll(inv.getArgument(2) == null ? List.of() : List.of());
+            return null;
+        });
+        // 直接覆盖 stub：既有两条 + test_asset 一条
+        var reportItems = new java.util.ArrayList<Map<String, Object>>();
+        reportItems.add(scannerEntry("src/a.c", 1, "finding:a"));
+        reportItems.add(scannerEntry("src/a.c", 5, "finding:b"));
+        reportItems.add(extraItem);
+        when(reportSource.requireUnchanged(any(), eq(reportId), any()))
+                .thenReturn(new AiMigrationReportSource.ReportItems(reportId, "ctx-hash", reportItems));
+
+        stubSuccessfulAgent();
+        service.migrate(input(true), context);
+
+        @SuppressWarnings("unchecked") var captor = org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(statusWriter).writeStatuses(eq(reportId), eq(runId), captor.capture());
+        // test_asset 条目不再被投影器丢弃：3 条全量回写（条目 UUID 身份）
+        assertThat(captor.getValue()).hasSize(3);
+    }
+
+    private Map<String, Object> scannerEntry(String filePath, int line, String scannerId) {
+        var original = new java.util.LinkedHashMap<String, Object>();
+        original.put("filePath", filePath);
+        original.put("lineStart", line);
+        original.put("lineEnd", line);
+        original.put("severity", "high");
+        original.put("ruleId", "rule");
+        original.put("category", "cat");
+        original.put("title", "t");
+        original.put("description", "d");
+        original.put("suggestion", "s");
+        original.put("fingerprint", "fp");
+        original.put("status", "DETECTED");
+        original.put("evidence", new java.util.LinkedHashMap<>(Map.of(
+                "scannerFindingId", scannerId, "factKind", "macro_invocation", "actionable", true)));
+        var entry = new java.util.LinkedHashMap<String, Object>();
+        entry.put("origin", "SCANNER");
+        entry.put("sourceType", "KB_FINDING");
+        entry.put("sourceRefId", UUID.randomUUID().toString());
+        entry.put("id", UUID.randomUUID().toString());
+        entry.put("relativePath", filePath);
+        entry.put("startLine", line);
+        entry.put("endLine", line);
+        entry.put("projectId", project.toString());
+        entry.put("originalSnapshot", original);
+        return entry;
     }
 
     private cn.rvport.backend.kb.FindingView findingOf(String scannerId, int line) {

@@ -30,6 +30,9 @@ import java.util.UUID;
  * findings 主键每运行全删重插、fingerprint 公式含 runId，两者跨运行均不稳定，禁止作为条目身份。
  *
  * <p>{@code missing_class} 一期不投影（设计基线 § 待定项），固定输出空数组以保持协议形状稳定。
+ *
+ * <p>入口双轨：报告路径经 {@link #projectReportEntries} 一比一投影（人工复核为唯一过滤器，
+ * 无证据过滤与合并）；{@link #project} 仅服务 legacy 无报告输入路径，保留既有 skipped() 过滤与合并规则。
  */
 public final class AiMigrationProjector {
 
@@ -169,6 +172,24 @@ public final class AiMigrationProjector {
         return project(scanRunId, findings, null);
     }
 
+    /** 报告条目一比一投影（人工复核为唯一过滤器，spec §4）：无 skipped() 过滤、无合并。 */
+    public static Projection projectReportEntries(UUID scanRunId, List<FindingView> findings) {
+        return projectReportEntries(scanRunId, findings, null);
+    }
+
+    /**
+     * 每条 finding 恰好产生一个条目；条目 id 即 evidence.scannerFindingId（适配层已无条件
+     * 覆写为 report_review_items.id，唯一且非空；脏数据缺失时 toItem 的 sha256 回退兜底）。
+     */
+    public static Projection projectReportEntries(UUID scanRunId, List<FindingView> findings, Path sourceRoot) {
+        List<Item> items = new ArrayList<>();
+        for (FindingView finding : findings) {
+            items.add(toItem(finding, sourceRoot));
+        }
+        return new Projection(normalizeRoot(sourceRoot), items.size(), 0, items, List.of(), SCHEMA_VERSION,
+                scanRunId);
+    }
+
     public static Projection project(UUID scanRunId, List<FindingView> findings, Path sourceRoot) {
         Map<String, Item> items = new LinkedHashMap<>();
         Map<String, List<UUID>> findingIds = new LinkedHashMap<>();
@@ -198,7 +219,7 @@ public final class AiMigrationProjector {
         }
         if (Boolean.FALSE.equals(boolValue(evidence.get("actionable")))) {
             // 仅当属于 x86 专有引用且确未参与编译时放行，标记为 uncertain 交给技能做必要性分析
-            return !uncertain(finding);
+            return !uncertainByFindingType(finding);
         }
         if ("inactive".equals(textValue(evidence.get("conclusionStatus")))) {
             return true;
@@ -206,7 +227,19 @@ public final class AiMigrationProjector {
         return "info".equals(finding.severity()) && !Boolean.TRUE.equals(boolValue(evidence.get("actionable")));
     }
 
+    /** 条目级 uncertain 标记（一比一路径）：非 KB 来源 OR x86 白名单类型判定。 */
     static boolean uncertain(FindingView finding) {
+        Map<String, Object> evidence = finding.evidence() == null ? Map.of() : finding.evidence();
+        // 非 KB 来源（依赖/内存序/专项分析）无 x86 代码改动语义，标 uncertain 引导技能做必要性分析（spec §4）
+        String sourceType = textValue(evidence.get("sourceType"));
+        if (sourceType != null && !"KB_FINDING".equals(sourceType)) {
+            return true;
+        }
+        return uncertainByFindingType(finding);
+    }
+
+    /** legacy uncertain 判定：仅 x86 白名单类型（skipped() 过滤语义依赖此边界，不得混入来源判定）。 */
+    private static boolean uncertainByFindingType(FindingView finding) {
         Map<String, Object> evidence = finding.evidence() == null ? Map.of() : finding.evidence();
         Object findingType = evidence.get("findingType");
         if (findingType == null || !UNCERTAIN_FINDING_TYPES.contains(findingType.toString())) {

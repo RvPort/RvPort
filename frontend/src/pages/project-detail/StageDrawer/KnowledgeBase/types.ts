@@ -15,7 +15,7 @@ export interface FindingFilters {
 }
 
 export const initialScanConfig: ProjectKnowledgeBaseScanConfig = {
-  language: ['C/C++'],
+  language: ['C/C++', 'rust', 'go', 'java', 'python', 'asm'],
   sourceArch: 'x86',
   scope: './',
   excludedDirectoryNames: 'build,node_modules,.git,target,__pycache__',

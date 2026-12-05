@@ -282,12 +282,11 @@ public class ReviewWorkspaceRepository {
                 """,reportId).map(this::mapProjection);
     }
 
+    /** 创建 >0 门：非 EXCLUDED 条目数（人工复核为唯一过滤器，spec §5）。 */
     public long migrationItemCount(UUID reportId) {
         return dsl.fetchOne("""
                 select count(*) as total from report_review_items
-                where report_id=? and origin='SCANNER'
-                  and jsonb_typeof(original_snapshot->'evidence'->'scannerFindingId')='string'
-                  and length(btrim(original_snapshot->'evidence'->>'scannerFindingId'))>0
+                where report_id=? and review_state<>'EXCLUDED'
                 """,reportId).get("total",Long.class);
     }
 
@@ -295,48 +294,14 @@ public class ReviewWorkspaceRepository {
     public record MigrationReadinessCounts(long selectedCount,long projectableCount,long blockedCount) { }
 
     /**
-     * 轻量迁移就绪计数：单条 SQL 复刻适配层+投影器完整资格规则。
-     * selected=全部条目；projectable=可投影合并键数；blocked=两者差。
-     * 修改投影资格规则（{@code AiMigrationProjector.skipped}/{@code AiMigrationReportItems.adapt}）时必须同步此 SQL。
+     * 轻量迁移就绪计数：selected=全部条目；projectable=非 EXCLUDED 条数（唯一过滤是人工排除）；
+     * blocked=两者差。资格规则已收敛到适配层（{@code AiMigrationReportItems.adapt}）。
      */
     public MigrationReadinessCounts migrationReadinessCounts(UUID reportId) {
         Record row=dsl.fetchOne("""
-                with items as (
-                    select i.id,i.origin,
-                        i.original_snapshot->'evidence'->>'scannerFindingId' as sid,
-                        coalesce(i.original_snapshot->'evidence'->>'factKind', case when i.origin='MANUAL' then 'manual' end) as fact_kind,
-                        i.original_snapshot->'evidence'->>'actionable' as actionable,
-                        i.original_snapshot->'evidence'->>'findingType' as finding_type,
-                        i.original_snapshot->'evidence'->>'archReachability' as reachability,
-                        i.original_snapshot->'evidence'->>'conclusionStatus' as conclusion_status,
-                        i.original_snapshot->>'severity' as severity,
-                        coalesce(i.original_snapshot->>'filePath',i.relative_path) as file_path
-                    from report_review_items i where i.report_id=?
-                ),
-                eligible as (
-                    select case when sid is not null and btrim(sid)<>'' then sid else 'item:'||i.id::text end as merge_key
-                    from items i
-                    where ((i.origin='SCANNER' and i.sid is not null and length(btrim(i.sid))>0)
-                        or (i.origin='MANUAL' and i.file_path is not null and btrim(i.file_path)<>''))
-                    -- 投影器 skipped 规则（按适配层产物语义：MANUAL 条目适配后必为 factKind=manual）：
-                    -- 1) manual 放行 2) 非 Manual 常规：非 test_asset、actionable 非 false、非 inactive、非 info 假阳
-                    -- 3) actionable=false 但属 uncertain 类型（archReachability 未定 + 结论未决 + 非 info）→ 保留
-                      and (i.fact_kind='manual'
-                        or (coalesce(i.fact_kind,'')<>'test_asset'
-                            and coalesce((i.actionable)::boolean, true) is not false
-                            and coalesce(i.conclusion_status,'')<>'inactive'
-                            and not (i.severity='info' and coalesce(i.actionable,'')<>'true')
-                            or (coalesce((i.actionable)::boolean,false) is false
-                                and i.finding_type in ('x86_intrinsic_reference','x86_builtin_reference','x86_vector_type_reference',
-                                        'x86_header_reference','x86_assembly_instruction','x86_register_reference',
-                                        'x86_cpu_platform_api','x86_compiler_flag','x86_platform_macro_reference',
-                                        'x86_target_feature','x86_architecture_alias')
-                                and i.reachability in ('unknown','not_selected')
-                                and (i.conclusion_status is null or i.conclusion_status in ('unknown','partial','ambiguous'))
-                                and i.severity<>'info')))
-                )
-                select (select count(*) from items) as selected,
-                       (select count(distinct merge_key) from eligible) as projectable
+                select count(*) as selected,
+                    count(*) filter(where review_state<>'EXCLUDED') as projectable
+                from report_review_items where report_id=?
                 """,reportId);
         long selected=row.get("selected",Long.class),projectable=row.get("projectable",Long.class);
         return new MigrationReadinessCounts(selected,projectable,selected-projectable);

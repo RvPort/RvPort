@@ -125,7 +125,7 @@ class AiMigrationGitRuntimeTests {
     }
 
     @Test
-    void 成功路径产生完整提交链与git派生补丁() throws Exception {
+    void successPathBuildsFullCommitChainAndGitDerivedPatch() throws Exception {
         org.junit.jupiter.api.Assumptions.assumeTrue(realGitAvailable(), "unit-test 镜像无 git");
         prepareSource();
         stubSuccessfulAgent();
@@ -175,7 +175,7 @@ class AiMigrationGitRuntimeTests {
     }
 
     @Test
-    void 失败路径仍有事件锚点与仓库保留() throws Exception {
+    void failurePathStillAnchorsEventsAndKeepsRepository() throws Exception {
         org.junit.jupiter.api.Assumptions.assumeTrue(realGitAvailable(), "unit-test 镜像无 git");
         prepareSource();
         when(adapter.run(any())).thenAnswer(call->{
@@ -202,7 +202,7 @@ class AiMigrationGitRuntimeTests {
     }
 
     @Test
-    void 重试复用同一仓库并打中断标记() throws Exception {
+    void retryReusesSameRepositoryAndMarksIntermediateError() throws Exception {
         org.junit.jupiter.api.Assumptions.assumeTrue(realGitAvailable(), "unit-test 镜像无 git");
         prepareSource();
         var fixedProjection = projection();
@@ -245,7 +245,7 @@ class AiMigrationGitRuntimeTests {
     }
 
     @Test
-    void 重试拒绝改变输入或基线且不再次调用Agent() throws Exception {
+    void retryRejectsModifiedInputOrBaselineWithoutCallingAgent() throws Exception {
         prepareSource();
         var fixed = projection();
         stubSuccessfulAgent();
@@ -322,7 +322,7 @@ class AiMigrationGitRuntimeTests {
     }
 
     @Test
-    void 全量物化使SOURCE产物承载完整源码树() throws Exception {
+    void fullMaterializationCarriesCompleteSourceTreeInSourceArtifact() throws Exception {
         org.junit.jupiter.api.Assumptions.assumeTrue(realGitAvailable(), "unit-test 镜像无 git");
         prepareSource();
         Files.writeString(sourceRoot.resolve("Makefile"), "all:\n\ttrue\n");

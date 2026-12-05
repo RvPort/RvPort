@@ -18,6 +18,24 @@ import org.junit.jupiter.api.Test;
 /** 回写服务的 DSL 编排与 JSON 序列化容错（真实 SQL 语义由 MigrationStatusWriterDbTests 覆盖）。 */
 class MigrationStatusWriterTests {
 
+    @Test void writebackAndFailureSqlMatchBothIdentityChannels() {
+        var db = mock(DSLContext.class);
+        when(db.execute(anyString(), any(Object[].class))).thenReturn(1);
+        var writer = new MigrationStatusWriter(db, new ObjectMapper());
+        writer.writeStatuses(UUID.randomUUID(), UUID.randomUUID(),
+                List.of(new MigrationStatusWriter.StatusEntry("uuid-1", "MIGRATED")));
+        var captor = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(db).execute(captor.capture(), any(Object[].class));
+        // 新通道 id::text 命中 UUID 覆写条目；旧通道 evidence.scannerFindingId 保留命中 legacy
+        assertThat(captor.getValue()).contains("original_snapshot->'evidence'->>'scannerFindingId'=?");
+        assertThat(captor.getValue()).contains("id::text=?");
+        assertThat(captor.getValue()).doesNotContain("origin='MANUAL'");
+
+        writer.resetToBaseline(UUID.randomUUID(), List.of("uuid-2"));
+        verify(db, org.mockito.Mockito.times(2)).execute(captor.capture(), any(Object[].class));
+        assertThat(captor.getValue()).contains("id::text=?");
+    }
+
     @Test void stageRequiresVerifiedPublicationAndAnIdenticalDurableReceipt() {
         var db=mock(DSLContext.class);var writer=new MigrationStatusWriter(db,new ObjectMapper());
         UUID report=UUID.randomUUID(),run=UUID.randomUUID(),source=UUID.randomUUID();
@@ -56,7 +74,7 @@ class MigrationStatusWriterTests {
         else writer.apply(report,run,2);
         if(List.of("empty","entries").contains(scenario))verify(db).execute(org.mockito.ArgumentMatchers.contains("migration_projection_version=migration_projection_version+1"),any(Object[].class));
         else verify(db,org.mockito.Mockito.never()).execute(org.mockito.ArgumentMatchers.contains("migration_projection_version=migration_projection_version+1"),any(Object[].class));
-        if(scenario.equals("entries"))verify(db).execute(org.mockito.ArgumentMatchers.contains("i.origin='SCANNER'"),any(Object[].class));
+        if(scenario.equals("entries"))verify(db).execute(org.mockito.ArgumentMatchers.contains("id::text=?"),any(Object[].class));
         verify(db,org.mockito.Mockito.never()).execute(org.mockito.ArgumentMatchers.contains("set review_state"),any(Object[].class));
     }
 
@@ -73,7 +91,7 @@ class MigrationStatusWriterTests {
         verify(db,times(List.of("missing","not-terminal").contains(scenario)?0:1)).execute(org.mockito.ArgumentMatchers.contains("failureProjectionState"),any(Object[].class));
     }
 
-    @Test void 累计各条目更新数并对空集合与失败态委托容错() {
+    @Test void accumulatesUpdatedCountsPerEntryAndToleratesEmptyEntriesAndFailureDelegate() {
         var dsl = mock(DSLContext.class);
         when(dsl.execute(anyString(), any(Object[].class))).thenReturn(1);
         var writer = new MigrationStatusWriter(dsl, new ObjectMapper());
@@ -89,7 +107,7 @@ class MigrationStatusWriterTests {
         assertThat(writer.resetToBaseline(UUID.randomUUID(), List.of("a"))).isEqualTo(1);
     }
 
-    @Test void 序列化失败抛出稳定错误码且不半途提交() {
+    @Test void serializationFailureThrowsStableErrorCodeAndNeverCommitsPartially() {
         var dsl = mock(DSLContext.class);
         var broken = mock(ObjectMapper.class);
         try {

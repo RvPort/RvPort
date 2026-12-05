@@ -105,12 +105,12 @@ public class AiMigrationRepository {
                 """,json,runId,json)!=1)throw cn.rvport.backend.source.baseline.SourceWorkspace.conflict("SOURCE_INPUT_SUPERSEDED");
     }
 
-    /** 报告复核工作台条目（供回滚状态重算；evidence 在 original_snapshot）。 */
+    /** 报告复核工作台条目（供回滚状态重算；evidence 在 original_snapshot；含全部 origin，id 供 UUID 匹配）。 */
     public List<Map<String, Object>> reportItemsFor(UUID reportId) {
         return dsl.fetch("""
-                select jsonb_build_object('filePath',relative_path,'evidence',jsonb_build_object(
-                    'scannerFindingId',original_snapshot->'evidence'->>'scannerFindingId')) as original_snapshot
-                from report_review_items where report_id=? and origin='SCANNER'
+                select jsonb_build_object('id',i.id::text,'filePath',i.relative_path,'evidence',jsonb_build_object(
+                    'scannerFindingId',i.original_snapshot->'evidence'->>'scannerFindingId')) as original_snapshot
+                from report_review_items i where i.report_id=?
                 """,
                 reportId).map(record -> {
             Map<String, Object> merged = new LinkedHashMap<>();

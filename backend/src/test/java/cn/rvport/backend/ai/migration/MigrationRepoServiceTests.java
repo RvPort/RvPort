@@ -33,7 +33,7 @@ class MigrationRepoServiceTests {
     }
 
     @Test
-    void 提交message正则与白名单解析() {
+    void parsesCommitMessageRegexAndWhitelist() {
         var label = MigrationRepoService.parseLabel(
                 "Save type:ai stage:end src:rvport-agent reason:agent-finish");
         assertThat(label.structured()).isTrue();
@@ -51,7 +51,7 @@ class MigrationRepoServiceTests {
     }
 
     @Test
-    void 白名单外组合拒绝提交() {
+    void rejectsCommitsForCombinationsOutsideWhitelist() {
         var svc = service();
         Path repo = temp.resolve("rejected");
         assertThatThrownBy(() -> svc.commit(repo, "robot", "init", "rvport-init", "first-init", true))
@@ -70,7 +70,7 @@ class MigrationRepoServiceTests {
     }
 
     @Test
-    void 未初始化目录isInitialized为假且history为空() {
+    void uninitializedDirectoryHasFalseIsInitializedAndEmptyHistory() {
         var svc = service();
         Path repo = temp.resolve("not-yet");
         assertThat(svc.isInitialized(repo)).isFalse();
@@ -81,7 +81,7 @@ class MigrationRepoServiceTests {
     // ---- 以下为真实 git 分支（无 git 的镜像自动跳过） ----
 
     @Test
-    void soft回滚标记只记录HEAD树并保留暂存和工作区() throws Exception {
+    void softRollbackMarkerRecordsOnlyHeadTreeAndKeepsStagedAndWorktree() throws Exception {
         var svc=service();Path path=temp.resolve("soft-rollback");Files.createDirectories(path.resolve("source"));
         Files.writeString(path.resolve("source/a.c"),"baseline\n");svc.initialize(path);String base=svc.commitFirstInit(path);
         Files.writeString(path.resolve("source/a.c"),"committed\n");String changed=svc.commitAgentFinish(path);
@@ -97,7 +97,7 @@ class MigrationRepoServiceTests {
     }
 
     @Test
-    void init与基线提交及幂等() throws Exception {
+    void initFirstInitCommitAndIdempotency() throws Exception {
         org.junit.jupiter.api.Assumptions.assumeTrue(realGitAvailable(), "unit-test 镜像无 git");
         var svc = service();
         Path repo = temp.resolve("repo-a");
@@ -117,7 +117,7 @@ class MigrationRepoServiceTests {
     }
 
     @Test
-    void marker强制留痕与零改动提交() throws Exception {
+    void markerForcesAuditTrailAndCommitsZeroChange() throws Exception {
         org.junit.jupiter.api.Assumptions.assumeTrue(realGitAvailable(), "unit-test 镜像无 git");
         var svc = service();
         Path repo = temp.resolve("repo-b");
@@ -138,7 +138,7 @@ class MigrationRepoServiceTests {
     }
 
     @Test
-    void 带改动的agentFinish产生实体提交() throws Exception {
+    void agentFinishWithChangesProducesSubstantiveCommit() throws Exception {
         org.junit.jupiter.api.Assumptions.assumeTrue(realGitAvailable(), "unit-test 镜像无 git");
         var svc = service();
         Path repo = temp.resolve("repo-c");
@@ -154,7 +154,7 @@ class MigrationRepoServiceTests {
     }
 
     @Test
-    void reflog历史倒序且回滚后仍可见() throws Exception {
+    void reflogHistoryIsReverseOrderedAndStillVisibleAfterRollback() throws Exception {
         org.junit.jupiter.api.Assumptions.assumeTrue(realGitAvailable(), "unit-test 镜像无 git");
         var svc = service();
         Path repo = temp.resolve("repo-d");
@@ -182,7 +182,7 @@ class MigrationRepoServiceTests {
     }
 
     @Test
-    void 基线改写检测_祖先与失配() throws Exception {
+    void baselineRewriteDetectionCoversAncestryAndMismatch() throws Exception {
         org.junit.jupiter.api.Assumptions.assumeTrue(realGitAvailable(), "unit-test 镜像无 git");
         var svc = service();
         Path repo = temp.resolve("repo-e");
@@ -212,7 +212,7 @@ class MigrationRepoServiceTests {
     }
 
     @Test
-    void 清理仅删临时物保留仓库() throws Exception {
+    void cleanupRemovesOnlyTemporariesAndKeepsRepository() throws Exception {
         org.junit.jupiter.api.Assumptions.assumeTrue(realGitAvailable(), "unit-test 镜像无 git");
         var svc = service();
         Path repo = temp.resolve("repo-f");
@@ -289,7 +289,7 @@ class MigrationRepoServiceTests {
     }
 
     @Test
-    void reflog解析跳过残缺行且同哈希去重保留结构化条目() throws Exception {
+    void reflogParsingSkipsBrokenLinesAndDeduplicatesSameHashKeepingStructuredEntries() throws Exception {
         org.junit.jupiter.api.Assumptions.assumeTrue(realGitAvailable(), "unit-test 镜像无 git");
         var svc = service();
         Path repo = temp.resolve("repo-reflog");
@@ -308,7 +308,7 @@ class MigrationRepoServiceTests {
     }
 
     @Test
-    void cleanup只删白名单临时物() throws Exception {
+    void cleanupRemovesOnlyWhitelistedTemporaries() throws Exception {
         org.junit.jupiter.api.Assumptions.assumeTrue(realGitAvailable(), "unit-test 镜像无 git");
         var svc = service();
         Path repo = temp.resolve("repo-clean");
@@ -326,7 +326,7 @@ class MigrationRepoServiceTests {
     }
 
     @Test
-    void 基线哈希缺失时基线校验拒绝() throws Exception {
+    void baselineVerificationRejectsWhenBaselineHashMissing() throws Exception {
         org.junit.jupiter.api.Assumptions.assumeTrue(realGitAvailable(), "unit-test 镜像无 git");
         var svc = service();
         Path repo = temp.resolve("repo-baseline");
@@ -345,7 +345,7 @@ class MigrationRepoServiceTests {
     }
 
     @Test
-    void 未提交仓库的头哈希与首基线查询为空() throws Exception {
+    void headHashAndFirstBaselineQueriesAreEmptyForRepoWithoutCommits() throws Exception {
         org.junit.jupiter.api.Assumptions.assumeTrue(realGitAvailable(), "unit-test 镜像无 git");
         var svc = service();
         Path repo = temp.resolve("repo-nohead");
@@ -357,7 +357,7 @@ class MigrationRepoServiceTests {
     }
 
     @Test
-    void 标签与reflog主题解析的静态边界() {
+    void coversStaticBoundariesOfLabelAndReflogSubjectParsing() {
         assertThat(MigrationRepoService.messageOfReflogSubject(null)).isEmpty();
         assertThat(MigrationRepoService.messageOfReflogSubject("reset: moving to abc")).isEqualTo("moving to abc");
         assertThat(MigrationRepoService.messageOfReflogSubject("no-colon-subject")).isEqualTo("no-colon-subject");
@@ -382,7 +382,7 @@ class MigrationRepoServiceTests {
     }
 
     @Test
-    void reflog解析的假Cli直喂边界() {
+    void coversReflogParsingBoundariesWithFakeCliFeed() {
         String reflog = String.join("\n",
                 "",
                 "short\ttick",
@@ -404,7 +404,7 @@ class MigrationRepoServiceTests {
     }
 
     @Test
-    void 初始化写入gitignore且运行期文件不进提交() throws Exception {
+    void initWritesGitignoreAndRuntimeFilesNeverEnterCommits() throws Exception {
         org.junit.jupiter.api.Assumptions.assumeTrue(realGitAvailable(), "unit-test 镜像无 git");
         var svc = service();
         Path repo = temp.resolve("repo-gitignore");

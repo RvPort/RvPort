@@ -18,7 +18,7 @@ class SkillAdminControllerTests {
     final MockHttpServletRequest request = new MockHttpServletRequest();
 
     @Test
-    void 查询端点委托服务() {
+    void statusEndpointDelegatesToService() {
         when(service.status()).thenReturn(new SkillRepository.SkillStatus(
                 List.of("riscv-migrate"), "a", "b", 1, "stat"));
         var response = controller.status(request);
@@ -27,7 +27,7 @@ class SkillAdminControllerTests {
     }
 
     @Test
-    void 更新端点带操作者身份() {
+    void updateEndpointCarriesOperatorIdentity() {
         var principal = new RvPortUserPrincipal(UUID.randomUUID(), "admin", "Admin",
                 "a@b.c", true, false, cn.rvport.backend.user.UserStatus.ACTIVE);
         when(service.update(org.mockito.ArgumentMatchers.any(UUID.class),

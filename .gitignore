@@ -25,3 +25,4 @@ backend/runtime/
 **/*.profdata
 **/.idea/
 docs/examples/KbScannerDemo.class
+.backend-base-stamp

@@ -25,7 +25,7 @@ class AiMigrationProjectorJsonTest {
     private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
 
     @Test
-    void 顶层结构符合技能协议() {
+    void topLevelStructureConformsToSkillProtocol() {
         JsonNode root = mapper.valueToTree(AiMigrationProjector.project(SCAN_RUN, List.of(
                 actionable("a", "vector_type", "src/a.c", 3, 3),
                 actionable("b", "macro_invocation", "include/b.h", 7, 9))));
@@ -43,7 +43,30 @@ class AiMigrationProjectorJsonTest {
     }
 
     @Test
-    void 条目含全部协议字段且取值类型正确() {
+    void projectReportEntriesKeepsProtocolShapeAndSerializesUncertainAndNullPath() {
+        var kb = new FindingView(UUID.randomUUID(), UUID.randomUUID(), SCAN_RUN, UUID.randomUUID(),
+                "r", "c", "high", "t", "d", "src/a.c", 3, 3, "sym",
+                Map.of("scannerFindingId", "uuid-a", "sourceType", "KB_FINDING",
+                        "factKind", "macro_invocation", "actionable", true),
+                "s", "fp", "DETECTED", null);
+        var dependency = new FindingView(UUID.randomUUID(), UUID.randomUUID(), SCAN_RUN, UUID.randomUUID(),
+                "r", "c", "medium", "t", "d", null, null, null, null,
+                Map.of("scannerFindingId", "uuid-b", "sourceType", "DEPENDENCY_RESULT"),
+                "s", "fp", "DETECTED", null);
+
+        JsonNode root = mapper.valueToTree(
+                AiMigrationProjector.projectReportEntries(SCAN_RUN, List.of(kb, dependency)));
+
+        assertThat(root.get("suggestion_class_count").asInt()).isEqualTo(2);
+        assertThat(root.get("suggestion_class")).hasSize(2);
+        // 非 KB 来源条目序列化 uncertain=true；file_path 为 JSON null
+        assertThat(root.get("suggestion_class").get(1).get("uncertain").asBoolean()).isTrue();
+        assertThat(root.get("suggestion_class").get(0).get("uncertain").asBoolean()).isFalse();
+        assertThat(root.get("suggestion_class").get(1).get("file_path").isNull()).isTrue();
+    }
+
+    @Test
+    void entryContainsAllProtocolFieldsWithCorrectValueTypes() {
         JsonNode entry = mapper.valueToTree(AiMigrationProjector.project(SCAN_RUN, List.of(
                         actionable("a", "vector_type", "src/kern/simd.c", 12, 15))))
                 .get("suggestion_class").get(0);
@@ -63,7 +86,7 @@ class AiMigrationProjectorJsonTest {
     }
 
     @Test
-    void 平台专有字段作为附加字段保留() {
+    void keepsPlatformSpecificFieldsAsAdditionalFields() {
         Map<String, Object> evidence = new HashMap<>();
         evidence.put("scannerFindingId", "finding:xyz");
         evidence.put("factKind", "vector_type");
@@ -94,7 +117,7 @@ class AiMigrationProjectorJsonTest {
     }
 
     @Test
-    void 已由协议字段表达的原字段不再重复出现() {
+    void doesNotRepeatOriginalFieldsAlreadyExpressedByProtocolFields() {
         JsonNode entry = mapper.valueToTree(AiMigrationProjector.project(SCAN_RUN, List.of(
                 actionable("a", "macro_invocation", "src/a.c", 1, 2)))).get("suggestion_class").get(0);
 
@@ -107,7 +130,7 @@ class AiMigrationProjectorJsonTest {
     }
 
     @Test
-    void 协议字段齐全() {
+    void containsAllProtocolFields() {
         JsonNode entry = mapper.valueToTree(AiMigrationProjector.project(SCAN_RUN, List.of(
                 actionable("a", "macro_invocation", "src/a.c", 1, 1)))).get("suggestion_class").get(0);
 
@@ -118,7 +141,7 @@ class AiMigrationProjectorJsonTest {
     }
 
     @Test
-    void 行区间缺失或倒置时退化为单行() {
+    void degradesToSingleLineWhenLineRangeMissingOrInverted() {
         var missing = AiMigrationProjector.project(SCAN_RUN, List.of(actionable("m", "macro_invocation", "src/a.c", 5, null)))
                 .suggestionClass().get(0);
         var inverted = AiMigrationProjector.project(SCAN_RUN, List.of(actionable("i", "macro_invocation", "src/a.c", 9, 4)))
@@ -132,7 +155,7 @@ class AiMigrationProjectorJsonTest {
     }
 
     @Test
-    void 文件名为空或路径分隔符异常时不抛错() {
+    void doesNotThrowWhenFileNameEmptyOrPathSeparatorUnusual() {
         var noFile = item(null, 1, 1);
         var backslash = item("src\\win\\a.c", 1, 1);
         var leadingSlash = item("/src/a.c", 1, 1);
@@ -146,7 +169,7 @@ class AiMigrationProjectorJsonTest {
     }
 
     @Test
-    void 计数与条目数组一致且去重后仍一致() {
+    void keepsCountConsistentWithEntryArrayAfterDeduplication() {
         List<FindingView> findings = new ArrayList<>();
         for (int i = 0; i < 4; i++) {
             findings.add(actionable("n" + i, "vector_type", "src/f" + i + ".c", i + 1, i + 1));
@@ -171,7 +194,7 @@ class AiMigrationProjectorJsonTest {
     }
 
     @Test
-    void 写条目文件前可把路径定位到实际的源码根() {
+    void relocatesPathsToActualSourceRootBeforeWritingEntryFiles() {
         // 两种执行通道看到的工作区位置不同：容器内是 /app/source，子进程模式是实际的工作目录
         var projection = AiMigrationProjector.project(SCAN_RUN, List.of(
                 actionable("a", "vector_type", "src/a.c", 1, 1)));
@@ -189,7 +212,7 @@ class AiMigrationProjectorJsonTest {
     }
 
     @Test
-    void 源码根为空的条目回落到容器默认值() {
+    void fallsBackToContainerDefaultWhenEntrySourceRootBlank() {
         var byDefault = new AiMigrationProjector.Item("suggestion_class", null, null, "IntrinsicsSolver", 1, "内联函数",
                 1, 1, null, "TODO", "", "i", List.of(), null, null, null, null, false, null,
                 List.of(), "src/a.c", "  ");

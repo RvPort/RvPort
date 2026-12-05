@@ -161,6 +161,22 @@ class MigrationRollbackServiceTests {
         assertThat(result).hasSize(paths.size());
         for(int n=0;n<result.size();n++)assertThat(result.get(n).state()).isEqualTo(n==3?"NOT_MIGRATED":"MIGRATION_PENDING");
     }
+    @Test void rollbackStatusesMatchByItemIdWhenEvidenceIdAbsentFromProjection()throws Exception {
+        // 新运行：projectedItemIds 是条目 UUID；DB evidence 里是 stable id（不在集合内）
+        String marker=repo.commitAgentFinish(path);
+        var items=new ArrayList<Map<String,Object>>();
+        items.add(Map.of("originalSnapshot",Map.of("id","uuid-item-1","filePath","a.c","evidence",Map.of("scannerFindingId","finding:stable-1"))));
+        items.add(Map.of("originalSnapshot",Map.of("id","uuid-item-2","filePath","b.c","evidence",Map.of("scannerFindingId","finding:stable-2"))));
+        items.add(Map.of("originalSnapshot",Map.of("id","uuid-item-3","filePath","c.c","evidence",Map.of("scannerFindingId","finding:stable-3"))));
+        when(runs.reportItemsFor(report)).thenReturn(items);
+        // projected 集合只含前两条的条目 UUID（第三条不在投影集合 → 跳过）
+        var scoped=new AiMigrationRunView(runId,project,task,null,revision,"SUCCEEDED",
+                Map.of("projectedItemIds",List.of("uuid-item-1","uuid-item-2")),1,1,0,0,null,null,null,null,null);
+        List<MigrationStatusWriter.StatusEntry> result=org.springframework.test.util.ReflectionTestUtils
+                .invokeMethod(service,"rollbackStatuses",scoped,path,base,marker);
+        assertThat(result).extracting(MigrationStatusWriter.StatusEntry::itemId)
+                .containsExactly("uuid-item-1","uuid-item-2");
+    }
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings={"null","blank","missing-head","missing-version","uninitialized"})
     void requestBoundariesNeverClaimRepairLease(String scenario) {

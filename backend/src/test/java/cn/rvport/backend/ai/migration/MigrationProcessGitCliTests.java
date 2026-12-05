@@ -42,7 +42,7 @@ class MigrationProcessGitCliTests {
     }
 
     @Test
-    void read返回命令输出且run执行成功路径() throws Exception {
+    void readReturnsCommandOutputAndRunThrowsOnNonZeroExit() throws Exception {
         String log = cli.read(repo, "log", "--format=%s");
         assertThat(log.trim()).isEqualTo("init");
         // run 对成功命令静默完成（exit 0 不抛）
@@ -62,7 +62,7 @@ class MigrationProcessGitCliTests {
     }
 
     @Test
-    void 超时强杀并保留中断语义() throws Exception {
+    void killsProcessOnTimeoutAndPreservesInterruptionSemantics() throws Exception {
         Path slow = Files.createTempFile("rvport-slow-git", ".sh");
         Files.writeString(slow, "#!/bin/sh\nsleep 30\n");
         Runtime.getRuntime().exec(new String[]{"chmod", "+x", slow.toString()}).waitFor();
@@ -83,7 +83,7 @@ class MigrationProcessGitCliTests {
     }
 
     @Test
-    void 输出UTF8与多行完整回传() throws Exception {
+    void returnsUtf8OutputAndCompleteMultilineContent() throws Exception {
         Files.writeString(repo.resolve("中文.c"), "内容\n", StandardCharsets.UTF_8);
         cli.run(repo, Duration.ofSeconds(30), "add", ".");
         cli.run(repo, Duration.ofSeconds(30), "commit", "-q", "-m", "中文提交");

@@ -57,31 +57,94 @@ class AiMigrationReportInputTests {
                 item("SCANNER", "KB_FINDING", "finding:b", "src/b.h", 7, "low"),
                 // TO_FIX 状态的条目：全量投影必须包含（spec：不以复核状态过滤）
                 toItemFix("finding:c", "src/c.c", 9, "medium"),
-                // MANUAL：无 scannerFindingId，跳过
-                manual("人工补充项")));
+                // MANUAL：带路径，一比一投影
+                manualWithPath("人工补充项", "src/m.c", 5)));
     }
 
     @Test
-    void 全量投影含TO_FIX并跳过MANUAL() {
+    void projectsAllEntriesIncludingToFixAndManualOneToOne() {
         var items = source.currentItems(project).orElseThrow();
         var adapted = AiMigrationReportItems.adapt(items.items());
 
-        // 3 条 SCANNER（含 TO_FIX）全投影；MANUAL 1 条跳过
-        assertThat(adapted.findings()).hasSize(3);
-        assertThat(adapted.skippedManual()).containsExactly("人工补充项");
+        // setup 中 4 条（3 SCANNER 含 TO_FIX + 1 带路径 MANUAL）全量一比一投影
+        assertThat(adapted.findings()).hasSize(4);
+        assertThat(adapted.skippedManual()).isEmpty();
+        // 身份覆写：每条 scannerFindingId = 条目 id（UUID）
+        for (int n = 0; n < adapted.findings().size(); n++) {
+            var finding = adapted.findings().get(n);
+            assertThat(finding.evidence().get("scannerFindingId"))
+                    .isEqualTo(items.items().get(n).get("id"));
+        }
 
-        // 身份对齐：条目 id 仍是 scannerFindingId（投影器消费 evidence）
         var projection = AiMigrationProjector.project(scanRunId, adapted.findings());
-        List<String> ids = projection.suggestionClass().stream()
-                .map(AiMigrationProjector.Item::id).toList();
-        assertThat(ids).contains("finding:a", "finding:b", "finding:c");
-
-        // TO_FIX 条目（finding:c）确实在投影集合中
-        assertThat(ids).contains("finding:c");
+        assertThat(projection.suggestionClass()).hasSize(4);
     }
 
     @Test
-    void 资格判断取可投影数() {
+    void adaptDropsExcludedEntriesAndKeepsEverythingElseOneToOne() {
+        var adapted = AiMigrationReportItems.adapt(List.of(
+                item("SCANNER", "KB_FINDING", "finding:a", "src/a.c", 3, "high"),
+                toItemFix("finding:b", "src/b.c", 7, "medium"),
+                excluded("finding:c", "src/c.c", 9, "low"),
+                manualWithPath("人工带路径", "src/d.c", 11)));
+
+        // EXCLUDED 1 条丢弃；其余 3 条全量一比一（含 TO_FIX 与带路径 MANUAL）
+        assertThat(adapted.findings()).hasSize(3);
+        assertThat(adapted.skippedManual()).containsExactly("人工排除项");
+    }
+
+    @Test
+    void adaptOverwritesScannerFindingIdSoSharedStableIdsProduceDistinctEntries() {
+        // 两条报告条目共享同一 stable id（快照工厂按 DB UUID 去重后仍可能同 stable_view_id）
+        var first = item("SCANNER", "KB_FINDING", "finding:shared", "src/a.c", 3, "high");
+        var second = item("SCANNER", "KB_FINDING", "finding:shared", "src/a.c", 8, "medium");
+        var adapted = AiMigrationReportItems.adapt(List.of(first, second));
+
+        assertThat(adapted.findings()).hasSize(2);
+        var ids = adapted.findings().stream()
+                .map(f -> f.evidence().get("scannerFindingId")).toList();
+        // 无条件覆写为条目 UUID：两条身份不同、且等于各自条目 id
+        assertThat(ids.get(0)).isEqualTo(first.get("id"));
+        assertThat(ids.get(1)).isEqualTo(second.get("id"));
+        assertThat(ids.get(0)).isNotEqualTo(ids.get(1));
+    }
+
+    @Test
+    void adaptKeepsManualAndScannerEntriesWithoutPath() {
+        // 无路径 MANUAL 与无路径 SCANNER 都保留（agent 侧判 PENDING，spec §2）
+        var manualNoPath = manual("人工无路径");
+        var scannerNoPath = item("SCANNER", "KB_FINDING", "finding:nopath", null, 5, "high");
+        var adapted = AiMigrationReportItems.adapt(List.of(manualNoPath, scannerNoPath));
+
+        assertThat(adapted.findings()).hasSize(2);
+        assertThat(adapted.skippedManual()).isEmpty();
+        var manualFinding = adapted.findings().get(0);
+        assertThat(manualFinding.filePath()).isNull();
+        assertThat(manualFinding.evidence().get("scannerFindingId")).isEqualTo(manualNoPath.get("id"));
+    }
+
+    @Test
+    void adaptInjectsSourceTypeForUncertainMarking() {
+        var dependency = scannerItem("DEPENDENCY_RESULT", "src/lib.jar");
+        var kb = item("SCANNER", "KB_FINDING", "finding:kb", "src/k.c", 3, "high");
+        var adapted = AiMigrationReportItems.adapt(List.of(dependency, kb));
+
+        assertThat(adapted.findings().get(0).evidence().get("sourceType")).isEqualTo("DEPENDENCY_RESULT");
+        assertThat(adapted.findings().get(1).evidence().get("sourceType")).isEqualTo("KB_FINDING");
+    }
+
+    @Test
+    void keepsDeterministicFallbackIdWhenItemIdMissing() {
+        // 脏数据防御：条目 id 缺失 → scannerFindingId 覆写为 null → 投影器回退 sha256 确定性键，不崩溃
+        var dirty = item("SCANNER", "KB_FINDING", "finding:x", "src/x.c", 3, "high");
+        dirty.put("id", null);
+        var adapted = AiMigrationReportItems.adapt(List.of(dirty));
+        assertThat(adapted.findings()).hasSize(1);
+        assertThat(adapted.findings().get(0).evidence().get("scannerFindingId")).isNull();
+    }
+
+    @Test
+    void eligibilityUsesProjectableCount() {
         var eligible = source.eligible(project).orElseThrow();
         assertThat(eligible.projectableCount()).isEqualTo(3);
         assertThat(eligible.reportId()).isEqualTo(reportId);
@@ -104,14 +167,14 @@ class AiMigrationReportInputTests {
     }
 
     @Test
-    void 无报告时为空() {
+    void returnsEmptyWhenNoReport() {
         org.mockito.Mockito.when(reviews.currentReport(project)).thenReturn(Optional.empty());
         assertThat(source.currentItems(project)).isEmpty();
         assertThat(source.eligible(project)).isEmpty();
     }
 
     @Test
-    void contextHash变化复检拒绝() {
+    void recheckRejectsWhenContextHashChanged() {
         var current = source.eligible(project).orElseThrow();
         // 复检时 contextHash 已变化 → STALE（已决事项 3）
         org.mockito.Mockito.when(policy.identity(project))
@@ -123,7 +186,7 @@ class AiMigrationReportInputTests {
     }
 
     @Test
-    void 报告被重新生成复检拒绝() {
+    void recheckRejectsWhenReportRegenerated() {
         var current = source.eligible(project).orElseThrow();
         UUID regenerated = UUID.randomUUID();
         org.mockito.Mockito.when(reviews.currentReport(project)).thenReturn(Optional.of(regenerated));
@@ -133,14 +196,14 @@ class AiMigrationReportInputTests {
     }
 
     @Test
-    void 上下文一致时复检通过() {
+    void recheckPassesWhenContextUnchanged() {
         var current = source.eligible(project).orElseThrow();
         var items = source.requireUnchanged(project, current.reportId(), current.contextHash());
         assertThat(items.reportId()).isEqualTo(reportId);
     }
 
     @Test
-    void 就绪计数聚合报告身份与三数() {
+    void readinessAggregatesReportIdentityAndThreeCounts() {
         org.mockito.Mockito.when(reviews.migrationReadinessCounts(reportId))
                 .thenReturn(new ReviewWorkspaceRepository.MigrationReadinessCounts(13L, 7L, 6L));
         var readiness = source.readiness(project).orElseThrow();
@@ -152,7 +215,7 @@ class AiMigrationReportInputTests {
     }
 
     @Test
-    void 无报告时就绪计数为空() {
+    void readinessEmptyWhenNoReport() {
         org.mockito.Mockito.when(reviews.currentReport(project)).thenReturn(Optional.empty());
         assertThat(source.readiness(project)).isEmpty();
     }
@@ -205,6 +268,44 @@ class AiMigrationReportInputTests {
         return item;
     }
 
+    /** EXCLUDED 复核状态条目：人工明确排除，一比一语义下唯一被过滤的类别。 */
+    private Map<String, Object> excluded(String scannerFindingId, String filePath, int line, String severity) {
+        Map<String, Object> item = item("SCANNER", "KB_FINDING", scannerFindingId, filePath, line, severity);
+        item.put("reviewState", "EXCLUDED");
+        item.put("title", "人工排除项");
+        return item;
+    }
+
+    /** 带 filePath 的 MANUAL 条目：新语义下一比一投影。 */
+    private Map<String, Object> manualWithPath(String title, String filePath, int line) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("origin", "MANUAL");
+        item.put("title", title);
+        item.put("id", UUID.randomUUID().toString());
+        item.put("projectId", project.toString());
+        Map<String, Object> original = new LinkedHashMap<>();
+        original.put("filePath", filePath);
+        original.put("lineStart", line);
+        original.put("lineEnd", line);
+        original.put("severity", "MEDIUM");
+        original.put("description", "人工描述");
+        original.put("suggestion", "人工建议");
+        original.put("sourceRevisionId", revisionId.toString());
+        item.put("originalSnapshot", original);
+        return item;
+    }
+
+    /** 非 KB 来源的 SCANNER 条目（依赖/内存序等，evidence 形态极简）。 */
+    private Map<String, Object> scannerItem(String sourceType, String filePath) {
+        Map<String, Object> item = baseItem("SCANNER", sourceType);
+        Map<String, Object> original = (Map<String, Object>) item.get("originalSnapshot");
+        original.put("filePath", filePath);
+        original.put("severity", "MEDIUM");
+        original.put("evidence", new LinkedHashMap<String, Object>());
+        item.put("relativePath", filePath);
+        return item;
+    }
+
     private Map<String, Object> manual(String title) {
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("origin", "MANUAL");
@@ -235,7 +336,7 @@ class AiMigrationReportInputTests {
     }
 
     @Test
-    void 非数值行号与缺失字段容错() {
+    void toleratesNonNumericLineNumbersAndMissingFields() {
         UUID ref = UUID.randomUUID();
         var original = new java.util.LinkedHashMap<String, Object>();
         original.put("scanRunId", UUID.randomUUID().toString());
@@ -252,6 +353,7 @@ class AiMigrationReportInputTests {
         candidate.put("id", ref.toString());
         candidate.put("startLine", "12");
         candidate.put("endLine", "14");
+        candidate.put("relativePath", "src/a.c");
         var adapted = AiMigrationReportItems.adapt(List.of(candidate));
         assertThat(adapted.findings()).hasSize(1);
         assertThat(adapted.findings().getFirst().lineStart()).isNull();
@@ -259,12 +361,21 @@ class AiMigrationReportInputTests {
     }
 
     @Test
-    void 非常规条目形态防御性跳过() {
-        var adapted = AiMigrationReportItems.adapt(java.util.List.of(
-                java.util.Map.of("title", "无来源"),
-                java.util.Map.of("origin", "SCANNER", "title", "坏快照", "originalSnapshot", "not-a-map")));
-        assertThat(adapted.findings()).isEmpty();
-        assertThat(adapted.skippedManual()).containsExactly("无来源", "坏快照");
+    void skipsUnusualEntryShapesDefensively() {
+        // 可变 Map：origin 缺失走防御跳过；快照非 Map 走容忍路径产出空形态条目
+        var noOrigin = new java.util.LinkedHashMap<String, Object>();
+        noOrigin.put("title", "无来源");
+        noOrigin.put("id", UUID.randomUUID().toString());
+        var badSnapshot = new java.util.LinkedHashMap<String, Object>();
+        badSnapshot.put("origin", "SCANNER");
+        badSnapshot.put("title", "坏快照");
+        badSnapshot.put("id", UUID.randomUUID().toString());
+        badSnapshot.put("originalSnapshot", "not-a-map");
+        var adapted = AiMigrationReportItems.adapt(java.util.List.of(noOrigin, badSnapshot));
+        // 一比一语义：仅 origin 防御跳过；坏快照条目以空形态保留（投影器字段级容忍）
+        assertThat(adapted.skippedManual()).containsExactly("无来源");
+        assertThat(adapted.findings()).hasSize(1);
+        assertThat(adapted.findings().getFirst().filePath()).isNull();
     }
 
     @Test void eligibilityDoesNotLoadEvidenceAndRejectsPersistedStaleReport() {
@@ -280,7 +391,6 @@ class AiMigrationReportInputTests {
     @Test void mappingUsesReportItemIdentityAndLocationInsteadOfOriginalFinding() {
         var row = item("SCANNER", "KB_FINDING", "stable", "src/a.c", 3, "high");
         row.put("relativePath", "src/fixed.c"); row.put("startLine", 10); row.put("endLine", 12);
-        row.put("reviewState", "EXCLUDED");
         var finding = AiMigrationReportItems.adapt(List.of(row)).findings().getFirst();
         assertThat(finding.id()).isEqualTo(UUID.fromString(row.get("id").toString()));
         assertThat(finding.id()).isNotEqualTo(UUID.fromString(row.get("sourceRefId").toString()));
@@ -288,11 +398,17 @@ class AiMigrationReportInputTests {
         assertThat(finding.lineStart()).isEqualTo(10); assertThat(finding.lineEnd()).isEqualTo(12);
     }
 
-    @Test void invalidScannerIdentitiesAreSkippedConsistentlyWithCountQuery() {
+    @Test void invalidScannerIdentitiesAreOverwrittenWithItemIdentity() {
+        // 一比一语义：快照里坏身份（空白/非字符串）不再防御跳过，被无条件覆写为条目 UUID
         for (Object identity : List.of("", "  ", 42)) {
-            var row = Map.<String,Object>of("origin", "SCANNER", "title", "invalid",
-                    "originalSnapshot", Map.of("evidence", Map.of("scannerFindingId", identity)));
-            assertThat(AiMigrationReportItems.adapt(List.of(row)).findings()).isEmpty();
+            var row = new java.util.LinkedHashMap<String, Object>();
+            row.put("origin", "SCANNER");
+            row.put("title", "invalid");
+            row.put("id", UUID.randomUUID().toString());
+            row.put("originalSnapshot", Map.of("evidence", Map.of("scannerFindingId", identity)));
+            var findings = AiMigrationReportItems.adapt(List.of(row)).findings();
+            assertThat(findings).hasSize(1);
+            assertThat(findings.getFirst().evidence().get("scannerFindingId")).isEqualTo(row.get("id"));
         }
     }
 }

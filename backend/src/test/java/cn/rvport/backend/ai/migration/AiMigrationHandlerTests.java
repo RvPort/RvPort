@@ -18,7 +18,7 @@ class AiMigrationHandlerTests {
     final TaskExecutionContext context = mock(TaskExecutionContext.class);
 
     @Test
-    void 任务类型与委托执行() {
+    void exposesTaskTypeAndDelegatesExecution() {
         assertThat(handler.taskType()).isEqualTo("AI_MIGRATION");
 
         AiMigrationInput input = new AiMigrationInput(java.util.UUID.randomUUID(), java.util.UUID.randomUUID(),

@@ -90,7 +90,7 @@ class AiMigrationServiceTests {
     }
 
     @Test
-    void 创建成功固定执行身份并落运行() {
+    void createsRunWithFixedExecutionIdentityAndPersistsTaskInput() {
         var task = service.create(project, new AiMigrationRequest(null), actor, false, null);
 
         assertThat(task.type()).isEqualTo("AI_MIGRATION");
@@ -108,7 +108,7 @@ class AiMigrationServiceTests {
     }
 
     @Test
-    void 专项分析报告无需额外KB成功记录() {
+    void createsRunWithReportOnlySourceWithoutKbScanSuccessRecord() {
         when(kbScanRepository.findLatestSucceededRunBySourceRevision(project, revision)).thenReturn(Optional.empty());
         var task = service.create(project, null, actor, false, null);
         verify(repository).createRun(any(UUID.class), eq(project), org.mockito.ArgumentMatchers.isNull(),
@@ -121,7 +121,7 @@ class AiMigrationServiceTests {
     }
 
     @Test
-    void 任务输入里的运行id与实际创建的运行一致() {
+    void taskInputRunIdMatchesActuallyCreatedRun() {
         // 回归：运行 ID 此前在任务创建之后才生成，从不写入任务输入，
         // 导致所有 AI_MIGRATION 任务的 tasks.resource_id 恒为 NULL。
         service.create(project, new AiMigrationRequest(null), actor, false, null);
@@ -136,7 +136,7 @@ class AiMigrationServiceTests {
     }
 
     @Test
-    void 无报告与零可投影条目拒绝() {
+    void rejectsMissingReportAndZeroProjectableEntries() {
         // 输入源切换（loop change）：报告是唯一权威输入源，无报告优先拒绝
         when(reportSource.readiness(project)).thenReturn(Optional.empty());
         assertThatThrownBy(() -> service.create(project, null, actor, false, null))
@@ -153,7 +153,7 @@ class AiMigrationServiceTests {
     }
 
     @Test
-    void 阶段未绑定拒绝() {
+    void rejectsUnboundModelStage() {
         when(models.resolveAgentForStage(ModelProfileStage.AI_MIGRATION, actor))
                 .thenThrow(new ApiException(org.springframework.http.HttpStatus.BAD_REQUEST,
                         "MODEL_STAGE_NOT_BOUND", "未绑定"));
@@ -164,7 +164,7 @@ class AiMigrationServiceTests {
     }
 
     @Test
-    void 列表分页归一与详情鉴权() {
+    void normalizesListPaginationAndAuthorizesDetailAccess() {
         when(repository.countRuns(project)).thenReturn(1L);
         when(repository.listRuns(project, 0, 100)).thenReturn(List.of(runView()));
         var page = service.list(project, -5, 500, actor, false);
@@ -184,7 +184,7 @@ class AiMigrationServiceTests {
     }
 
     @Test
-    void 详情与列表携带产物元数据() {
+    void detailAndListCarryArtifactMetadata() {
         when(repository.countRuns(project)).thenReturn(1L);
         when(repository.listRuns(project, 0, 20)).thenReturn(List.of(runView()));
         when(repository.findRun(any())).thenReturn(Optional.of(runView()));
@@ -203,7 +203,7 @@ class AiMigrationServiceTests {
     }
 
     @Test
-    void 下载补丁与结果按类型取产物并带文件名() {
+    void downloadsPatchAndResultByTypeWithFilename() {
         when(repository.findRun(runId)).thenReturn(Optional.of(runView()));
         var diffArtifact = new cn.rvport.backend.artifact.StoredArtifactView(UUID.randomUUID(), project, taskId,
                 cn.rvport.backend.artifact.StoredArtifactOwnerType.AI_MIGRATION, runId, "MIGRATION_DIFF",
@@ -236,7 +236,7 @@ class AiMigrationServiceTests {
     }
 
     @Test
-    void 下载时运行不存在或产物缺失返回404() {
+    void downloadReturns404WhenRunOrArtifactMissing() {
         when(repository.findRun(UUID.randomUUID())).thenReturn(Optional.empty());
         assertThatThrownBy(() -> service.downloadArtifact(UUID.randomUUID(), AiMigrationService.ArtifactKind.DIFF,
                 actor, false))
@@ -251,7 +251,7 @@ class AiMigrationServiceTests {
     }
 
     @Test
-    void 产物内容接口返回文本并在超限时截断() throws Exception {
+    void artifactContentReturnsTextAndTruncatesOverLimit() throws Exception {
         when(repository.findRun(runId)).thenReturn(Optional.of(runView()));
         var artifact = new cn.rvport.backend.artifact.StoredArtifactView(UUID.randomUUID(), project, taskId,
                 cn.rvport.backend.artifact.StoredArtifactOwnerType.AI_MIGRATION, runId, "MIGRATION_DIFF",
@@ -277,7 +277,7 @@ class AiMigrationServiceTests {
     }
 
     @Test
-    void 产物内容读取失败映射为404() {
+    void artifactContentReadFailureMapsTo404() {
         when(repository.findRun(runId)).thenReturn(Optional.of(runView()));
         var artifact = new cn.rvport.backend.artifact.StoredArtifactView(UUID.randomUUID(), project, taskId,
                 cn.rvport.backend.artifact.StoredArtifactOwnerType.AI_MIGRATION, runId, "MIGRATION_RESULT",
@@ -298,7 +298,7 @@ class AiMigrationServiceTests {
     }
 
     @Test
-    void 产物类型路径值解析() {
+    void parsesArtifactKindFromPathValue() {
         assertThat(AiMigrationService.ArtifactKind.fromPathValue("diff"))
                 .isEqualTo(AiMigrationService.ArtifactKind.DIFF);
         assertThat(AiMigrationService.ArtifactKind.fromPathValue(" patch "))
@@ -313,7 +313,7 @@ class AiMigrationServiceTests {
         return new AiMigrationRunView(runId, project, taskId, scanRun, revision, "SUCCEEDED",
                 Map.of(), 3, 2, 1, 0, profileId, runtimeId, null, null, null);
     }
-    @Test void 版本化下载固定所选视图且原始模型结果永远保留第一版() {
+    @Test void versionedDownloadFixesSelectedViewAndKeepsOriginalResultAtFirstVersion() {
         var run=runView();when(repository.findRun(runId)).thenReturn(Optional.of(new AiMigrationRunView(run.id(),project,taskId,scanRun,revision,
                 "SUCCEEDED",Map.of("artifactVersion",3L),3,2,1,0,profileId,runtimeId,null,null,null)));
         var resource=new org.springframework.core.io.ByteArrayResource("fixed".getBytes());
@@ -356,7 +356,7 @@ class AiMigrationServiceTests {
     }
 
     @Test
-    void 产物类型别名与序列化短路() {
+    void resolvesArtifactKindAliasesAndShortCircuitsSerialization() {
         assertThat(AiMigrationService.ArtifactKind.fromPathValue(null)).isNull();
         assertThat(AiMigrationService.ArtifactKind.fromPathValue(" DIFF ")).isEqualTo(AiMigrationService.ArtifactKind.DIFF);
         assertThat(AiMigrationService.ArtifactKind.fromPathValue("patch")).isEqualTo(AiMigrationService.ArtifactKind.DIFF);

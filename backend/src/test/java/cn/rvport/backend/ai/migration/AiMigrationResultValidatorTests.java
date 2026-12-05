@@ -12,7 +12,7 @@ class AiMigrationResultValidatorTests {
     final ObjectMapper mapper = new ObjectMapper();
 
     @Test
-    void 正常结果分类计数() throws Exception {
+    void countsClassifiedStatusesInNormalResult() throws Exception {
         var root = mapper.readTree("""
                 {"entries":[
                   {"id":"finding:a","status":"DONE","changeSummary":"替换为 vadd","files":["src/a.c"]},
@@ -35,7 +35,7 @@ class AiMigrationResultValidatorTests {
     }
 
     @Test
-    void 未知与重复条目计数不静默丢弃() throws Exception {
+    void countsUnknownAndDuplicateEntriesWithoutSilentDrop() throws Exception {
         var root = mapper.readTree("""
                 {"entries":[
                   {"id":"finding:a","status":"DONE"},
@@ -53,7 +53,7 @@ class AiMigrationResultValidatorTests {
     }
 
     @Test
-    void 全部缺失与空集合() throws Exception {
+    void treatsEmptyEntriesAsAllMissing() throws Exception {
         var root = mapper.readTree("{\"entries\":[]}");
         var result = AiMigrationResultValidator.validate(List.of("finding:a"), root);
         assertThat(result.allMissing()).isTrue();
@@ -61,7 +61,7 @@ class AiMigrationResultValidatorTests {
     }
 
     @Test
-    void 仅重复与空期望集合() throws Exception {
+    void rejectsDuplicateOnlyEntriesAndAcceptsEmptyExpected() throws Exception {
         var dupOnly = mapper.readTree("""
                 {"entries":[
                   {"id":"finding:a","status":"DONE"},
@@ -80,7 +80,7 @@ class AiMigrationResultValidatorTests {
     }
 
     @Test
-    void 信封形态与同义字段容错() throws Exception {
+    void toleratesEnvelopeFormAndSynonymFields() throws Exception {
         var root = mapper.readTree("""
                 {"schemaVersion":"ai-migration.v1","scanRunId":"x","results":[
                   {"id":"finding:a","status":"DONE","summary":"改动说明","files":["src/a.c"]},
@@ -96,7 +96,7 @@ class AiMigrationResultValidatorTests {
     }
 
     @Test
-    void 非常规形态容错() throws Exception {
+    void toleratesNonstandardEntryShapes() throws Exception {
         var root = mapper.readTree("""
                 {"entries":[
                   {"id":"finding:a","status":"DONE","files":"not-array"},
@@ -111,7 +111,7 @@ class AiMigrationResultValidatorTests {
     }
 
     @Test
-    void 非法结构拒绝() {
+    void rejectsIllegalResultStructure() {
         assertThatThrownBy(() -> AiMigrationResultValidator.validate(List.of("finding:a"), null))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> AiMigrationResultValidator.validate(List.of("finding:a"),
@@ -126,7 +126,7 @@ class AiMigrationResultValidatorTests {
     }
 
     @Test
-    void 重复条目两次计数与files字段形态容错() throws Exception {
+    void countsDuplicateEntriesAndToleratesMalformedFilesField() throws Exception {
         var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
         var json = mapper.readTree(mapper.writeValueAsString(java.util.Map.of("entries", java.util.List.of(
                 java.util.Map.of("id", "a", "status", "DONE", "files", "not-array"),
@@ -143,7 +143,7 @@ class AiMigrationResultValidatorTests {
     }
 
     @Test
-    void changeSummary空白时回退到summary字段() throws Exception {
+    void fallsBackToSummaryWhenChangeSummaryBlank() throws Exception {
         var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
         // changeSummary 为空白 → 回退到 summary 同义字段
         var json = mapper.readTree(mapper.writeValueAsString(java.util.Map.of("entries", java.util.List.of(

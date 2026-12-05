@@ -51,9 +51,75 @@ public class TaskLogService {
             TaskLogContentResponse.LogContent content = taskLogRepository.findLatestRecord(taskId, entry.logType())
                     .map(record -> content(entry, record))
                     .orElseGet(() -> emptyContent(entry));
+            // merged 回退（方案③配套）：AI 迁移等任务只写 STDOUT/STDERR 记录、从不写 COMBINED，
+            // 而「合并输出」窗口的语义是两流按时间合并（与 log-increments 的 merged 一致）。
+            // 无 COMBINED 记录时回退为两流尾部的带前缀拼接，避免前端面板被整体隐藏。
+            if (entry.logType() == TaskLogType.COMBINED && isEmptyContent(content)) {
+                var merged = mergedFallback(taskId, entry);
+                if (merged != null) {
+                    logs.put(entry.type(), merged);
+                    continue;
+                }
+            }
             logs.put(entry.type(), content);
         }
         return new TaskLogContentResponse(logs);
+    }
+
+    private boolean isEmptyContent(TaskLogContentResponse.LogContent content) {
+        return content == null || content.logId() == null
+                || (content.totalLines() == 0 && content.content().isEmpty());
+    }
+
+    /**
+     * merged 回退：取 STDOUT/STDERR 最新记录，各读 entry.lines() 行尾部，
+     * 以 [STDOUT] / [STDERR] 行前缀拼接（与 log-increments merged 的标记一致）。
+     * 两流记录都缺失时返回 null（维持 emptyContent 语义）。
+     */
+    private TaskLogContentResponse.LogContent mergedFallback(UUID taskId, TaskLogContentRequest.Entry entry) {
+        var stdoutRecord = taskLogRepository.findLatestRecord(taskId, TaskLogType.STDOUT).orElse(null);
+        var stderrRecord = taskLogRepository.findLatestRecord(taskId, TaskLogType.STDERR).orElse(null);
+        if (stdoutRecord == null && stderrRecord == null) {
+            return null;
+        }
+        int halfLines = Math.max(1, entry.lines() / 2);
+        StringBuilder merged = new StringBuilder();
+        long totalLines = 0;
+        if (stdoutRecord != null) {
+            totalLines += stdoutRecord.getLineCount() == null ? 0 : stdoutRecord.getLineCount();
+            merged.append(toPrefixedTail(stdoutRecord, halfLines, "[STDOUT] "));
+        }
+        if (stderrRecord != null) {
+            totalLines += stderrRecord.getLineCount() == null ? 0 : stderrRecord.getLineCount();
+            merged.append(toPrefixedTail(stderrRecord, halfLines, "[STDERR] "));
+        }
+        // 总行数为两流之和；hasMore 不适用于拼接视图（回退只给尾部快照）
+        int returnedLines = (int) merged.toString().lines().filter(line -> !line.isBlank()).count();
+        return new TaskLogContentResponse.LogContent(
+                entry.type(),
+                stdoutRecord != null ? stdoutRecord.getId() : stderrRecord.getId(),
+                entry.offset(),
+                entry.lines(),
+                returnedLines,
+                totalLines,
+                false,
+                TaskLogSanitizer.safeContent(merged.toString())
+        );
+    }
+
+    /** 单条记录的尾部内容，每行加流前缀（行内已有前缀的不重复添加）。 */
+    private String toPrefixedTail(TaskLogsRecord record, int lines, String prefix) {
+        Path path = resolveLogPath(record.getFilePath());
+        if (!Files.isRegularFile(path)) {
+            return "";
+        }
+        String tail = TaskLogSanitizer.safeContent(TaskLogTailReader.read(path, 0, lines).content());
+        var result = new StringBuilder();
+        for (String line : tail.split("\n", -1)) {
+            if (line.isBlank()) continue;
+            result.append(line.startsWith("[STDOUT] ") || line.startsWith("[STDERR] ") ? line : prefix + line).append('\n');
+        }
+        return result.toString();
     }
 
     @Transactional

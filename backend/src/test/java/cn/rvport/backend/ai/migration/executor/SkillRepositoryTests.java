@@ -78,7 +78,7 @@ class SkillRepositoryTests {
     }
 
     @Test
-    void 空目录触发克隆且幂等() throws IOException {
+    void clonesEmptyDirectoryAndIsIdempotent() throws IOException {
         Path root = temp.resolve("ai-skills");
         StubGit git = new StubGit();
 
@@ -92,7 +92,7 @@ class SkillRepositoryTests {
     }
 
     @Test
-    void 克隆失败抛出原始异常() {
+    void propagatesOriginalExceptionWhenCloneFails() {
         StubGit git = new StubGit();
         git.failure = new IllegalStateException("GIT_FAILED(128): network unreachable");
         // git 进程失败（非 IO）直接透传，保留退出码上下文
@@ -101,7 +101,7 @@ class SkillRepositoryTests {
     }
 
     @Test
-    void 配置代理时仅联网命令携带代理且原样透传给git() throws IOException {
+    void propagatesProxyToNetworkCommandsOnlyAndPassesItVerbatimToGit() throws IOException {
         StubGit git = new StubGit();
         git.phase(Map.of(
                 "rev-parse HEAD", "a",
@@ -130,7 +130,7 @@ class SkillRepositoryTests {
     }
 
     @Test
-    void 仓库记录的远端与配置不一致时先换源再拉取() throws IOException {
+    void realignsRemoteBeforeFetchingWhenRecordedRemoteDiffersFromConfig() throws IOException {
         StubGit git = new StubGit();
         git.recordedRemote = "file:///opt/old-remote";
         git.phase(Map.of(
@@ -155,7 +155,7 @@ class SkillRepositoryTests {
     }
 
     @Test
-    void 远端已与配置一致时不重复换源() throws IOException {
+    void skipsRemoteRealignmentWhenRecordedRemoteAlreadyMatchesConfig() throws IOException {
         StubGit git = new StubGit();
         git.phase(Map.of(
                 "rev-parse HEAD", "a",
@@ -174,7 +174,7 @@ class SkillRepositoryTests {
     }
 
     @Test
-    void 未配置代理时联网命令不带代理() throws IOException {
+    void omitsProxyFromNetworkCommandsWhenProxyNotConfigured() throws IOException {
         StubGit git = new StubGit();
         var repository = new SkillRepository(
                 new SkillRepositoryProperties(temp.resolve("plain"), "https://example/skills.git", "main", "  "), git);
@@ -186,7 +186,7 @@ class SkillRepositoryTests {
     }
 
     @Test
-    void 状态查询报告远端领先与差异摘要() throws IOException {
+    void reportsRemoteLagAndDiffStatSummaryOnStatus() throws IOException {
         StubGit git = new StubGit();
         git.phase(Map.of(
                 "rev-parse HEAD", "aaa111",
@@ -204,7 +204,7 @@ class SkillRepositoryTests {
     }
 
     @Test
-    void 更新前进到远端并统计文件数() throws IOException {
+    void updatesFastForwardToRemoteAndCountsChangedFiles() throws IOException {
         StubGit git = new StubGit();
         git.phase(Map.of(
                 "rev-parse HEAD", "old000",
@@ -223,7 +223,7 @@ class SkillRepositoryTests {
     }
 
     @Test
-    void 技能仓库配置默认值与显式值() {
+    void skillRepositoryPropertiesExposeDefaultsAndExplicitValues() {
         var defaults = new SkillRepositoryProperties(null, null, " ", null);
         assertThat(defaults.skillsRoot()).isEqualTo(java.nio.file.Path.of("/var/lib/rvport/ai-skills"));
         assertThat(defaults.remoteUrl()).contains("rvport-skills");
@@ -237,7 +237,7 @@ class SkillRepositoryTests {
     }
 
     @Test
-    void 进程git客户端的超时与失败路径() throws Exception {
+    void processGitClientCoversTimeoutAndFailurePaths() throws Exception {
         org.junit.jupiter.api.Assumptions.assumeTrue(
                 java.util.Arrays.stream(System.getenv("PATH").split(":"))
                         .anyMatch(p -> java.nio.file.Files.isRegularFile(java.nio.file.Path.of(p, "git"))),
@@ -264,7 +264,7 @@ class SkillRepositoryTests {
     }
 
     @Test
-    void 差异摘要超长裁剪() throws IOException {
+    void truncatesOverlongDiffStatSummary() throws IOException {
         StringBuilder big = new StringBuilder();
         for (int i = 0; i < 300; i++) {
             big.append(" file").append(i).append(" | 2 +-\n");
@@ -280,7 +280,7 @@ class SkillRepositoryTests {
     }
 
     @Test
-    void 更新统计行解析与空diff防御() throws IOException {
+    void parsesUpdateStatLinesAndToleratesEmptyDiff() throws IOException {
         StubGit git = new StubGit();
         git.phase(Map.of(
                 "rev-parse HEAD", "a",
@@ -295,12 +295,12 @@ class SkillRepositoryTests {
     }
 
     @Test
-    void 目录不存在时技能列表为空() {
+    void returnsEmptySkillListWhenDirectoryMissing() {
         assertThat(repository(temp.resolve("nope"), new StubGit()).listSkills()).isEmpty();
     }
 
     @Test
-    void 差异摘要与统计行为null输入防御() throws IOException {
+    void toleratesNullInputsForDiffStatSummaryAndStatLines() throws IOException {
         // read 返回 null（stub 未命中场景下 phase 返回 null）
         StubGit git = new StubGit() {
             @Override
@@ -321,7 +321,7 @@ class SkillRepositoryTests {
     }
 
     @Test
-    void 零落后时差异摘要为空字符串() throws IOException {
+    void diffStatSummaryIsEmptyStringWhenZeroCommitsBehind() throws IOException {
         StubGit git = new StubGit();
         git.phase(Map.of(
                 "rev-parse HEAD", "a",
@@ -332,7 +332,7 @@ class SkillRepositoryTests {
     }
 
     @Test
-    void 更新统计行超50行截断() throws IOException {
+    void truncatesUpdateStatLinesAtFifty() throws IOException {
         StringBuilder many = new StringBuilder();
         for (int i = 0; i < 80; i++) {
             many.append(" f").append(i).append(" | 1 +\n");
@@ -349,7 +349,7 @@ class SkillRepositoryTests {
     }
 
     @Test
-    void 属性null与空白组合全兜底() {
+    void propertiesFallBackOnNullAndBlankCombinations() {
         var allNull = new SkillRepositoryProperties(null, null, null, null);
         assertThat(allNull.remoteUrl()).isEqualTo("https://github.com/zte-riscv/rvport-skills.git");
         assertThat(allNull.branch()).isEqualTo("master");
@@ -360,7 +360,7 @@ class SkillRepositoryTests {
     }
 
     @Test
-    void 未初始化目录状态查询先克隆() throws IOException {
+    void statusClonesFirstWhenDirectoryNotInitialized() throws IOException {
         StubGit git = new StubGit();
         git.phase(Map.of(
                 "rev-parse HEAD", "aaa",
@@ -373,7 +373,7 @@ class SkillRepositoryTests {
     }
 
     @Test
-    void 克隆的中断路径与父目录已存在() throws IOException {
+    void clonePropagatesInterruptionAndToleratesExistingParentDirectory() throws IOException {
         StubGit git = new StubGit() {
             @Override
             public void run(Path dir, Duration timeout, String... args) {
@@ -389,7 +389,7 @@ class SkillRepositoryTests {
     }
 
     @Test
-    void read时传入noPager参数不重复注入() throws IOException {
+    void readDoesNotReinjectNoPagerWhenCallerPassesIt() throws IOException {
         // ProcessGitCli.execute 对含 --no-pager 的 args 不二次添加（防御分支）
         org.junit.jupiter.api.Assumptions.assumeTrue(
                 java.util.Arrays.stream(System.getenv("PATH").split(":"))
@@ -406,13 +406,13 @@ class SkillRepositoryTests {
     }
 
     @Test
-    void 生产构造器使用进程git() {
+    void productionConstructorUsesProcessGit() {
         var repository = new SkillRepository(new SkillRepositoryProperties(temp.resolve("prod"), null, null, null));
         assertThat(repository).isNotNull();
     }
 
     @Test
-    void 父目录无法创建时克隆包装为SKILL_CLONE_FAILED() throws IOException {
+    void cloneWrapsFailureAsSkillCloneFailedWhenParentDirectoryCannotBeCreated() throws IOException {
         // 父路径是普通文件 → createDirectories 抛 IOException → SKILL_CLONE_FAILED 包装
         Path blocker = temp.resolve("blocker");
         Files.writeString(blocker, "x");
@@ -422,14 +422,14 @@ class SkillRepositoryTests {
     }
 
     @Test
-    void 非目录路径技能列表吞异常为空() throws IOException {
+    void listSkillsSwallowsExceptionAndReturnsEmptyForNonDirectoryPath() throws IOException {
         Path notDir = temp.resolve("file-not-dir");
         Files.writeString(notDir, "x");
         assertThat(repository(notDir, new StubGit()).listSkills()).isEmpty();
     }
 
     @Test
-    void 真实git链路从本地远端克隆并查询状态() throws IOException {
+    void realGitChainClonesFromLocalRemoteAndQueriesStatus() throws IOException {
         org.junit.jupiter.api.Assumptions.assumeTrue(
                 java.util.Arrays.stream(System.getenv("PATH").split(":"))
                         .anyMatch(p -> java.nio.file.Files.isRegularFile(java.nio.file.Path.of(p, "git"))),
@@ -485,7 +485,7 @@ class SkillRepositoryTests {
     }
 
     @Test
-    void 无更新时零变更且不reset() throws IOException {
+    void updateReportsZeroChangesAndSkipsResetWhenRemoteUnchanged() throws IOException {
         StubGit git = new StubGit();
         git.phase(Map.of(
                 "rev-parse HEAD", "same1",
@@ -511,7 +511,7 @@ class SkillRepositoryTests {
     }
 
     @Test
-    void 进程git_成功时合并输出并默认注入noPager() throws Exception {
+    void processGitMergesStreamsAndInjectsNoPagerByDefaultOnSuccess() throws Exception {
         String path = fakeGitOnPath("printf 'rev-a\\n'; echo 'warn: line' >&2; exit 0");
         String out = runWithEnv("PATH", path,
                 () -> new SkillRepository.ProcessGitCli().read(temp, "rev-parse", "HEAD"));
@@ -523,7 +523,7 @@ class SkillRepositoryTests {
     }
 
     @Test
-    void 进程git_参数含noPager时不重复注入() throws Exception {
+    void processGitDoesNotReinjectNoPagerWhenArgsAlreadyContainIt() throws Exception {
         String seen = runWithEnv("PATH", fakeGitOnPath("printf '%s\\n' \"$@\"; exit 0"),
                 () -> new SkillRepository.ProcessGitCli().read(temp, "--no-pager", "log", "-1"));
         assertThat(seen).isEqualTo("--no-pager\nlog\n-1\n");
@@ -533,7 +533,7 @@ class SkillRepositoryTests {
     }
 
     @Test
-    void 进程git_失败时带退出码并裁剪长输出() throws Exception {
+    void processGitReportsExitCodeAndTruncatesLongOutputOnFailure() throws Exception {
         String path = fakeGitOnPath("printf 'x%.0s' $(seq 3000); echo; exit 3");
         String first = path.substring(0, path.indexOf(java.io.File.pathSeparator));
         assertThat(Files.isExecutable(Path.of(first, "git"))).isTrue();
@@ -549,7 +549,7 @@ class SkillRepositoryTests {
     }
 
     @Test
-    void 进程git_超时强制结束进程() throws Exception {
+    void processGitKillsProcessOnTimeout() throws Exception {
         String path = fakeGitOnPath("sleep 30");
         long started = System.nanoTime();
         assertThatThrownBy(() -> runWithEnv("PATH", path,
@@ -559,14 +559,14 @@ class SkillRepositoryTests {
     }
 
     @Test
-    void 进程git_无法启动时包装为GIT_ERROR() throws Exception {
+    void processGitWrapsStartupFailureAsGitError() throws Exception {
         // 工作目录不存在 → ProcessBuilder.start() 抛 IOException → GIT_ERROR
         assertThatThrownBy(() -> new SkillRepository.ProcessGitCli().read(temp.resolve("missing"), "status"))
                 .hasMessageContaining("GIT_ERROR");
     }
 
     @Test
-    void 进程git_等待期间被中断时保留中断标记() throws Exception {
+    void processGitPreservesInterruptFlagWhenWaitIsInterrupted() throws Exception {
         String path = fakeGitOnPath("sleep 30");
         AtomicBoolean interrupted = new AtomicBoolean();
         AtomicReference<Throwable> thrown = new AtomicReference<>();
@@ -590,7 +590,7 @@ class SkillRepositoryTests {
     }
 
     @Test
-    void 列举技能时目录读取失败返回空() throws Exception {
+    void listSkillsReturnsEmptyWhenDirectoryReadFails() throws Exception {
         // 目录本身是符号链接且悬空 → isDirectory 为 false，走空结果分支
         Path dangling = temp.resolve("dangling");
         Files.createSymbolicLink(dangling, temp.resolve("nowhere"));

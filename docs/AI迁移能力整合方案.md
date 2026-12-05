@@ -142,6 +142,11 @@ kb_findings 状态更新 → verify 阶段重新投影 → marking 回写 → �
 
 **过滤规则**（不投影的 Finding）：
 
+> **2026-12-03 取代注记**：本节过滤规则与「一对多处理」已被
+> `docs/superpowers/specs/2026-12-03-ai-migration-1to1-projection-design.md`（一比一投影）取代：
+> 人工复核是唯一过滤器，评估报告条目除人工明确排除（EXCLUDED）外全量一比一投影；
+> 同源合并取消，条目身份统一为报告条目 UUID。下文保留仅为历史设计溯源。
+
 - `conclusion.actionable == false` 或 `conclusion.status == "inactive"` → 跳过（已被架构宏保护，无迁移工作量）；
 - hint 类（`severity == "info"` 且非 actionable）→ 跳过；
 - 重复指纹（`fingerprint` 字段）→ 去重。

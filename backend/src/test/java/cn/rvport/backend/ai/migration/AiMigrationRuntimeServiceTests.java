@@ -177,14 +177,14 @@ class AiMigrationRuntimeServiceTests {
     }
 
     @Test
-    void 项目不匹配拒绝() {
+    void rejectsProjectMismatch() {
         var foreign = new AiMigrationInput(UUID.randomUUID(), runId, scanRun, revision, selection, Map.of());
         assertThatThrownBy(() -> service.migrate(foreign, context))
                 .hasMessageContaining("输入非法");
     }
 
     @Test
-    void 固定源码缺失拒绝而不回退可变工作副本() throws Exception {
+    void rejectsMissingFixedSourceWithoutFallingBackToMutableWorkingCopy() throws Exception {
         when(fixedSources.prepare(any())).thenThrow(new IOException("SOURCE_COMMIT_UNAVAILABLE"));
         assertThatThrownBy(() -> service.migrate(input, context))
                 .hasMessageContaining("SOURCE_COMMIT_UNAVAILABLE");
@@ -192,14 +192,14 @@ class AiMigrationRuntimeServiceTests {
     }
 
     @Test
-    void 运行时空条目翻译与任务异常透传() throws Exception {
+    void translatesRuntimeEmptyEntriesAndPropagatesTaskException() throws Exception {
         when(agentRuntime.run(any(), any(), any(), any(), any())).thenThrow(new IOException("AI_MIGRATION_NO_ENTRIES"));
         assertThatThrownBy(() -> service.migrate(input, context))
                 .extracting("errorCode").isEqualTo(TaskErrorCode.AI_MIGRATION_NO_ENTRIES);
     }
 
     @Test
-    void 任务级异常透传() throws Exception {
+    void propagatesTaskLevelExceptions() throws Exception {
         when(agentRuntime.run(any(), any(), any(), any(), any()))
                 .thenThrow(new TaskExecutionException(TaskErrorCode.INPUT_INVALID, "x", null));
         assertThatThrownBy(() -> service.migrate(input, context))
@@ -207,14 +207,14 @@ class AiMigrationRuntimeServiceTests {
     }
 
     @Test
-    void 空项目号输入拒绝() {
+    void rejectsNullProjectIdInput() {
         var nullProject = new AiMigrationInput(null, runId, scanRun, revision, selection, null);
         assertThatThrownBy(() -> service.migrate(nullProject, context))
                 .hasMessageContaining("输入非法");
     }
 
     @Test
-    void 执行中断恢复中断标志() throws Exception {
+    void restoresInterruptFlagWhenExecutionIsInterrupted() throws Exception {
         when(agentRuntime.run(any(), any(), any(), any(), any())).thenThrow(new InterruptedException());
         assertThatThrownBy(() -> service.migrate(input, context))
                 .hasMessageContaining("被中断");
@@ -223,7 +223,7 @@ class AiMigrationRuntimeServiceTests {
     }
 
     @Test
-    void 完整链推进状态入库产物并登记归档() throws Exception {
+    void runsFullChainAdvancingStatusPersistingArtifactsAndRegisteringArchive() throws Exception {
         var executed = new AiMigrationAgentRuntime.Executed(executedResult(), "+ diff".getBytes());
         when(agentRuntime.run(any(), any(), eq(selection), eq(context), any())).thenReturn(executed);
 
@@ -244,7 +244,7 @@ class AiMigrationRuntimeServiceTests {
         verify(archiveCandidateRegistrar).registerAiMigration(any(), any(), any());
     }
 
-    @Test void 其他项目的源码身份不可物化() throws Exception {
+    @Test void rejectsForeignProjectSourceIdentityMaterialization() throws Exception {
         when(sourceRepository.findById(revision)).thenReturn(Optional.of(new SourceRevisionView(revision,UUID.randomUUID(),
                 cn.rvport.backend.source.SourceRevisionType.ARCHIVE,"v1",null,null,null,null,null,"/tmp/untrusted",null,true,actor,null)));
         assertThatThrownBy(()->service.migrate(input,context)).extracting("errorCode").isEqualTo(TaskErrorCode.PROJECT_MISMATCH);
@@ -252,7 +252,7 @@ class AiMigrationRuntimeServiceTests {
     }
 
     @Test
-    void 任务不匹配与输入非法拒绝() throws Exception {
+    void rejectsTaskMismatchAndInvalidInput() throws Exception {
         var mismatch = new AiMigrationInput(project, runId, scanRun, revision, selection, Map.of());
         when(repository.findByTaskId(taskId)).thenReturn(Optional.of(new AiMigrationRunView(runId, project,
                 UUID.randomUUID(), scanRun, revision, "PENDING", Map.of(), 0, 0, 0, 0, profileId, runtimeId, null,
@@ -267,7 +267,7 @@ class AiMigrationRuntimeServiceTests {
     }
 
     @Test
-    void 空投影拒绝() throws Exception {
+    void rejectsEmptyProjection() throws Exception {
         when(kbScanRepository.listAllFindingViews(scanRun)).thenReturn(List.of(finding("finding:x", "test_asset")));
         assertThatThrownBy(() -> service.migrate(input, context))
                 .isInstanceOf(TaskExecutionException.class)
@@ -275,28 +275,28 @@ class AiMigrationRuntimeServiceTests {
     }
 
     @Test
-    void 输出非法翻译为不可重试码() throws Exception {
+    void translatesInvalidOutputToNonRetryableCode() throws Exception {
         when(agentRuntime.run(any(), any(), any(), any(), any())).thenThrow(new IOException("AGENT_OUTPUT_INVALID"));
         assertThatThrownBy(() -> service.migrate(input, context))
                 .extracting("errorCode").isEqualTo(TaskErrorCode.AI_MIGRATION_OUTPUT_INVALID);
     }
 
     @Test
-    void 模型身份缺失翻译为未配置码() throws Exception {
+    void translatesMissingModelIdentityToNotConfiguredCode() throws Exception {
         when(agentRuntime.run(any(), any(), any(), any(), any())).thenThrow(ModelExecutionSelection.missing());
         assertThatThrownBy(() -> service.migrate(input, context))
                 .extracting("errorCode").isEqualTo(TaskErrorCode.AI_MIGRATION_MODEL_NOT_CONFIGURED);
     }
 
     @Test
-    void 其余执行失败翻译为通用码() throws Exception {
+    void translatesOtherExecutionFailuresToGenericCode() throws Exception {
         when(agentRuntime.run(any(), any(), any(), any(), any())).thenThrow(new IOException("AI_MIGRATION_AGENT_TIMEOUT"));
         assertThatThrownBy(() -> service.migrate(input, context))
                 .extracting("errorCode").isEqualTo(TaskErrorCode.HANDLER_FAILED);
     }
 
     @Test
-    void 重试必然复现的失败翻译为不可重试码() throws Exception {
+    void translatesDeterministicallyReproducibleFailuresToNonRetryableCode() throws Exception {
         // 工作区被篡改、执行器配置无效、补丁生成失败：重跑同一任务结果相同，
         // 重试只会重复消耗一次完整的代理运行。
         for (String cause : List.of("AI_MIGRATION_BASELINE_MODIFIED", "AI_MIGRATION_INPUT_MODIFIED",
@@ -314,7 +314,7 @@ class AiMigrationRuntimeServiceTests {
     }
 
     @Test
-    void 偶发性失败保持可重试() throws Exception {
+    void keepsTransientFailuresRetryable() throws Exception {
         // 技能克隆失败、代理超时、代理异常退出可能是瞬时的（网络、模型侧），重试有意义。
         for (String cause : List.of("AI_MIGRATION_SKILL_CLONE_FAILED: GIT_FAILED(128)",
                 "AI_MIGRATION_AGENT_TIMEOUT", "AI_MIGRATION_AGENT_FAILED")) {
@@ -328,7 +328,7 @@ class AiMigrationRuntimeServiceTests {
     }
 
     @Test
-    void 不可重试的失败向用户说明原因() throws Exception {
+    void explainsNonRetryableFailureReasonToUser() throws Exception {
         when(agentRuntime.run(any(), any(), any(), any(), any())).thenThrow(new IOException("AI_MIGRATION_BASELINE_MODIFIED"));
         assertThatThrownBy(() -> service.migrate(input, context))
                 .isInstanceOf(TaskExecutionException.class)
@@ -336,7 +336,7 @@ class AiMigrationRuntimeServiceTests {
     }
 
     @Test
-    void 产物写失败时不回写成功() throws Exception {
+    void doesNotMarkSuccessWhenArtifactWriteFails() throws Exception {
         when(agentRuntime.run(any(), any(), eq(selection), eq(context), any()))
                 .thenReturn(new AiMigrationAgentRuntime.Executed(executedResult(), "+ diff".getBytes()));
         when(storedArtifactService.storeFile(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
@@ -384,7 +384,7 @@ class AiMigrationRuntimeServiceTests {
     }
 
     @Test
-    void 模型连接缺失的IO异常翻译为业务错误码() {
+    void translatesModelConnectionMissingIOExceptionToBusinessErrorCode() {
         var translated = service.translate(new java.io.IOException("AI_MIGRATION_MODEL_NOT_CONFIGURED"));
         assertThat(translated.errorCode()).isEqualTo(TaskErrorCode.AI_MIGRATION_MODEL_NOT_CONFIGURED);
         assertThat(translated.getMessage()).contains("模型配置").contains("Model Configuration");

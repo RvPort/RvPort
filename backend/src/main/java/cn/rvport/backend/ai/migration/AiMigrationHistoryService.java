@@ -203,6 +203,10 @@ public class AiMigrationHistoryService {
                 }
                 Map<String, Object> evidence = (Map<String, Object>) original.get("evidence");
                 Object scannerId = evidence == null ? null : evidence.get("scannerFindingId");
+                // 条目 id 兜底：一比一运行的投影身份是条目 UUID，快照 evidence 里可能仍是 stable id
+                if (scannerId == null) {
+                    scannerId = original.get("id");
+                }
                 String file = Objects.toString(original.get("filePath"), "");
                 if (scannerId != null && !changedFiles.contains(file)) {
                     resetIds.add(scannerId.toString());
@@ -295,4 +299,103 @@ public class AiMigrationHistoryService {
     static String safeRepoFileName(String relative) {
         return relative == null ? "" : relative.replace('\\', '/');
     }
+
+    // ═══ 编辑修复结果（editor）：工作区 / 文件 / 乐观锁保存 / 补丁 ═══
+
+    /** 编辑器用：定位运行（复用 locate 语义），供 Controller 校验运行存在与访问权。 */
+    public void locateForEditor(UUID runId, UUID actorUserId, boolean superAdmin) {
+        locate(runId, actorUserId, superAdmin);
+    }
+
+    /** 编辑提交历史（manual 类型提交列表，复用 history 通道）。 */
+    public List<HistoryResponse> editorCommitHistory(UUID runId, UUID actorUserId, boolean superAdmin)
+            throws IOException, InterruptedException {
+        return history(runId, actorUserId, superAdmin).stream()
+                .filter(r -> "manual".equals(r.type()))
+                .toList();
+    }
+
+    /** 编辑工作区视图：AI 提交哈希、当前 HEAD、相对首基线的变更文件清单。 */
+    public Map<String, Object> editorWorkspace(UUID runId, UUID actorUserId, boolean superAdmin)
+            throws IOException, InterruptedException {
+        Located located = locate(runId, actorUserId, superAdmin);
+        requireRepository(located);
+        Path repoPath = located.repoPath();
+        String head = repo.headHashOrThrow(repoPath);
+        String aiCommit = repo.aiCommitHash(repoPath);
+        String since = aiCommit == null ? repo.firstInitHash(repoPath) : repo.firstInitHash(repoPath);
+        List<String> files = repo.changedFiles(repoPath, since == null ? "HEAD" : since);
+        return Map.of(
+                "aiCommit", aiCommit == null ? "" : aiCommit,
+                "head", head,
+                "files", files);
+    }
+
+    /** 编辑器文件内容：git show ref:path；非法 ref/路径或缺失时抛业务异常。 */
+    public String editorFile(UUID runId, UUID actorUserId, boolean superAdmin, String ref, String path)
+            throws IOException, InterruptedException {
+        Located located = locate(runId, actorUserId, superAdmin);
+        requireRepository(located);
+        String content = repo.showFile(located.repoPath(), ref, path);
+        if (content == null) {
+            throw new cn.rvport.backend.common.error.ApiException(
+                    org.springframework.http.HttpStatus.NOT_FOUND, "AI_MIGRATION_EDITOR_FILE_NOT_FOUND",
+                    "文件不存在于指定版本 / File not found in the requested revision");
+        }
+        return content;
+    }
+
+    /**
+     * 保存人工编辑（乐观锁）：校验 HEAD == baseCommit → 逐条写文件 → manual 类型提交。
+     * 冲突抛 409 AI_MIGRATION_EDITOR_CONFLICT；路径非法抛 400；提交产生 type=manual stage=end。
+     */
+    public Map<String, String> saveEdits(UUID runId, UUID actorUserId, boolean superAdmin,
+            String baseCommit, List<Map<String, String>> changes)
+            throws IOException, InterruptedException {
+        Located located = locate(runId, actorUserId, superAdmin);
+        requireRepository(located);
+        Path repoPath = located.repoPath();
+        String head = repo.headHashOrThrow(repoPath);
+        if (baseCommit == null || !head.equals(baseCommit)) {
+            throw new cn.rvport.backend.common.error.ApiException(
+                    org.springframework.http.HttpStatus.CONFLICT, "AI_MIGRATION_EDITOR_CONFLICT",
+                    "工作区已变化，请刷新后重试 / Workspace changed; refresh and retry");
+        }
+        if (changes == null || changes.isEmpty()) {
+            throw new cn.rvport.backend.common.error.ApiException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "AI_MIGRATION_EDITOR_EDIT_INVALID",
+                    "编辑条目为空 / Empty edit set");
+        }
+        Path repoRoot = repoPath.toAbsolutePath().normalize();
+        for (Map<String, String> change : changes) {
+            String path = change.get("path");
+            String content = change.get("content");
+            if (path == null || content == null) {
+                throw new cn.rvport.backend.common.error.ApiException(
+                        org.springframework.http.HttpStatus.BAD_REQUEST, "AI_MIGRATION_EDITOR_EDIT_INVALID",
+                        "编辑条目缺少 path 或 content");
+            }
+            // 前端 files[] 来自 git diff --name-only（相对仓库根，如 source/a.c），
+            // 直接落仓库根下；路径逃逸防护保持
+            Path target = repoRoot.resolve(path).normalize();
+            if (!target.startsWith(repoRoot) || target.equals(repoRoot)) {
+                throw new cn.rvport.backend.common.error.ApiException(
+                        org.springframework.http.HttpStatus.BAD_REQUEST, "AI_MIGRATION_SOURCE_PATH_UNSAFE",
+                        "编辑路径非法 / Unsafe editor path");
+            }
+            Files.createDirectories(target.getParent());
+            Files.writeString(target, content, StandardCharsets.UTF_8);
+        }
+        String commit = repo.commit(repoPath, "manual", "end", "rvport-agent", "editor-save", false);
+        return Map.of("baseCommit", head, "commit", commit);
+    }
+
+    /** 编辑器提交补丁文本（该提交相对父提交的 diff）。 */
+    public String editorPatch(UUID runId, UUID actorUserId, boolean superAdmin, String commit)
+            throws IOException, InterruptedException {
+        Located located = locate(runId, actorUserId, superAdmin);
+        requireRepository(located);
+        return repo.commitPatch(located.repoPath(), commit);
+    }
+
 }

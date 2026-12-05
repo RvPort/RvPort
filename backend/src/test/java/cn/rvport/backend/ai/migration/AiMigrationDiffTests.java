@@ -108,7 +108,7 @@ class AiMigrationDiffTests {
     }
 
     @Test
-    void diff超时时终止进程并失败() throws Exception {
+    void killsProcessAndFailsWhenDiffTimesOut() throws Exception {
         prepareSource();
         // 真实子进程：睡 60 秒，远超注入的超时
         var service = runtime(ws -> new ProcessBuilder("sh", "-c", "sleep 60").directory(ws.toFile()).start(),
@@ -122,7 +122,7 @@ class AiMigrationDiffTests {
     }
 
     @Test
-    void diff以错误退出码结束时失败() throws Exception {
+    void failsWhenDiffExitsWithErrorCode() throws Exception {
         prepareSource();
         var service = runtime(ws -> new ProcessBuilder("sh", "-c", "echo 'diff: serious trouble' >&2; exit 2")
                 .directory(ws.toFile()).start(), Duration.ofMinutes(1));
@@ -135,7 +135,7 @@ class AiMigrationDiffTests {
     }
 
     @Test
-    void diff有差异时退出码为1且错误输出仍记入日志() throws Exception {
+    void keepsPatchAndLogsStderrWhenDiffExitsWithCode1ForDifferences() throws Exception {
         // 退出码 1 = 有差异，是正常结果；stderr 有内容也不应导致失败
         prepareSource();
         var service = runtime(ws -> new ProcessBuilder("sh", "-c",
@@ -149,7 +149,7 @@ class AiMigrationDiffTests {
     }
 
     @Test
-    void 错误输出超长时只保留头部写入日志() throws Exception {
+    void truncatesOversizedErrorOutputToHeadInLog() throws Exception {
         prepareSource();
         // 产生远超日志上限的 stderr，验证截断（clip）且不因管道写满而卡死
         var service = runtime(ws -> new ProcessBuilder("sh", "-c",
@@ -173,7 +173,7 @@ class AiMigrationDiffTests {
     }
 
     @Test
-    void 错误输出未超长时完整记录且不带截断标记() throws Exception {
+    void logsFullErrorOutputWithoutTruncationMarkWhenWithinLimit() throws Exception {
         prepareSource();
         var service = runtime(ws -> new ProcessBuilder("sh", "-c", "echo 'short error' >&2; exit 2")
                 .directory(ws.toFile()).start(), Duration.ofMinutes(1));
@@ -188,7 +188,7 @@ class AiMigrationDiffTests {
     }
 
     @Test
-    void 读取补丁正文失败时不返回残缺补丁() throws Exception {
+    void failsWithoutReturningPartialPatchWhenPatchReadFails() throws Exception {
         prepareSource();
         // stdout 流在读取过程中抛 IO 错误：模拟管道异常
         var service = runtime(ws -> new StubProcess(new InputStream() {
@@ -208,7 +208,7 @@ class AiMigrationDiffTests {
     }
 
     @Test
-    void 等待diff时被中断则向上传播中断并终止进程() throws Exception {
+    void propagatesInterruptionAndKillsProcessWhenWaitingForDiff() throws Exception {
         prepareSource();
         var holder = new java.util.concurrent.atomic.AtomicReference<Process>();
         var service = runtime(ws -> {

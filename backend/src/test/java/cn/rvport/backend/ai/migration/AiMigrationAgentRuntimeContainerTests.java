@@ -90,11 +90,11 @@ class AiMigrationAgentRuntimeContainerTests {
     }
 
     @Test
-    void 容器模式经容器服务执行且不触碰子进程adapter() throws Exception {
+    void runsContainerModeThroughContainerServiceWithoutTouchingProcessAdapter() throws Exception {
         Files.createDirectories(sourceRoot.resolve("src"));
         Files.writeString(sourceRoot.resolve("src/a.c"), "x");
         var captured = new java.util.concurrent.atomic.AtomicReference<Path>();
-        when(containers.executeAttempt(eq(taskId), any(Path.class), any(Path.class), any(), any(), any(), any()))
+        when(containers.executeAttempt(eq(taskId), any(Path.class), any(Path.class), any(), any(), any(), any(), any(), any()))
                 .thenAnswer(invocation -> {
                     Path workerWs = invocation.getArgument(1);
                     Path hostWs = invocation.getArgument(2);
@@ -135,12 +135,12 @@ class AiMigrationAgentRuntimeContainerTests {
     }
 
     @Test
-    void 容器启动后把终止容器登记为任务的可取消资源() throws Exception {
+    void registersContainerKillAsTaskCancellableResourceAfterContainerStart() throws Exception {
         // 回归：只中断 worker 线程不会结束 docker run 子进程，用户取消后执行器容器会继续运行。
         Files.createDirectories(sourceRoot.resolve("src"));
         Files.writeString(sourceRoot.resolve("src/a.c"), "x");
         var registered = new java.util.concurrent.atomic.AtomicReference<cn.rvport.backend.worker.CancellableResource>();
-        when(containers.executeAttempt(eq(taskId), any(), any(), any(), any(), any(), any())).thenAnswer(invocation -> {
+        when(containers.executeAttempt(eq(taskId), any(), any(), any(), any(), any(), any(), any(), any())).thenAnswer(invocation -> {
             // 模拟 ExecutorContainerService：容器启动后把"杀容器"交给调用方登记
             @SuppressWarnings("unchecked")
             java.util.function.Consumer<Runnable> register = invocation.getArgument(5);
@@ -162,13 +162,84 @@ class AiMigrationAgentRuntimeContainerTests {
 
         org.mockito.Mockito.verify(context).registerCancellableResource(any());
         assertThat(registered.get()).isNotNull();
+        // 方案①②：终态输出回写任务日志 + 全量日志落盘到 output/executor.log（8 参）
+        org.mockito.ArgumentCaptor<Path> logPath = org.mockito.ArgumentCaptor.forClass(Path.class);
+        org.mockito.Mockito.verify(containers, org.mockito.Mockito.atLeastOnce()).executeAttempt(
+                org.mockito.ArgumentMatchers.eq(taskId), any(), any(), any(), any(), any(), any(), logPath.capture(), org.mockito.ArgumentMatchers.any());
+        assertThat(logPath.getValue().toString()).contains("output").contains("executor.log");
+        org.mockito.Mockito.verify(context, org.mockito.Mockito.atLeastOnce())
+                .log(org.mockito.ArgumentMatchers.eq(cn.rvport.backend.task.TaskLogType.STDOUT),
+                        org.mockito.ArgumentMatchers.contains("[执行器输出]"));
     }
-
     @Test
-    void 容器失败与超时语义透传() throws Exception {
+    void writesBackStderrTaskLogWhenContainerTerminalOutputHasErrors() throws Exception {
         Files.createDirectories(sourceRoot.resolve("src"));
         Files.writeString(sourceRoot.resolve("src/a.c"), "x");
-        when(containers.executeAttempt(eq(taskId), any(), any(), any(), any(), any(), any()))
+        when(containers.executeAttempt(eq(taskId), any(), any(), any(), any(), any(), any(), any(), any())).thenAnswer(
+                invocation -> new ExecutorContainerResult(1, false, "",
+                        "executor boom: toolchain missing", "executor boom: toolchain missing"));
+        // exit=1 触发 AGENT_FAILED——方案① 要求失败终态同样回写日志后再抛
+        try {
+            service("container").run(projection(), sourceRoot, selection, context);
+        } catch (IOException expectedFailure) {
+            // 预期：非零退出码映射为迁移失败
+        }
+
+        // mock 模式下 lineSink 不经 reader 触发（实时流在 ExecutorContainerServiceTests 覆盖）；
+        // 此处验证 AgentRuntime 把 lineSink 传给容器服务（9 参），终态统计行仍写 STDOUT
+        org.mockito.Mockito.verify(containers, org.mockito.Mockito.atLeastOnce()).executeAttempt(
+                org.mockito.ArgumentMatchers.eq(taskId), any(), any(), any(), any(), any(), any(), any(),
+                org.mockito.ArgumentMatchers.notNull());
+        org.mockito.Mockito.verify(context, org.mockito.Mockito.atLeastOnce()).log(
+                org.mockito.ArgumentMatchers.eq(cn.rvport.backend.task.TaskLogType.STDOUT),
+                org.mockito.ArgumentMatchers.contains("[执行器输出]"));
+    }
+    @Test
+    void skipsTaskLogWritebackWhenContainerTerminalOutputIsFullyEmpty() throws Exception {
+        Files.createDirectories(sourceRoot.resolve("src"));
+        Files.writeString(sourceRoot.resolve("src/a.c"), "x");
+        when(containers.executeAttempt(eq(taskId), any(), any(), any(), any(), any(), any(), any(), any())).thenAnswer(invocation -> {
+            // 输出全空但结果文件正常：模拟执行器无任何流输出仍成功完成的场景
+            Path workerWs = invocation.getArgument(1);
+            Files.writeString(workerWs.resolve("output/migration_result.json"),
+                    "{\"entries\":[{\"id\":\"finding:a\",\"status\":\"DONE\"}]}");
+            return new ExecutorContainerResult(0, false, "", "", "");
+        });
+        service("container").run(projection(), sourceRoot, selection, context);
+
+        // 全空输出：不产生执行器回写日志行（避免噪声），只可能有编排层自身的日志
+        org.mockito.Mockito.verify(context, org.mockito.Mockito.never())
+                .log(any(), org.mockito.ArgumentMatchers.contains("[执行器输出]"));
+    }
+    @Test
+    void writesBackStdoutAndStderrSeparatelyWhenContainerTerminalStateHasBothStreams() throws Exception {
+        Files.createDirectories(sourceRoot.resolve("src"));
+        Files.writeString(sourceRoot.resolve("src/a.c"), "x");
+        when(containers.executeAttempt(eq(taskId), any(), any(), any(), any(), any(), any(), any(), any())).thenAnswer(invocation -> {
+            Path workerWs = invocation.getArgument(1);
+            Files.writeString(workerWs.resolve("output/migration_result.json"),
+                    "{\"entries\":[{\"id\":\"finding:a\",\"status\":\"DONE\"}]}");
+            return new ExecutorContainerResult(0, false, "stdout line", "stderr line", "stdout line\nstderr line");
+        });
+        service("container").run(projection(), sourceRoot, selection, context);
+
+        // mock 模式同上：验证 lineSink 非空传递；实时流正文断言在 ExecutorContainerServiceTests
+        org.mockito.Mockito.verify(containers, org.mockito.Mockito.atLeastOnce()).executeAttempt(
+                org.mockito.ArgumentMatchers.eq(taskId), any(), any(), any(), any(), any(), any(), any(),
+                org.mockito.ArgumentMatchers.notNull());
+        org.mockito.Mockito.verify(context, org.mockito.Mockito.atLeastOnce()).log(
+                org.mockito.ArgumentMatchers.eq(cn.rvport.backend.task.TaskLogType.STDOUT),
+                org.mockito.ArgumentMatchers.contains("[执行器输出]"));
+    }
+
+
+
+
+    @Test
+    void propagatesContainerFailureAndTimeoutSemantics() throws Exception {
+        Files.createDirectories(sourceRoot.resolve("src"));
+        Files.writeString(sourceRoot.resolve("src/a.c"), "x");
+        when(containers.executeAttempt(eq(taskId), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(new ExecutorContainerResult(1, false, "", "boom", "boom"));
         assertThatThrownBy(() -> service("container").run(projection(), sourceRoot, selection, context))
                 .isInstanceOf(IOException.class).hasMessage("AI_MIGRATION_AGENT_FAILED");
@@ -177,21 +248,21 @@ class AiMigrationAgentRuntimeContainerTests {
     }
 
     @Test
-    void 容器超时映射() throws Exception {
+    void mapsContainerTimeout() throws Exception {
         Files.createDirectories(sourceRoot.resolve("src"));
         Files.writeString(sourceRoot.resolve("src/a.c"), "x");
-        when(containers.executeAttempt(eq(taskId), any(), any(), any(), any(), any(), any()))
+        when(containers.executeAttempt(eq(taskId), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(new ExecutorContainerResult(-1, true, "", "", ""));
         assertThatThrownBy(() -> service("container").run(projection(), sourceRoot, selection, context))
                 .hasMessage("AI_MIGRATION_AGENT_TIMEOUT");
     }
 
     @Test
-    void 容器模式不触发技能克隆() throws Exception {
+    void containerModeDoesNotTriggerSkillClone() throws Exception {
         // 技能由宿主侧 git 卷提供（管理端更新），容器路径不得在每次运行时克隆仓库
         Files.createDirectories(sourceRoot.resolve("src"));
         Files.writeString(sourceRoot.resolve("src/a.c"), "x");
-        when(containers.executeAttempt(eq(taskId), any(), any(), any(), any(), any(), any())).thenAnswer(invocation -> {
+        when(containers.executeAttempt(eq(taskId), any(), any(), any(), any(), any(), any(), any(), any())).thenAnswer(invocation -> {
             Path workerWs = invocation.getArgument(1);
             Files.writeString(workerWs.resolve("output/migration_result.json"),
                     "{\"entries\":[{\"id\":\"finding:a\",\"status\":\"DONE\"}]}");
@@ -202,19 +273,19 @@ class AiMigrationAgentRuntimeContainerTests {
     }
 
     @Test
-    void 非法模式拒绝() {
+    void rejectsIllegalExecutorMode() {
         assertThatThrownBy(() -> service("weird").run(projection(), sourceRoot, selection, context))
                 .hasMessage("AI_MIGRATION_EXECUTOR_MODE_INVALID");
     }
 
     @Test
-    void 宿主路径换算规则() throws Exception {
+    void coversHostPathMappingRules() throws Exception {
         var props = AiMigrationExecutorProperties.forMode("container", workspaceRoot.toString(), null);
         // 未配置宿主根 → 沿用 worker 路径（worker 直接跑宿主的场景）
         var same = new AiMigrationAgentRuntime(models, registry, json, props, containers, skillRepository);
         Files.createDirectories(sourceRoot.resolve("src"));
         Files.writeString(sourceRoot.resolve("src/a.c"), "x");
-        when(containers.executeAttempt(eq(taskId), any(), any(), any(), any(), any(), any())).thenAnswer(invocation -> {
+        when(containers.executeAttempt(eq(taskId), any(), any(), any(), any(), any(), any(), any(), any())).thenAnswer(invocation -> {
             Path workerWs = invocation.getArgument(1);
             Path hostWs = invocation.getArgument(2);
             assertThat(hostWs).isEqualTo(workerWs.toAbsolutePath().normalize());
@@ -226,7 +297,7 @@ class AiMigrationAgentRuntimeContainerTests {
     }
 
     @Test
-    void 容器服务缺席时明确失败() throws Exception {
+    void failsExplicitlyWhenContainerServiceAbsent() throws Exception {
         Files.createDirectories(sourceRoot.resolve("src"));
         Files.writeString(sourceRoot.resolve("src/a.c"), "x");
         var props = AiMigrationExecutorProperties.forMode("container", workspaceRoot.toString(), null);

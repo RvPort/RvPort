@@ -29,8 +29,21 @@ class ExecutorContainerServiceTests {
 
         @Override
         public ProcessHandle start(List<String> command) {
+            return start(command, null);
+        }
+
+        @Override
+        public ProcessHandle start(List<String> command, java.util.function.Consumer<String> lineSink) {
             commands.add(command);
             return new ProcessHandle() {
+                private final StringBuilder liveOut = new StringBuilder();
+                private final StringBuilder liveErr = new StringBuilder();
+                private void emit(String prefix, StringBuilder buffer) {
+                    if (lineSink == null) return;
+                    buffer.toString().lines().filter(l -> !l.isBlank())
+                            .forEach(l -> lineSink.accept(prefix + l));
+                }
+
                 @Override
                 public boolean waitFor(Duration timeout, StringBuilder stdout, StringBuilder stderr)
                         throws InterruptedException {
@@ -40,6 +53,7 @@ class ExecutorContainerServiceTests {
                     }
                     stdout.append("DONE\n");
                     stderr.append("");
+                    emit("[STDOUT] ", stdout);
                     return true;
                 }
 
@@ -66,7 +80,7 @@ class ExecutorContainerServiceTests {
     }
 
     @Test
-    void 正常执行返回退出码与输出且先清孤儿() throws Exception {
+    void executesNormallyReturnsExitCodeAndOutputAndClearsOrphansFirst() throws Exception {
         StubCli cli = new StubCli();
         var service = new ExecutorContainerService(new ExecutorContainerProperties(null, Duration.ofMinutes(1)), cli);
 
@@ -93,7 +107,7 @@ class ExecutorContainerServiceTests {
     }
 
     @Test
-    void 非零退出码透传() throws Exception {
+    void propagatesNonZeroExitCode() throws Exception {
         StubCli cli = new StubCli();
         cli.exitCode.set(1);
         var service = new ExecutorContainerService(new ExecutorContainerProperties(null, Duration.ofMinutes(1)), cli);
@@ -106,7 +120,7 @@ class ExecutorContainerServiceTests {
     }
 
     @Test
-    void 超时触发kill容器并标记timedOut() throws Exception {
+    void timeoutKillsContainerAndMarksTimedOut() throws Exception {
         StubCli cli = new StubCli();
         cli.neverFinish = true;
         var service = new ExecutorContainerService(
@@ -123,7 +137,7 @@ class ExecutorContainerServiceTests {
     }
 
     @Test
-    void 不提供取消信号时启动后不得发出kill且超时仍会kill() throws Exception {
+    void withoutCancellationTokenNeverKillsOnStartButStillKillsOnTimeout() throws Exception {
         // 回归：none() 曾是立即返回的空实现，killer 线程会在 docker run 启动后立刻 docker kill
         // （与容器创建竞态），并把 killed 置 true 导致真正的超时 kill 被跳过。
         StubCli cli = new StubCli();
@@ -144,7 +158,7 @@ class ExecutorContainerServiceTests {
     }
 
     @Test
-    void none令牌在被中断前始终阻塞() throws Exception {
+    void noneTokenBlocksUntilInterrupted() throws Exception {
         // none() 的 await 不得自行返回；只有 interrupt 才让它退出并保留中断标记。
         ExecutorContainerService.CancellationToken none = ExecutorContainerService.CancellationToken.none();
         CountDownLatch released = new CountDownLatch(1);
@@ -172,7 +186,7 @@ class ExecutorContainerServiceTests {
     }
 
     @Test
-    void 登记取消资源后取消才杀容器且只杀一次() throws Exception {
+    void registeredCancellationKillsContainerOnlyOnce() throws Exception {
         // 用户取消任务时，任务框架对登记的资源调用 cancel：必须真正 docker kill，且与超时路径合计只杀一次。
         StubCli cli = new StubCli();
         cli.neverFinish = true;
@@ -211,7 +225,7 @@ class ExecutorContainerServiceTests {
     }
 
     @Test
-    void 登记失败时先杀掉刚启动的容器再抛出() throws Exception {
+    void killsJustStartedContainerBeforePropagatingRegistrationFailure() throws Exception {
         // 任务在容器启动后、登记前被取消：registerCancellableResource 会抛 TaskAttemptLostException。
         // 此时容器已经起来了，execute 必须先终止它，不能让孤儿容器带着密钥继续跑。
         StubCli cli = new StubCli();
@@ -230,7 +244,7 @@ class ExecutorContainerServiceTests {
     }
 
     @Test
-    void 不登记取消资源时不影响正常执行() throws Exception {
+    void nullResourceRegistrarDoesNotAffectNormalExecution() throws Exception {
         StubCli cli = new StubCli();
         var service = new ExecutorContainerService(
                 new ExecutorContainerProperties(null, Duration.ofMinutes(1)), cli);
@@ -243,7 +257,7 @@ class ExecutorContainerServiceTests {
     }
 
     @Test
-    void 取消信号触发kill() throws Exception {
+    void cancellationSignalTriggersKill() throws Exception {
         StubCli cli = new StubCli();
         cli.neverFinish = true;
         CountDownLatch cancelSignalled = new CountDownLatch(1);
@@ -279,7 +293,7 @@ class ExecutorContainerServiceTests {
     }
 
     @Test
-    void 无取消令牌走非killer路径且merge组合() throws Exception {
+    void withoutTokenUsesNonKillerPathAndMergesOutput() throws Exception {
         StubCli cli = new StubCli() {
             @Override
             public ProcessHandle start(List<String> command) {
@@ -321,7 +335,7 @@ class ExecutorContainerServiceTests {
     }
 
     @Test
-    void 取消与超时竞争下kill只发一次() throws Exception {
+    void killIssuedOnlyOnceWhenCancellationRacesTimeout() throws Exception {
         // 取消先到（标记 killed），随后的超时路径不得二次 kill
         StubCli cli = new StubCli();
         cli.neverFinish = true;
@@ -346,7 +360,7 @@ class ExecutorContainerServiceTests {
     }
 
     @Test
-    void null输出组合与超时先行killer落空路径() throws Exception {
+    void nullOutputMergeWithLateKillerMissingItsKillWindow() throws Exception {
         // stdout=null → clip 的 null 分支；超时先 kill（CAS true），killer 后到 CAS false
         StubCli cli = new StubCli() {
             @Override
@@ -376,7 +390,7 @@ class ExecutorContainerServiceTests {
     }
 
     @Test
-    void waitFor抛中断时收尾killer线程() throws Exception {
+    void waitForInterruptionFinalizesKillerThread() throws Exception {
         StubCli cli = new StubCli();
         CountDownLatch entered = new CountDownLatch(1);
         cli.neverFinish = true;
@@ -399,20 +413,20 @@ class ExecutorContainerServiceTests {
     }
 
     @Test
-    void 生产构造器使用进程cli() {
+    void productionConstructorUsesProcessCli() {
         var service = new ExecutorContainerService(new ExecutorContainerProperties(null, null));
         assertThat(service).isNotNull();
     }
 
     @Test
-    void 生产cli的quiet容错与重定向() throws Exception {
+    void productionCliToleratesQuietFailureAndRedirect() throws Exception {
         var cli = new ExecutorContainerService.ProcessDockerCli();
         // 不存在的 docker 命令也不抛（容错契约）
         cli.runQuiet(java.util.List.of("docker", "rm", "-f", "no-such-container"));
     }
 
     @Test
-    void 生产cli真实进程路径采集输出与退出码() throws Exception {
+    void productionCliRealProcessPathCollectsOutputAndExitCode() throws Exception {
         var cli = new ExecutorContainerService.ProcessDockerCli();
         var handle = cli.start(java.util.List.of("sh", "-c", "echo HELLO-OUT; echo HELLO-ERR >&2; exit 7"));
         StringBuilder out = new StringBuilder();
@@ -425,7 +439,7 @@ class ExecutorContainerServiceTests {
     }
 
     @Test
-    void 生产cli读取线程的输出上限截断() throws Exception {
+    void productionCliReaderThreadsTruncateOutputBeyondLimit() throws Exception {
         var cli = new ExecutorContainerService.ProcessDockerCli();
         var handle = cli.start(java.util.List.of("sh", "-c",
                 "awk 'BEGIN{for(i=0;i<400000;i++) print \"line-\" i}'"));
@@ -437,7 +451,7 @@ class ExecutorContainerServiceTests {
     }
 
     @Test
-    void 生产cli的quiet超时强杀() throws Exception {
+    void productionCliQuietTimeoutForceKills() throws Exception {
         var cli = new ExecutorContainerService.ProcessDockerCli();
         long start = System.currentTimeMillis();
         // sleep 40s 超过 quiet 30s 上限 → destroyForcibly 分支
@@ -446,7 +460,7 @@ class ExecutorContainerServiceTests {
     }
 
     @Test
-    void 生产cli超短超时路径返回未完成() throws Exception {
+    void productionCliVeryShortTimeoutReturnsNotFinished() throws Exception {
         var cli = new ExecutorContainerService.ProcessDockerCli();
         var handle = cli.start(java.util.List.of("sleep", "5"));
         boolean finished = handle.waitFor(Duration.ofMillis(200), new StringBuilder(), new StringBuilder());
@@ -454,7 +468,7 @@ class ExecutorContainerServiceTests {
     }
 
     @Test
-    void 输出超限裁剪() throws Exception {
+    void truncatesOutputBeyondLimit() throws Exception {
         StubCli cli = new StubCli() {
             @Override
             public ProcessHandle start(List<String> command) {
@@ -482,7 +496,7 @@ class ExecutorContainerServiceTests {
     }
 
     @Test
-    void 等待采集线程时被中断则保留中断标记() throws Exception {
+    void keepsInterruptFlagWhenInterruptedWhileJoiningCollectorThreads() throws Exception {
         // waitFor 的收尾阶段（进程已退出、正在 join 采集线程）被中断：catch 块必须恢复中断标记，
         // 供上层识别为任务取消。让子进程退出后仍有后代进程握着 stdout 不放，使 join 处于等待状态。
         // 轮询 exitValue 确认子进程已退出（waiter 已越过 process.waitFor、正停在 join 阶段）再中断，
@@ -530,7 +544,7 @@ class ExecutorContainerServiceTests {
     }
 
     @Test
-    void 进程退出后已采集的输出不丢失() throws Exception {
+    void collectedOutputSurvivesAfterProcessExits() throws Exception {
         // 真实采集线程：进程写出内容后退出，waitFor 返回时输出已完整交给调用方。
         // （采集线程的 catch (IOException) 分支需要流在读取中途异常关闭，无法用普通子进程稳定构造，此处不作覆盖。）
         var cli = new ExecutorContainerService.ProcessDockerCli();
@@ -544,7 +558,7 @@ class ExecutorContainerServiceTests {
     }
 
     @Test
-    void 输出恰为空时返回空串() throws Exception {
+    void returnsEmptyStringsWhenOutputIsEmpty() throws Exception {
         // 边界：容器无任何输出时 stdout/stderr 为空串，下游拼接与日志不出现 "null" 字样
         StubCli cli = new StubCli() {
             @Override
@@ -572,5 +586,86 @@ class ExecutorContainerServiceTests {
         assertThat(result.stderr()).isEmpty();
         assertThat(result.mergedOutput()).isEmpty();
         assertThat(result.succeeded()).isTrue();
+    }
+
+    @Test
+    void persistsFullExecutorLogToPathWithStreamPrefixes() throws Exception {
+        StubCli cli = new StubCli();
+        var service = new ExecutorContainerService(new ExecutorContainerProperties(null, Duration.ofMinutes(1)), cli);
+        var logPath = java.nio.file.Files.createTempDirectory("exec-log").resolve("output").resolve("executor.log");
+
+        service.executeAttempt(TASK, Path.of("/tmp/ws"), Path.of("/tmp/ws"), Map.of("API_KEY", "k"),
+                ExecutorContainerService.CancellationToken.none(), null, TASK, logPath);
+
+        var content = java.nio.file.Files.readString(logPath);
+        assertThat(content).contains("[STDOUT]", "DONE");
+        assertThat(content).contains("[executor] container=");
+    }
+
+    @Test
+    void createsParentDirectoriesForExecutorLogPath() throws Exception {
+        StubCli cli = new StubCli();
+        var service = new ExecutorContainerService(new ExecutorContainerProperties(null, Duration.ofMinutes(1)), cli);
+        var base = java.nio.file.Files.createTempDirectory("exec-log-base");
+        var logPath = base.resolve("output").resolve("nested").resolve("executor.log");
+
+        service.executeAttempt(TASK, Path.of("/tmp/ws"), Path.of("/tmp/ws"), Map.of(), 
+                ExecutorContainerService.CancellationToken.none(), null, TASK, logPath);
+
+        assertThat(java.nio.file.Files.exists(logPath)).isTrue();
+    }
+
+    @Test
+    void skipsPersistingWhenExecutorLogPathAbsentWithoutChangingSemantics() throws Exception {
+        StubCli cli = new StubCli();
+        var service = new ExecutorContainerService(new ExecutorContainerProperties(null, Duration.ofMinutes(1)), cli);
+
+        var result = service.execute(TASK, Path.of("/tmp/ws"), Map.of("API_KEY", "k"),
+                ExecutorContainerService.CancellationToken.none());
+
+        assertThat(result.succeeded()).isTrue();
+        assertThat(result.stdout()).contains("DONE");
+    }
+
+    @Test
+    void invokesLiveLineSinkWithStreamPrefixPerLine() throws Exception {
+        StubCli cli = new StubCli();
+        var service = new ExecutorContainerService(new ExecutorContainerProperties(null, Duration.ofMinutes(1)), cli);
+        var lines = new ArrayList<String>();
+
+        service.executeAttempt(TASK, Path.of("/tmp/ws"), Path.of("/tmp/ws"), Map.of("API_KEY", "k"),
+                ExecutorContainerService.CancellationToken.none(), null, TASK, null,
+                line -> lines.add(line));
+
+        assertThat(lines).contains("[STDOUT] DONE");
+    }
+
+    @Test
+    void toleratesNullLiveLineSinkWithoutChangingSemantics() throws Exception {
+        StubCli cli = new StubCli();
+        var service = new ExecutorContainerService(new ExecutorContainerProperties(null, Duration.ofMinutes(1)), cli);
+
+        var result = service.execute(TASK, Path.of("/tmp/ws"), Map.of("API_KEY", "k"),
+                ExecutorContainerService.CancellationToken.none());
+
+        assertThat(result.succeeded()).isTrue();
+        assertThat(result.stdout()).contains("DONE");
+    }
+
+    @Test
+    void toleratesExecutorLogWriteFailureWithoutBreakingExecution() throws Exception {
+        StubCli cli = new StubCli();
+        var service = new ExecutorContainerService(new ExecutorContainerProperties(null, Duration.ofMinutes(1)), cli);
+        // 指向一个必然写入失败的路径（父目录是文件）
+        var base = java.nio.file.Files.createTempDirectory("exec-log-bad");
+        var blocker = base.resolve("blocker");
+        java.nio.file.Files.writeString(blocker, "not a dir");
+        var logPath = blocker.resolve("executor.log");
+
+        var result = service.executeAttempt(TASK, Path.of("/tmp/ws"), Path.of("/tmp/ws"), Map.of(),
+                ExecutorContainerService.CancellationToken.none(), null, TASK, logPath);
+
+        assertThat(result.succeeded()).isTrue();
+        assertThat(result.stdout()).contains("DONE");
     }
 }

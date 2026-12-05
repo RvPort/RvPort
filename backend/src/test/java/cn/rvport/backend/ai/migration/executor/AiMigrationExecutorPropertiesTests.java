@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test;
 class AiMigrationExecutorPropertiesTests {
 
     @Test
-    void 全部缺省兜底() {
+    void appliesDefaultsWhenAllValuesMissing() {
         var props = new AiMigrationExecutorProperties(null, null, null, null, null, null, null, null, null, null, null);
         assertThat(props.executionMode()).isEqualTo("container");
         assertThat(props.image()).isEqualTo("rvport-ai-executor:local");
@@ -23,7 +23,7 @@ class AiMigrationExecutorPropertiesTests {
     }
 
     @Test
-    void 空白与非法值兜底() {
+    void appliesDefaultsForBlankAndInvalidValues() {
         var props = new AiMigrationExecutorProperties("  ", "  ", null, Duration.ZERO, 0, null, null, null, null, " ", "");
         assertThat(props.executionMode()).isEqualTo("container");
         assertThat(props.image()).isEqualTo("rvport-ai-executor:local");
@@ -33,7 +33,7 @@ class AiMigrationExecutorPropertiesTests {
     }
 
     @Test
-    void 负超时与负并发兜底() {
+    void appliesDefaultsForNegativeTimeoutAndConcurrency() {
         var negative = new AiMigrationExecutorProperties("process", "img:1", null, Duration.ofSeconds(-3), -5, null, null, null, null, "/ws", null);
         assertThat(negative.dockerTimeout()).isEqualTo(Duration.ofHours(2));
         assertThat(negative.maxConcurrent()).isEqualTo(1);
@@ -42,7 +42,7 @@ class AiMigrationExecutorPropertiesTests {
     }
 
     @Test
-    void 显式值全部保留且宿主根独立() {
+    void keepsAllExplicitValuesWithIndependentHostRoot() {
         var explicit = new AiMigrationExecutorProperties("Container ", "my-image:2", null, Duration.ofMinutes(45), 3, null, null, null, null, "/w", "/host/w");
         // 模式大小写不敏感且去除首尾空白
         assertThat(explicit.executionMode()).isEqualTo("Container");
@@ -55,20 +55,20 @@ class AiMigrationExecutorPropertiesTests {
     }
 
     @Test
-    void 空白宿主根回落到workspaceRoot() {
+    void fallsBackToWorkspaceRootWhenHostRootBlank() {
         var props = new AiMigrationExecutorProperties("process", null, null, null, null, null, null, null, null, "/w", "  ");
         assertThat(props.workspaceHostRoot()).isEqualTo("/w");
     }
 
     @Test
-    void 非法模式被识别() {
+    void recognizesInvalidMode() {
         var invalid = new AiMigrationExecutorProperties("weird", null, null, null, null, null, null, null, null, null, null);
         assertThat(invalid.validMode()).isFalse();
         assertThat(invalid.containerMode()).isFalse();
     }
 
     @Test
-    void 工厂方法构造() {
+    void constructsViaFactoryMethod() {
         var byFactory = AiMigrationExecutorProperties.forMode("process", "/w", null);
         assertThat(byFactory.executionMode()).isEqualTo("process");
         assertThat(byFactory.workspaceRoot()).isEqualTo("/w");
@@ -76,7 +76,7 @@ class AiMigrationExecutorPropertiesTests {
     }
 
     @Test
-    void 技能仓库与代理配置显式保留且空白回退() {
+    void keepsExplicitSkillRepoAndProxyConfigWithBlankFallback() {
         var blank = new AiMigrationExecutorProperties("process", "img", "vol", Duration.ofSeconds(30), 2,
                 " ", "", "  ", " ", "/ws", null);
         assertThat(blank.skillRepoUrl()).isEqualTo("https://github.com/zte-riscv/rvport-skills.git");

@@ -43,7 +43,8 @@ public final class MigrationRepoService {
     static final Set<String> REASON_WHITELIST = Set.of(
             "first-init", "agent-start", "agent-finish",
             "intermediate-user-stop", "intermediate-error",
-            "stage-end-success", "stage-end-error", "stage-end-cancel");
+            "stage-end-success", "stage-end-error", "stage-end-cancel",
+            "editor-save");
 
     /** 结构化 message 首行正则（解析与校验共用）。 */
     static final Pattern MESSAGE_PATTERN = Pattern.compile(
@@ -85,6 +86,54 @@ public final class MigrationRepoService {
 
     /** 工作区临时物：清理时删除，仓库与输入保留（设计 D7）。 */
     static final List<String> CLEANABLE_PATTERNS = List.of(".migrate_verify", ".prompt.txt");
+
+    // ── 编辑修复结果（editor）git 能力：工作区读取 / 文件读取 / 乐观锁提交 / 补丁导出 ──
+
+    /** HEAD 提交哈希（空仓库抛 IOException）。 */
+    String headHashOrThrow(Path repo) throws IOException, InterruptedException {
+        return headHash(repo).orElseThrow(() -> new IOException("MIGRATION_REPO_COMMIT_NO_HEAD"));
+    }
+
+    /** AI 提交（type=ai stage=end）的哈希；不存在时返回 null。 */
+    String aiCommitHash(Path repo) throws IOException, InterruptedException {
+        String hash = git.read(repo, "log", "--grep=^Save type:ai stage:end src:rvport-agent reason:agent-finish$",
+                "--format=%H", "-n", "1");
+        return (hash == null || hash.isBlank()) ? null : hash.trim();
+    }
+
+    /** git show ref:path —— 读取指定版本的文件文本；路径非法或文件不存在返回 null。 */
+    String showFile(Path repo, String ref, String path) throws IOException, InterruptedException {
+        requireSafePath(path);
+        requireSafeRef(ref);
+        String out = git.read(repo, "show", ref + ":" + path);
+        return out;
+    }
+
+    /** 相对基线的变更文件清单（AI 提交相对首基线的 diff 文件名）。 */
+    List<String> changedFiles(Path repo, String sinceRef) throws IOException, InterruptedException {
+        String out = git.read(repo, "diff", "--name-only", sinceRef, "HEAD");
+        return out == null ? List.of() : out.lines().filter(l -> !l.isBlank()).toList();
+    }
+
+    /** 指定提交的补丁文本（git show 该提交的 diff）。 */
+    String commitPatch(Path repo, String commit) throws IOException, InterruptedException {
+        requireSafeRef(commit);
+        return git.read(repo, "show", "--format=", commit);
+    }
+
+    /** 校验 ref 形态（哈希/分支名白名单，防参数注入）。 */
+    private static void requireSafeRef(String ref) {
+        if (ref == null || !ref.matches("[0-9a-fA-F]{6,64}|HEAD|master")) {
+            throw new IllegalArgumentException("AI_MIGRATION_REF_INVALID");
+        }
+    }
+
+    /** 校验编辑器文件路径：防路径逃逸（不含 .. 、不以 / 开头、无反斜杠）。 */
+    private static void requireSafePath(String path) {
+        if (path == null || path.isBlank() || path.startsWith("/") || path.contains("..") || path.contains("\\")) {
+            throw new IllegalArgumentException("AI_MIGRATION_SOURCE_PATH_UNSAFE");
+        }
+    }
 
     /** 仓库是否已初始化（.git 存在且 HEAD 可读）。 */
     boolean isInitialized(Path repo) {

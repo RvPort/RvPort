@@ -20,7 +20,7 @@ class SkillAdminServiceTests {
     final SkillAdminService service = new SkillAdminService(repository, audit);
 
     @Test
-    void 查询委托仓储() {
+    void statusDelegatesToRepository() {
         when(repository.status()).thenReturn(new SkillRepository.SkillStatus(
                 List.of("riscv-migrate"), "aaa", "bbb", 2, " SKILL.md | 3 +-\n"));
         var status = service.status();
@@ -29,13 +29,13 @@ class SkillAdminServiceTests {
     }
 
     @Test
-    void 技能清单委托仓储() {
+    void skillsDelegatesToRepository() {
         when(repository.listSkills()).thenReturn(List.of("riscv-migrate", "riscv-verify"));
         assertThat(service.skills()).containsExactly("riscv-migrate", "riscv-verify");
     }
 
     @Test
-    void 更新记审计并返回结果() {
+    void updateRecordsAuditAndReturnsResult() {
         when(repository.update()).thenReturn(new SkillRepository.SkillUpdateResult(
                 "before1", "after1", 3, 5, List.of(" a.md | 1 +")));
         var result = service.update(java.util.UUID.randomUUID(), null);

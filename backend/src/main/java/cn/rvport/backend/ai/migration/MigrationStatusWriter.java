@@ -83,11 +83,11 @@ public class MigrationStatusWriter {
                 state.put("migrationResultCommit",publication.path("commit").asText());
                 dsl.execute("""
                         update report_review_items i set original_snapshot=i.original_snapshot || ?::jsonb
-                        where i.report_id=? and i.origin='SCANNER' and i.original_snapshot->'evidence'->>'scannerFindingId'=?
+                        where i.report_id=? and (i.original_snapshot->'evidence'->>'scannerFindingId'=? or i.id::text=?)
                           and not exists(select 1 from ai_migration_runs newer join ai_migration_runs current_run on current_run.id=?
                             where newer.id::text=i.original_snapshot->>'migrationRunId'
                               and (newer.created_at,newer.id)>(current_run.created_at,current_run.id))
-                        """,jsonb(state),reportId,entry.path("itemId").asText(),runId);
+                        """,jsonb(state),reportId,entry.path("itemId").asText(),entry.path("itemId").asText(),runId);
             }
         } catch(java.io.IOException ex) {throw new IllegalStateException("MIGRATION_PROJECTION_INVALID",ex);}
         dsl.execute("update report_review_drafts set migration_projection_version=migration_projection_version+1,version=version+1,review_revision=review_revision+1,updated_at=now() where report_id=?",reportId);
@@ -132,9 +132,11 @@ public class MigrationStatusWriter {
                 update report_review_items i set original_snapshot=(i.original_snapshot
                     - 'migrationPublicationOperationId' - 'migrationResultCommit' - 'migrationInputSourceRevisionId') || jsonb_build_object(
                     'migrationState','MIGRATION_FAILED','migrationRunId',?::text,'migrationResultVersion',0)
-                from ai_migration_runs current_run where current_run.id=? and i.report_id=current_run.report_id and i.origin='SCANNER'
-                  and i.original_snapshot->'evidence'->>'scannerFindingId' in
-                    (select jsonb_array_elements_text(coalesce(current_run.summary->'projectedItemIds','[]'::jsonb)))
+                from ai_migration_runs current_run where current_run.id=? and i.report_id=current_run.report_id
+                  and (i.original_snapshot->'evidence'->>'scannerFindingId' in
+                        (select jsonb_array_elements_text(coalesce(current_run.summary->'projectedItemIds','[]'::jsonb)))
+                    or i.id::text in
+                        (select jsonb_array_elements_text(coalesce(current_run.summary->'projectedItemIds','[]'::jsonb))))
                   and not exists(select 1 from ai_migration_runs newer where newer.id::text=i.original_snapshot->>'migrationRunId'
                     and (newer.created_at,newer.id)>(current_run.created_at,current_run.id))
                   and not exists(select 1 from report_migration_projection_jobs j where j.run_id=current_run.id and j.state='APPLIED')
@@ -146,18 +148,18 @@ public class MigrationStatusWriter {
     /**
      * 按运行结果回写报告条目状态。返回成功更新的条目数（诊断用）。
      * 找不到匹配条目（报告已重生成等）不报错——快照重建是最终一致器（D4）。
+     * 双通道匹配：evidence.scannerFindingId（legacy/快照 stable id）或条目 id
+     * （一比一投影覆写后的 UUID）；两通道覆盖新旧运行的投影身份。
      */
     public int writeStatuses(UUID reportId, UUID migrationRunId, List<StatusEntry> entries) {
         int updated = 0;
         for (StatusEntry entry : entries) {
-            // 双通道匹配：SCANNER 条目按 evidence.scannerFindingId（快照工厂写入）；
-            // MANUAL 条目按条目自身 UUID（适配层合成的 scannerFindingId 即 report_review_items.id）。
             updated += dsl.execute("""
                     update report_review_items
                     set original_snapshot = original_snapshot || ?::jsonb
                     where report_id=? and (
                         original_snapshot->'evidence'->>'scannerFindingId'=?
-                        or (origin='MANUAL' and id::text=?)
+                        or id::text=?
                     )
                     """, jsonb(Map.of(
                             "migrationState", entry.state(),
@@ -185,9 +187,9 @@ public class MigrationStatusWriter {
             updated += dsl.execute("""
                     update report_review_items
                     set original_snapshot = original_snapshot || ?::jsonb
-                    where report_id=? and original_snapshot->'evidence'->>'scannerFindingId'=?
+                    where report_id=? and (original_snapshot->'evidence'->>'scannerFindingId'=? or id::text=?)
                     """, jsonb(Map.of("migrationState", "NOT_MIGRATED")),
-                    reportId, itemId);
+                    reportId, itemId, itemId);
         }
         return updated;
     }
