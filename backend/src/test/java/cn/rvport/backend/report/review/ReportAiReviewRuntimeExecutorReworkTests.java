@@ -61,11 +61,7 @@ class ReportAiReviewRuntimeExecutorReworkTests {
         profileRecord.setId(UUID.randomUUID()); profileRecord.setOwnerUserId(actor);
         var runtimeRecord = new cn.rvport.backend.jooq.tables.records.AgentRuntimesRecord();
         runtimeRecord.setId(UUID.randomUUID()); runtimeRecord.setAgentType("OPENCODE");
-        var resolved = new cn.rvport.backend.agentruntime.AgentModelRuntimeConfig(runtimeRecord, profileRecord,
-                new cn.rvport.backend.codexprovider.CodexProviderResolvedConfig(true, "opencode",
-                        cn.rvport.backend.codexprovider.CodexProviderType.OPENAI_COMPATIBLE,
-                        "http://mock.invalid", "fixture", cn.rvport.backend.codexprovider.CodexProviderWireApi.CHAT,
-                        "fake-key", 10, 1800));
+        var resolved = resolvedConfig();
         when(models.resolveExecution(eq(actor), eq(projectId), any(), any())).thenReturn(resolved);
         var enhancedFile = temp.resolve("enhanced.json");
         Files.writeString(enhancedFile, """
@@ -120,6 +116,18 @@ class ReportAiReviewRuntimeExecutorReworkTests {
                 List.of(item), null, null);
     }
 
+    private cn.rvport.backend.agentruntime.AgentModelRuntimeConfig resolvedConfig() {
+        var profileRecord = new cn.rvport.backend.jooq.tables.records.ModelProfilesRecord();
+        profileRecord.setId(UUID.randomUUID()); profileRecord.setOwnerUserId(actor);
+        var runtimeRecord = new cn.rvport.backend.jooq.tables.records.AgentRuntimesRecord();
+        runtimeRecord.setId(UUID.randomUUID()); runtimeRecord.setAgentType("OPENCODE");
+        return new cn.rvport.backend.agentruntime.AgentModelRuntimeConfig(runtimeRecord, profileRecord,
+                new cn.rvport.backend.codexprovider.CodexProviderResolvedConfig(true, "opencode",
+                        cn.rvport.backend.codexprovider.CodexProviderType.OPENAI_COMPATIBLE,
+                        "http://mock.invalid", "fixture", cn.rvport.backend.codexprovider.CodexProviderWireApi.CHAT,
+                        "fake-key", 10, 1800));
+    }
+
     private cn.rvport.backend.modelprofile.ModelExecutionSelection selection(UUID actor, UUID project) {
         return new cn.rvport.backend.modelprofile.ModelExecutionSelection(actor, UUID.randomUUID(), UUID.randomUUID());
     }
@@ -139,11 +147,7 @@ class ReportAiReviewRuntimeExecutorReworkTests {
         profileRecord.setId(UUID.randomUUID()); profileRecord.setOwnerUserId(actor);
         var runtimeRecord = new cn.rvport.backend.jooq.tables.records.AgentRuntimesRecord();
         runtimeRecord.setId(UUID.randomUUID()); runtimeRecord.setAgentType("OPENCODE");
-        var resolved = new cn.rvport.backend.agentruntime.AgentModelRuntimeConfig(runtimeRecord, profileRecord,
-                new cn.rvport.backend.codexprovider.CodexProviderResolvedConfig(true, "opencode",
-                        cn.rvport.backend.codexprovider.CodexProviderType.OPENAI_COMPATIBLE,
-                        "http://mock.invalid", "fixture", cn.rvport.backend.codexprovider.CodexProviderWireApi.CHAT,
-                        "fake-key", 10, 1800));
+        var resolved = resolvedConfig();
         when(models.resolveExecution(eq(actor), eq(projectId), any(), any())).thenReturn(resolved);
         var adapter = mock(cn.rvport.backend.agentruntime.AgentRuntimeAdapter.class);
         when(registry.get("OPENCODE")).thenReturn(adapter);
@@ -154,4 +158,26 @@ class ReportAiReviewRuntimeExecutorReworkTests {
         assertThatThrownBy(() -> runtime.run(manifest, selection, context))
                 .isInstanceOf(Exception.class); // 未装配执行器 → 回退沙箱链（覆盖 62 行分支）
     }
+
+    @Test
+    void aiEnhancedFallsBackWhenPropertiesMissing(@TempDir Path temp) throws Exception {
+        // 只装配 runtime 不装配 properties → 62 行的第二子分支 → 回退沙箱链
+        var models = mock(cn.rvport.backend.modelprofile.ModelProfileService.class);
+        var registry = mock(cn.rvport.backend.agentruntime.AgentRuntimeAdapterRegistry.class);
+        var artifacts = mock(cn.rvport.backend.artifact.StoredArtifactService.class);
+        var context = mock(cn.rvport.backend.worker.TaskExecutionContext.class);
+        when(context.attemptId()).thenReturn(attemptId);
+        when(context.task()).thenReturn(new cn.rvport.backend.task.TaskView(UUID.randomUUID(), projectId,
+                "REPORT_GENERATE", cn.rvport.backend.task.TaskStatus.RUNNING, 0, null, actor,
+                null, null, null, null, 60, null, null, 0));
+        var executorRuntime = mock(AiEnhancementScanRuntime.class);
+        var runtime = new ReportAiReviewRuntime(models, registry, artifacts, new ObjectMapper());
+        runtime.setExecutorRuntime(executorRuntime, null); // properties 为 null
+        var manifest = manifest(ReportMode.AI_ENHANCED);
+        var selection = new cn.rvport.backend.modelprofile.ModelExecutionSelection(actor, UUID.randomUUID(), UUID.randomUUID());
+        assertThatThrownBy(() -> runtime.run(manifest, selection, context))
+                .isInstanceOf(Exception.class);
+        verifyNoInteractions(executorRuntime);
+    }
+
 }
