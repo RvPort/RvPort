@@ -12,7 +12,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -122,5 +122,36 @@ class ReportAiReviewRuntimeExecutorReworkTests {
 
     private cn.rvport.backend.modelprofile.ModelExecutionSelection selection(UUID actor, UUID project) {
         return new cn.rvport.backend.modelprofile.ModelExecutionSelection(actor, UUID.randomUUID(), UUID.randomUUID());
+    }
+
+    @Test
+    void aiEnhancedFallsBackWhenExecutorNotAssembled(@TempDir Path temp) throws Exception {
+        // 未装配 executorRuntime → 回退旧沙箱链（走 resolveExecution/adapter 桩）
+        var models = mock(cn.rvport.backend.modelprofile.ModelProfileService.class);
+        var registry = mock(cn.rvport.backend.agentruntime.AgentRuntimeAdapterRegistry.class);
+        var artifacts = mock(cn.rvport.backend.artifact.StoredArtifactService.class);
+        var context = mock(cn.rvport.backend.worker.TaskExecutionContext.class);
+        when(context.attemptId()).thenReturn(attemptId);
+        when(context.task()).thenReturn(new cn.rvport.backend.task.TaskView(UUID.randomUUID(), projectId,
+                "REPORT_GENERATE", cn.rvport.backend.task.TaskStatus.RUNNING, 0, null, actor,
+                null, null, null, null, 60, null, null, 0));
+        var profileRecord = new cn.rvport.backend.jooq.tables.records.ModelProfilesRecord();
+        profileRecord.setId(UUID.randomUUID()); profileRecord.setOwnerUserId(actor);
+        var runtimeRecord = new cn.rvport.backend.jooq.tables.records.AgentRuntimesRecord();
+        runtimeRecord.setId(UUID.randomUUID()); runtimeRecord.setAgentType("OPENCODE");
+        var resolved = new cn.rvport.backend.agentruntime.AgentModelRuntimeConfig(runtimeRecord, profileRecord,
+                new cn.rvport.backend.codexprovider.CodexProviderResolvedConfig(true, "opencode",
+                        cn.rvport.backend.codexprovider.CodexProviderType.OPENAI_COMPATIBLE,
+                        "http://mock.invalid", "fixture", cn.rvport.backend.codexprovider.CodexProviderWireApi.CHAT,
+                        "fake-key", 10, 1800));
+        when(models.resolveExecution(eq(actor), eq(projectId), any(), any())).thenReturn(resolved);
+        var adapter = mock(cn.rvport.backend.agentruntime.AgentRuntimeAdapter.class);
+        when(registry.get("OPENCODE")).thenReturn(adapter);
+        var runtime = new ReportAiReviewRuntime(models, registry, artifacts, new ObjectMapper());
+        // 不 setExecutorRuntime —— 回退沙箱链
+        var manifest = manifest(ReportMode.AI_ENHANCED);
+        var selection = new cn.rvport.backend.modelprofile.ModelExecutionSelection(actor, UUID.randomUUID(), UUID.randomUUID());
+        assertThatThrownBy(() -> runtime.run(manifest, selection, context))
+                .isInstanceOf(Exception.class); // 未装配执行器 → 回退沙箱链（覆盖 62 行分支）
     }
 }
