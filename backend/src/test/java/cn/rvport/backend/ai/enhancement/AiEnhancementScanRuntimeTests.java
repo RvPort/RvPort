@@ -60,7 +60,7 @@ class AiEnhancementScanRuntimeTests {
         stubContainerWritesResult(workspace, "2.0");
         var runtime = runtimeWith(properties());
         var resultFile = runtime.execute(workspace, new AiEnhancementScanRuntime.UUIDs(taskId, runId), context,
-                ExecutorContainerService.CancellationToken.none());
+                ExecutorContainerService.CancellationToken.none(), null);
         assertThat(resultFile.getFileName().toString()).isEqualTo("scan-result-enhanced.json");
         // 重载解析陷阱：6 参重载对前 6 参数类型兼容——verify 用全 any() 的 11 参形式强制选择，env 从 stub 的 invocation 捕获。
         assertThat(capturedEnvironment)
@@ -74,7 +74,7 @@ class AiEnhancementScanRuntimeTests {
         stubContainerWritesResult(workspace, "1.0");
         var runtime = runtimeWith(properties());
         assertThatThrownBy(() -> runtime.execute(workspace, new AiEnhancementScanRuntime.UUIDs(taskId, runId), context,
-                ExecutorContainerService.CancellationToken.none()))
+                ExecutorContainerService.CancellationToken.none(), null))
                 .isInstanceOf(IOException.class).hasMessageContaining("AI_ENHANCE_SCAN_OUTPUT_INVALID");
     }
 
@@ -86,7 +86,7 @@ class AiEnhancementScanRuntimeTests {
                 .thenReturn(new ExecutorContainerResult(0, false, "DONE", "", "DONE"));
         var runtime = runtimeWith(properties());
         assertThatThrownBy(() -> runtime.execute(workspace, new AiEnhancementScanRuntime.UUIDs(taskId, runId), context,
-                ExecutorContainerService.CancellationToken.none()))
+                ExecutorContainerService.CancellationToken.none(), null))
                 .isInstanceOf(IOException.class).hasMessageContaining("AI_ENHANCE_SCAN_OUTPUT_MISSING");
     }
 
@@ -98,7 +98,7 @@ class AiEnhancementScanRuntimeTests {
         stubContainerWritesResult(workspace, "2.0");
         var runtime = runtimeWith(properties());
         var resultFile = runtime.execute(workspace, new AiEnhancementScanRuntime.UUIDs(taskId, runId), context,
-                ExecutorContainerService.CancellationToken.none());
+                ExecutorContainerService.CancellationToken.none(), null);
         assertThat(Files.isRegularFile(resultFile)).isTrue();
         assertThat(Files.isRegularFile(workspace.resolve(".prompt.txt"))).isTrue();
     }
@@ -111,7 +111,7 @@ class AiEnhancementScanRuntimeTests {
                 .thenThrow(new InterruptedException("interrupted"));
         var runtime = runtimeWith(properties());
         assertThatThrownBy(() -> runtime.execute(workspace, new AiEnhancementScanRuntime.UUIDs(taskId, runId), context,
-                ExecutorContainerService.CancellationToken.none()))
+                ExecutorContainerService.CancellationToken.none(), null))
                 .isInstanceOf(InterruptedException.class);
     }
 
@@ -120,7 +120,7 @@ class AiEnhancementScanRuntimeTests {
         var runtime = new AiEnhancementScanRuntime(null, properties(), new ObjectMapper());
         Path workspace = Files.createDirectory(temp.resolve("ws7"));
         assertThatThrownBy(() -> runtime.execute(workspace, new AiEnhancementScanRuntime.UUIDs(taskId, runId), context,
-                ExecutorContainerService.CancellationToken.none()))
+                ExecutorContainerService.CancellationToken.none(), null))
                 .isInstanceOf(IOException.class).hasMessageContaining("AI_ENHANCE_SCAN_EXECUTOR_UNAVAILABLE");
     }
 }

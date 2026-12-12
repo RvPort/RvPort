@@ -75,7 +75,7 @@ public class AiEnhancementScanRuntime {
 
     /** 执行器容器运行（照 verify executeInContainer 模式）。返回 resultFile 若产出。 */
     public Path execute(Path workspace, UUIDs ids, TaskExecutionContext context,
-            ExecutorContainerService.CancellationToken cancellation) throws IOException, InterruptedException {
+            ExecutorContainerService.CancellationToken cancellation, Map<String, String> modelEnvironment) throws IOException, InterruptedException {
         if (executorContainers == null) {
             throw new IOException("AI_ENHANCE_SCAN_EXECUTOR_UNAVAILABLE");
         }
@@ -89,6 +89,7 @@ public class AiEnhancementScanRuntime {
         // 模型凭据由 handler 经 AgentModelRuntimeConfig 注入（同迁移/验证 executeInContainer）；
         // 此处只注入非凭据平台变量。凭据由调用方 merge 进来。
         Map<String, String> environment = new LinkedHashMap<>();
+        if (modelEnvironment != null) environment.putAll(modelEnvironment);
         environment.put("AI_MIGRATION_SKILL_PATH", ENHANCE_SKILL_PATH);
         var liveSink = new LiveSink(context);
         Path outputDir = workspace.resolve("output");

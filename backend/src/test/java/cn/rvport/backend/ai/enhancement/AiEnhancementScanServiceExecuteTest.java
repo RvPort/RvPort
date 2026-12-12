@@ -92,7 +92,7 @@ class AiEnhancementScanServiceExecuteTest {
     void executeMissingResultMarksFailedAndRethrows(@TempDir Path temp) throws Exception {
         var wsRoot = Files.createDirectory(temp.resolve("ws-root2"));
         // runtime mock：容器成功但不写产物 → runtime.execute 抛 OUTPUT_MISSING
-        when(runtime.execute(any(Path.class), any(AiEnhancementScanRuntime.UUIDs.class), any(TaskExecutionContext.class), any()))
+        when(runtime.execute(any(Path.class), any(AiEnhancementScanRuntime.UUIDs.class), any(TaskExecutionContext.class), any(), any()))
                 .thenThrow(new IOException("AI_ENHANCE_SCAN_OUTPUT_MISSING"));
         var input = new AiEnhancementScanInput(UUID.randomUUID(), runId, scanRunId, null);
         when(repository.findRun(runId)).thenReturn(java.util.Optional.of(Map.of("id", runId, "status", "RUNNING")));
@@ -104,7 +104,7 @@ class AiEnhancementScanServiceExecuteTest {
     }
 
     private void stubRuntimeWritesEnhanced(Path resultDir) throws Exception {
-        when(runtime.execute(any(Path.class), any(AiEnhancementScanRuntime.UUIDs.class), any(TaskExecutionContext.class), any()))
+        when(runtime.execute(any(Path.class), any(AiEnhancementScanRuntime.UUIDs.class), any(TaskExecutionContext.class), any(), any()))
                 .thenAnswer(invocation -> {
                     var file = resultDir.resolve("scan-result-enhanced.json");
                     Files.writeString(file, "{\"schemaVersion\":\"2.0\"}");
@@ -136,7 +136,7 @@ class AiEnhancementScanServiceExecuteTest {
     @Test
     void executeMapsUnprefixedFailureToInternalError(@TempDir Path temp) throws Exception {
         var wsRoot = Files.createDirectory(temp.resolve("ws-root5"));
-        when(runtime.execute(any(Path.class), any(AiEnhancementScanRuntime.UUIDs.class), any(TaskExecutionContext.class), any()))
+        when(runtime.execute(any(Path.class), any(AiEnhancementScanRuntime.UUIDs.class), any(TaskExecutionContext.class), any(), any()))
                 .thenThrow(new IOException("some unexpected io failure"));
         var input = new AiEnhancementScanInput(UUID.randomUUID(), runId, scanRunId, null);
         when(repository.findRun(runId)).thenReturn(java.util.Optional.of(Map.of("id", runId, "status", "RUNNING")));

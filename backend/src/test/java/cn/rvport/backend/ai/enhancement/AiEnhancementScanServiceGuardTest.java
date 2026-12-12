@@ -156,7 +156,7 @@ class AiEnhancementScanServiceGuardTest {
         var dsl = mock(DSLContext.class);
         var wsRoot = Files.createDirectory(temp.resolve("ws-root8"));
         // runtime mock 返回一个不可解析的文件 → OUTPUT_INVALID → FAILED 回写
-        when(runtime.execute(any(Path.class), any(AiEnhancementScanRuntime.UUIDs.class), any(TaskExecutionContext.class), any()))
+        when(runtime.execute(any(Path.class), any(AiEnhancementScanRuntime.UUIDs.class), any(TaskExecutionContext.class), any(), any()))
                 .thenAnswer(invocation -> {
                     Path ws = invocation.getArgument(0);
                     Files.createDirectories(ws.resolve("output"));

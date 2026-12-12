@@ -60,7 +60,9 @@ public class ReportAiReviewRuntime {
         // AI_ENHANCED 执行器改道：riscv-enhance-scan 技能在执行器容器运行（无 Landlock 依赖），
         // 产出 scan-result-enhanced.json 翻译回 Reviewed；executor runtime 未装配时回退旧沙箱链。
         if(manifest.mode()==ReportMode.AI_ENHANCED && executorRuntime!=null && executorProperties!=null) {
-            return runViaExecutor(manifest, context);
+            var config=resolveExecution(selection,context.task().createdBy(),manifest.projectId());
+            context.log(TaskLogType.STDOUT,selection.attemptAudit(config));
+            return runViaExecutor(manifest, config, context);
         }
         var config=resolveExecution(selection,context.task().createdBy(),manifest.projectId());
         context.log(TaskLogType.STDOUT,selection.attemptAudit(config));
@@ -179,7 +181,7 @@ public class ReportAiReviewRuntime {
      * AI_ENHANCED 执行器改道：manifest SCANNER/KB_FINDING 条目投影 v2 scan-result.json + 源码快照，
      * 执行器容器跑 riscv-enhance-scan 平台模式，enhanced.json 翻译回 Reviewed。结论文件权威判读。
      */
-    private Reviewed runViaExecutor(ReportReviewManifest manifest,TaskExecutionContext context) throws IOException,InterruptedException {
+    private Reviewed runViaExecutor(ReportReviewManifest manifest,AgentModelRuntimeConfig config,TaskExecutionContext context) throws IOException,InterruptedException {
         context.throwIfCancellationRequested();
         var workspace=java.nio.file.Files.createTempDirectory("rvport-enhance-report-");
         try {
@@ -204,7 +206,11 @@ public class ReportAiReviewRuntime {
             java.nio.file.Files.writeString(inputDir.resolve("scan-result.json"),
                     mapper.writeValueAsString(projected),java.nio.charset.StandardCharsets.UTF_8);
             var ids=new cn.rvport.backend.ai.enhancement.AiEnhancementScanRuntime.UUIDs(context.task().id(),context.task().id());
-            var resultFile=executorRuntime.execute(workspace,ids,context,ExecutorContainerService.CancellationToken.none());
+            var modelEnv=Map.of(
+                    "API_KEY",config.model().apiKey()==null?"":config.model().apiKey(),
+                    "MODEL",config.model().model()==null?"":config.model().model(),
+                    "BASE_URL",config.model().baseUrl()==null?"":config.model().baseUrl());
+            var resultFile=executorRuntime.execute(workspace,ids,context,ExecutorContainerService.CancellationToken.none(),modelEnv);
             // 翻译回 Reviewed
             var enhanced=mapper.readTree(java.nio.file.Files.readString(resultFile,java.nio.charset.StandardCharsets.UTF_8));
             return ExecutorEnhancementTranslator.translate(manifest.items(),enhanced,mapper);

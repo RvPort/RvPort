@@ -107,7 +107,7 @@ public class AiEnhancementScanService {
         runtime.projectInput(workspace, scanResult, sourceSnapshot);
         try {
             Path resultFile = runtime.execute(workspace, new AiEnhancementScanRuntime.UUIDs(context.task().id(), input.runId()),
-                    context, ExecutorContainerService.CancellationToken.none());
+                    context, ExecutorContainerService.CancellationToken.none(), null);
             // 桥接：enhance-review extensions → 建议表（PROPOSED 覆盖语义）
             JsonNode enhanced;
             try {

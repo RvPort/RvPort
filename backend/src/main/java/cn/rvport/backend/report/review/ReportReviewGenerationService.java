@@ -106,7 +106,8 @@ public class ReportReviewGenerationService {
             var items=snapshots.create(current,source,actor,base,previous);
             if(configured!=null)requireAiCount(items.stream().filter(i->"SCANNER".equals(i.origin()) && i.decision().state()!=ReviewState.EXCLUDED).count());
             boolean executionRequired=items.stream().anyMatch(item->"SCANNER".equals(item.origin()) && item.decision().state()!=ReviewState.EXCLUDED);
-            if(configured!=null && "UNAVAILABLE".equals(capabilities.current(configured.runtime(),executionRequired).get("status")))
+            // AI_ENHANCED 走执行器容器（无 Landlock 依赖），worker 沙箱 UNAVAILABLE 不阻塞执行器链
+            if(configured!=null && !"OPENCODE".equals(configured.runtime().getAgentType()) && "UNAVAILABLE".equals(capabilities.current(configured.runtime(),executionRequired).get("status")))
                 throw new ApiException(HttpStatus.CONFLICT,"REPORT_AI_SANDBOX_UNAVAILABLE","报告 AI 执行沙箱不可用",
                         Map.of("messageEn","The report AI execution sandbox is unavailable","recoveryAction","CHECK_WORKER_ENVIRONMENT"));
             var manifest=new ReportReviewManifest(project,current.sourceRevisionId(),current.contextHash(),request.mode(),current,source,
@@ -149,7 +150,9 @@ public class ReportReviewGenerationService {
                 "message","待复核条目数超过任务上限","messageEn","The number of review items exceeds the task limit",
                 "recoveryAction","ADJUST_INPUT_OR_CONFIGURATION","actual",aiCount,"limit",aiBudget.maxTotalItems()));
         var capability=capabilities.current(configured==null?null:configured.runtime(),executionRequired);
-        boolean executionBlocked="UNAVAILABLE".equals(capability.get("status"));
+        // AI_ENHANCED 走执行器链时 worker 沙箱探针不适用（执行器容器无 Landlock 依赖）
+        boolean sandboxChain=configured==null || !"OPENCODE".equals(configured.runtime().getAgentType());
+        boolean executionBlocked="UNAVAILABLE".equals(capability.get("status")) && sandboxChain;
         if(executionBlocked) blockers.add(Map.of("category","EXECUTION","code","REPORT_AI_SANDBOX_UNAVAILABLE",
                 "message","报告 AI 执行沙箱不可用","messageEn","The report AI execution sandbox is unavailable","recoveryAction","CHECK_WORKER_ENVIRONMENT"));
         Map<String,Object> result=new LinkedHashMap<>();
