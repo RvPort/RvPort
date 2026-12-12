@@ -192,4 +192,16 @@ class AiEnhancementScanServiceGuardTest {
                 .isInstanceOf(IOException.class).hasMessageContaining("AI_ENHANCE_SCAN_OUTPUT_INVALID");
         verify(repo).markFinished(eq(runId), eq("FAILED"), eq("AI_ENHANCE_SCAN_OUTPUT_INVALID"), eq(false), isNull());
     }
+
+    @Test
+    void createRejectsNullScanRowAndInsertsWhenPendingWorkerTaskExists() throws Exception {
+        var dsl = mock(DSLContext.class);
+        // scan row null → KB_SCAN_RUN_NOT_FOUND
+        when(dsl.fetchOne(anyString(), org.mockito.ArgumentMatchers.<Object>any())).thenReturn(null);
+        var service = new AiEnhancementScanService(mock(AiEnhancementScanRepository.class), mock(TaskService.class),
+                null, null, null, dsl, new com.fasterxml.jackson.databind.ObjectMapper(), null);
+        assertThatThrownBy(() -> service.create(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID()))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> assertThat(((ApiException) ex).code()).isEqualTo("KB_SCAN_RUN_NOT_FOUND"));
+    }
 }

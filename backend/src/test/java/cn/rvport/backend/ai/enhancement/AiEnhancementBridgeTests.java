@@ -186,4 +186,36 @@ class AiEnhancementBridgeTests {
             assertThat(s.adjustment().severity()).contains("id");
         }
     }
+
+    @Test
+    void toSuggestionCoversAllReasonAndEvidenceCombinations() throws Exception {
+        try (var db = new JooqMockDatabase()) {
+            var repo = new ReportEnhancementBridge.DslAdapter(db.dsl(), mapper);
+            var bridge = new ReportEnhancementBridge(repo, mapper);
+            // INSERT + 全字段 evidence + note + category
+            var insertFinding = mapper.readTree("""
+                {"id":"ins-1","conclusion":{"suggestion":"默认建议","suggestion_en":"default"},
+                 "extensions":{"org.rvport.kb-scanner.enhance-review":{"verdict":"needs_migration",
+                  "reason_category":"inactive_branch","note":"备注",
+                  "evidence":[
+                   {"source":"fact.primaryLocation","lines":"1-2","quote":"摘录文本","reading":"读法说明"},
+                   {"source":"occurrences[0].location","lines":"3","quote":"","reading":"仅读法"},
+                   {"source":"occurrences[1].location","lines":"4","quote":"仅摘录","reading":""}
+                  ]}}}
+                """);
+            var s1 = bridge.toSuggestion(insertFinding, "INSERT");
+            assertThat(s1.reason()).contains("备注").contains("[inactive_branch]")
+                .contains("摘录文本").contains("仅读法").contains("仅摘录");
+            assertThat(s1.adjustment()).isNotNull();
+            assertThat(s1.adjustment().severity()).contains("ins-1");
+            // reason 全空 → fallback 到 conclusion.suggestion
+            var fallbackFinding = mapper.readTree("""
+                {"id":"ins-2","conclusion":{"suggestion":"回退建议","suggestion_en":"fallback"},
+                 "extensions":{"org.rvport.kb-scanner.enhance-review":{"verdict":"REMOVE","evidence":[]}}}
+                """);
+            var s2 = bridge.toSuggestion(fallbackFinding, "REMOVE");
+            assertThat(s2.reason()).isEqualTo("回退建议");
+            assertThat(s2.reasonEn()).isEqualTo("fallback");
+        }
+    }
 }
