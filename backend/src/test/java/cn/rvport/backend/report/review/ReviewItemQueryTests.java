@@ -63,4 +63,25 @@ class ReviewItemQueryTests {
         assertThat(proposedOnly.apply(List.of(withEnh,accepted,plain)).items()).containsExactly(withEnh);
         assertThat(removeOnly.apply(List.of(withEnh,accepted,plain)).items()).containsExactly(withEnh);
     }
+
+    @Test
+    void enhancementFilterRejectsMismatchedVerdictAndHandlesKeywordCombination() {
+        var removeProposed = Map.of("id", UUID.randomUUID(), "reviewState", "PENDING_REVIEW", "enhancement",
+                Map.of("verdict", "REMOVE", "state", "PROPOSED"));
+        var adjustProposed = Map.of("id", UUID.randomUUID(), "reviewState", "PENDING_REVIEW", "enhancement",
+                Map.of("verdict", "ADJUST", "state", "PROPOSED"));
+        // verdict 不匹配（filter=REMOVE 但条目是 ADJUST）
+        var removeOnly = new ReviewItemQuery(null, null, null, null, null, null, null, null, null, null, null, null, "REMOVE");
+        assertThat(removeOnly.apply(List.of(removeProposed, adjustProposed)).items()).containsExactly(removeProposed);
+        // INSERT verdict 的 PROPOSED 条目命中
+        var insertOnly = new ReviewItemQuery(null, null, null, null, null, null, null, null, null, null, null, null, "INSERT");
+        assertThat(insertOnly.apply(List.of(removeProposed, adjustProposed)).items()).isEmpty(); // INSERT 不在 REMOVE/ADJUST 集
+        // keyword 组合：enhancement=PROPOSED + keyword 命中标题
+        var combined = new ReviewItemQuery(null, null, null, null, null, null, null, null, null, "AI", null, null, "PROPOSED");
+        var titledItem = new java.util.LinkedHashMap<String, Object>(adjustProposed);
+        titledItem.put("title", "AI 新发现条目");
+        var keywordResult = combined.apply(List.of(titledItem, Map.of("id", UUID.randomUUID(), "reviewState", "PENDING_REVIEW", "enhancement",
+                Map.of("verdict", "KEEP", "state", "OVERTURNED"))));
+        assertThat(keywordResult.items()).containsExactly(titledItem);
+    }
 }

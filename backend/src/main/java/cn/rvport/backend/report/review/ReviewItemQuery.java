@@ -24,7 +24,7 @@ public record ReviewItemQuery(Integer page,Integer pageSize,Long draftVersion,St
     public void validate() {
         int number=page==null?1:page, size=pageSize==null?50:pageSize;
         if(number<1 || size<1 || size>200 || keyword!=null && keyword.trim().length()>256
-                || enhancement!=null && !List.of("PROPOSED","REMOVE","ADJUST").contains(enhancement)
+                || enhancement!=null && !List.of("PROPOSED","REMOVE","ADJUST","INSERT").contains(enhancement)
                 || sortOrder!=null && !List.of("asc","desc").contains(sortOrder)
                 || sortBy!=null && !List.of("createdAt","path","line","riskLevel","reviewState","title").contains(sortBy)) throw invalid();
     }
