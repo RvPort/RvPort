@@ -24,6 +24,7 @@ public class ReportEnhancementBridge {
         void replaceProposals(UUID reportId, List<ReportEnhancementSuggestion> suggestions);
     }
 
+    @org.springframework.stereotype.Component
     public static class DslAdapter implements SuggestionSink {
         private final DSLContext dsl;
         private final ObjectMapper mapper;
