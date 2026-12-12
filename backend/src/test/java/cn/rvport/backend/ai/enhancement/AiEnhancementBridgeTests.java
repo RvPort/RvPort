@@ -218,4 +218,34 @@ class AiEnhancementBridgeTests {
             assertThat(s2.reasonEn()).isEqualTo("fallback");
         }
     }
+
+    @Test
+    void bridgeTreatsEmptyVerdictAsScopeOut() throws Exception {
+        try (var db = new JooqMockDatabase()) {
+            var repo = new ReportEnhancementBridge.DslAdapter(db.dsl(), mapper);
+            var bridge = new ReportEnhancementBridge(repo, mapper);
+            var doc = mapper.readTree("""
+                {"findings":[{"id":"x","extensions":{"org.rvport.kb-scanner.enhance-review":{"note":"no verdict"}}}],"diagnostics":[]}
+                """);
+            db.enqueueRows(1); // delete
+            var result = bridge.bridge(UUID.randomUUID(), List.of(doc.path("findings").get(0)));
+            assertThat(result.skippedScopeOut()).isEqualTo(1);
+            db.verifyComplete();
+        }
+    }
+
+    @Test
+    void insertWithNullFindingKeyAdjustmentHandled() throws Exception {
+        try (var db = new JooqMockDatabase()) {
+            var repo = new ReportEnhancementBridge.DslAdapter(db.dsl(), mapper);
+            var bridge = new ReportEnhancementBridge(repo, mapper);
+            var finding = mapper.readTree("""
+                {"id":"y","conclusion":{"suggestion":"s","suggestion_en":"s"},
+                 "extensions":{"org.rvport.kb-scanner.enhance-review":{"verdict":"needs_migration","evidence":[]}}}
+                """);
+            var s = bridge.toSuggestion(finding, "INSERT");
+            assertThat(s.adjustment()).isNotNull();
+            assertThat(s.adjustment().severity()).contains("id");
+        }
+    }
 }

@@ -31,6 +31,12 @@ class AiEnhancementScanRuntimeTests {
         return new AiEnhancementScanRuntime(containers, properties, new ObjectMapper());
     }
 
+    @SuppressWarnings("unchecked")
+    private static void consumer_accept(java.util.function.Consumer<String> sink) {
+        sink.accept("DONE");
+        sink.accept("{\"type\":\"agent_end\"}");
+    }
+
     private AiMigrationExecutorProperties properties() {
         return new AiMigrationExecutorProperties("container", "rvport-ai-executor:local",
                 "rvport-ai-skills", java.time.Duration.ofMinutes(30), 1,
@@ -122,5 +128,27 @@ class AiEnhancementScanRuntimeTests {
         assertThatThrownBy(() -> runtime.execute(workspace, new AiEnhancementScanRuntime.UUIDs(taskId, runId), context,
                 ExecutorContainerService.CancellationToken.none(), null))
                 .isInstanceOf(IOException.class).hasMessageContaining("AI_ENHANCE_SCAN_EXECUTOR_UNAVAILABLE");
+    }
+
+    @Test
+    void lineSinkHandlesNdjsonAgentEndLine(@TempDir Path temp) throws Exception {
+        // lineSink 的 parsed!=null 分支：喂 agent_end ndjson（PiEventStreamParser 命中）
+        Path workspace = Files.createDirectory(temp.resolve("ws8"));
+        when(containers.executeAttempt(eq(taskId), any(Path.class), any(Path.class), anyMap(), any(), any(),
+                eq(attemptId), any(Path.class), any(), any(Path.class), any())).thenAnswer(invocation -> {
+            var sink = (java.util.function.Consumer) invocation.getArgument(8);
+            if (sink != null) {
+                consumer_accept(sink);
+            }
+            Path ws = invocation.getArgument(1);
+            Files.createDirectories(ws.resolve("output"));
+            Files.writeString(ws.resolve("output/scan-result-enhanced.json"),
+                    "{\"schemaVersion\":\"2.0\"}", StandardCharsets.UTF_8);
+            return new ExecutorContainerResult(0, false, "events...\nDONE", "", "events...\nDONE");
+        });
+        var runtime = runtimeWith(properties());
+        var resultFile = runtime.execute(workspace, new AiEnhancementScanRuntime.UUIDs(taskId, runId), context,
+                ExecutorContainerService.CancellationToken.none(), null);
+        assertThat(resultFile.getFileName().toString()).isEqualTo("scan-result-enhanced.json");
     }
 }
