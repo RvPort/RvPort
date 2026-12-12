@@ -1,5 +1,7 @@
 package cn.rvport.backend.report.review;
 
+import cn.rvport.backend.ai.migration.executor.AiMigrationExecutorProperties;
+import cn.rvport.backend.ai.migration.executor.ExecutorContainerService;
 import cn.rvport.backend.agentruntime.*;
 import cn.rvport.backend.artifact.StoredArtifactService;
 import cn.rvport.backend.modelprofile.*;
@@ -19,6 +21,14 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class ReportAiReviewRuntime {
+
+    private cn.rvport.backend.ai.enhancement.AiEnhancementScanRuntime executorRuntime;
+    private AiMigrationExecutorProperties executorProperties;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    public void setExecutorRuntime(cn.rvport.backend.ai.enhancement.AiEnhancementScanRuntime runtime,
+            AiMigrationExecutorProperties properties) {
+        this.executorRuntime=runtime; this.executorProperties=properties;
+    }
     public record Reviewed(List<AiReviewValidator.Result> results,Map<String,Object> summary,List<ReportEnhancementSuggestion> enhancements,boolean enhancementsIncomplete) {
         public Reviewed(List<AiReviewValidator.Result> results,Map<String,Object> summary) { this(results,summary,List.of(),false); }
         public Reviewed(List<AiReviewValidator.Result> results,Map<String,Object> summary,List<ReportEnhancementSuggestion> enhancements) { this(results,summary,enhancements,false); }
@@ -47,6 +57,11 @@ public class ReportAiReviewRuntime {
     }
     public Reviewed run(ReportReviewManifest manifest,ModelExecutionSelection selection,TaskExecutionContext context) throws IOException,InterruptedException {
         if(manifest.mode()==ReportMode.STANDARD)return new Reviewed(List.of(),Map.of("execution","STANDARD","expected",0,"valid",0,"skippedInheritedExcluded",0));
+        // AI_ENHANCED 执行器改道：riscv-enhance-scan 技能在执行器容器运行（无 Landlock 依赖），
+        // 产出 scan-result-enhanced.json 翻译回 Reviewed；executor runtime 未装配时回退旧沙箱链。
+        if(manifest.mode()==ReportMode.AI_ENHANCED && executorRuntime!=null && executorProperties!=null) {
+            return runViaExecutor(manifest, context);
+        }
         var config=resolveExecution(selection,context.task().createdBy(),manifest.projectId());
         context.log(TaskLogType.STDOUT,selection.attemptAudit(config));
         int scanner=(int)manifest.items().stream().filter(i->"SCANNER".equals(i.origin())).count();
@@ -159,6 +174,46 @@ public class ReportAiReviewRuntime {
     }
     private String configurationDigest(AgentModelRuntimeConfig config,ModelExecutionSelection selection) throws IOException {
         return ReportAiBatchPlan.hash(mapper,Map.of("identity",selection.attemptAudit(config),"model",config.model(),"agentType",config.runtime().getAgentType()));
+    }
+    /**
+     * AI_ENHANCED 执行器改道：manifest SCANNER/KB_FINDING 条目投影 v2 scan-result.json + 源码快照，
+     * 执行器容器跑 riscv-enhance-scan 平台模式，enhanced.json 翻译回 Reviewed。结论文件权威判读。
+     */
+    private Reviewed runViaExecutor(ReportReviewManifest manifest,TaskExecutionContext context) throws IOException,InterruptedException {
+        context.throwIfCancellationRequested();
+        var workspace=java.nio.file.Files.createTempDirectory("rvport-enhance-report-");
+        try {
+            // 投影：manifest SCANNER/KB_FINDING 条目 → v2 findings
+            var projected=ExecutorEnhancementProjector.project(manifest.items(),mapper);
+            if(projected.path("findings").size()==0) {
+                return new Reviewed(List.of(),Map.of("execution","NOT_REQUIRED","expected",0,"valid",0,
+                        "skippedInheritedExcluded",manifest.items().size()),List.of());
+            }
+            // 源码快照物化（manifest.source.files 的 artifact → source/{path}）
+            var sourceRoot=workspace.resolve("source");java.nio.file.Files.createDirectories(sourceRoot);
+            for(var file:manifest.source().files()) {
+                var target=sourceRoot.resolve(file.path()).normalize();
+                if(!target.startsWith(sourceRoot)) continue;
+                java.nio.file.Files.createDirectories(target.getParent());
+                try(var input=artifacts.download(file.artifactId()).resource().getInputStream()) {
+                    input.transferTo(java.nio.file.Files.newOutputStream(target));
+                }
+            }
+            // 输入文件落位
+            var inputDir=workspace.resolve("input");java.nio.file.Files.createDirectories(inputDir);
+            java.nio.file.Files.writeString(inputDir.resolve("scan-result.json"),
+                    mapper.writeValueAsString(projected),java.nio.charset.StandardCharsets.UTF_8);
+            var ids=new cn.rvport.backend.ai.enhancement.AiEnhancementScanRuntime.UUIDs(context.task().id(),context.task().id());
+            var resultFile=executorRuntime.execute(workspace,ids,context,ExecutorContainerService.CancellationToken.none());
+            // 翻译回 Reviewed
+            var enhanced=mapper.readTree(java.nio.file.Files.readString(resultFile,java.nio.charset.StandardCharsets.UTF_8));
+            return ExecutorEnhancementTranslator.translate(manifest.items(),enhanced,mapper);
+        } finally {
+            // workspace 清理（best-effort；执行器容器已由框架回收）
+            try(var walk=java.nio.file.Files.walk(workspace)) {
+                walk.sorted(java.util.Comparator.reverseOrder()).forEach(p->p.toFile().delete());
+            } catch(IOException ignored) { }
+        }
     }
     private record BatchOutput(List<AiReviewValidator.Result> results,List<ReportEnhancementSuggestion> enhancements) { }
     private BatchOutput runBatch(ReportAiWorkspace workspace,List<ReviewItemSnapshot> items,
