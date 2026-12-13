@@ -166,6 +166,21 @@ class ReportReviewPublicationTests {
             db.enqueueRows(1);
             bare.publish(report,manifest(null,List.of()),complete,Map.of(),"LOW",UUID.randomUUID());
             verify(enhancements,never()).replaceProposals(any(),anyList());
+            // sourceMetadata 非空分支：manifest 带 sourceMetadata → summary 透传
+            var metadata=Map.<String,Object>of("versionLabel","v1");
+            var withMetadata=new ReportReviewManifest(project,source,"ctx",ReportMode.AI_ENHANCED,null,
+                    new ReportSourceSnapshotService.Manifest(source,"digest",List.of(file),null),List.of(),
+                    null,null,metadata,null);
+            when(reports.markSucceeded(eq(report),any(),eq("LOW"))).thenReturn(new cn.rvport.backend.report.ReportView(
+                    report, project, source, UUID.randomUUID(), cn.rvport.backend.report.ReportType.EVALUATION,
+                    cn.rvport.backend.task.TaskStatus.SUCCEEDED, "t", Map.of(), "LOW", UUID.randomUUID(),
+                    java.time.OffsetDateTime.now(), java.time.OffsetDateTime.now()));
+            db.enqueueRows(1);
+            service.publish(report,withMetadata,empty,Map.of(),"LOW",UUID.randomUUID());
+            var savedCaptor=ArgumentCaptor.forClass(Map.class);
+            verify(reports,atLeastOnce()).markSucceeded(eq(report),savedCaptor.capture(),eq("LOW"));
+            assertThat(savedCaptor.getAllValues().get(savedCaptor.getAllValues().size()-1))
+                    .containsEntry("sourceMetadata",metadata);
         }
     }
 }
