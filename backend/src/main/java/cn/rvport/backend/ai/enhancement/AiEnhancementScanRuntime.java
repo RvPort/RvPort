@@ -29,6 +29,12 @@ public class AiEnhancementScanRuntime {
     static final String ENHANCE_SKILL_PATH = "/var/lib/rvport/ai-workspaces/skill-copy/riscv-enhance-scan";
     static final String RESULT_FILE = "scan-result-enhanced.json";
 
+    /** 任务日志单行上限：pi 巨型 ndjson 事件（GLM thinking/tool 全文 107KB+）截断进日志。 */
+    static final int MAX_LOG_LINE_CHARS = 2_000;
+    /** 批量 flush 阈值（同迁移 BatchedTaskLogSink：20 行或 800ms）。 */
+    private static final int FLUSH_LINES = 20;
+    private static final long FLUSH_INTERVAL_MS = 800;
+
     private static final String ENHANCE_PROMPT = """
             你执行 RvPort AI 增强扫描任务，按已加载技能 riscv-enhance-scan 的「平台运行模式」一节执行。
             输入：/app/input/scan-result.json（kb-scanner v2 产物，只读）；源码快照：/app/source/（只读，供证据行核对）。
@@ -133,10 +139,16 @@ public class AiEnhancementScanRuntime {
         return resultFile;
     }
 
-    /** 轻量行聚合 sink（同迁移 BatchedTaskLogSink 语义的增强任务精简版）。 */
+    /**
+     * 轻量行聚合 sink（同迁移 BatchedTaskLogSink 语义的增强任务精简版）：
+     * 有界缓冲（20 行/800ms 定期 flush）+ 单行截断——pi 事件流含 107KB+ 的
+     * thinking_delta/tool_execution_end 原始行，无界攒到 finally 会 OOM 崩掉消费线程（真机实测）。
+     */
     private static final class LiveSink implements java.util.function.Consumer<String> {
         private final TaskExecutionContext context;
         private final StringBuilder buffer = new StringBuilder();
+        private int bufferedLines;
+        private long lastFlushAt = System.currentTimeMillis();
 
         LiveSink(TaskExecutionContext context) {
             this.context = context;
@@ -144,8 +156,19 @@ public class AiEnhancementScanRuntime {
 
         @Override
         public void accept(String line) {
+            if (line == null || line.isBlank()) return;
             synchronized (buffer) {
-                buffer.append(line).append('\n');
+                if (line.length() > MAX_LOG_LINE_CHARS) {
+                    buffer.append(line, 0, MAX_LOG_LINE_CHARS)
+                            .append("…[truncated ").append(line.length() - MAX_LOG_LINE_CHARS).append(" chars]\n");
+                } else {
+                    buffer.append(line).append('\n');
+                }
+                bufferedLines++;
+            }
+            long now = System.currentTimeMillis();
+            if (bufferedLines >= FLUSH_LINES || now - lastFlushAt >= FLUSH_INTERVAL_MS) {
+                flush();
             }
         }
 
@@ -159,6 +182,8 @@ public class AiEnhancementScanRuntime {
                     }
                     buffer.setLength(0);
                 }
+                bufferedLines = 0;
+                lastFlushAt = System.currentTimeMillis();
             }
         }
     }

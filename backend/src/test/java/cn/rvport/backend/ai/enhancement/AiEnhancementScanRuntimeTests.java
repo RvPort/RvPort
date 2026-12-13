@@ -151,4 +151,37 @@ class AiEnhancementScanRuntimeTests {
                 ExecutorContainerService.CancellationToken.none(), null);
         assertThat(resultFile.getFileName().toString()).isEqualTo("scan-result-enhanced.json");
     }
+
+    @Test
+    void lineSinkTruncatesHugeNdjsonLinesAndFlushesBounded(@TempDir Path temp) throws Exception {
+        // OOM 修复合同：pi 巨型 ndjson 事件行（GLM thinking_delta / tool_execution_end 全文 107KB+）
+        // 必须截断进任务日志，且 LiveSink 定期 flush（20 行/800ms），不把百万级字符攒到 finally。
+        Path workspace = Files.createDirectory(temp.resolve("ws9"));
+        when(containers.executeAttempt(eq(taskId), any(Path.class), any(Path.class), anyMap(), any(), any(),
+                eq(attemptId), any(Path.class), any(), any(Path.class), any())).thenAnswer(invocation -> {
+            var sink = (java.util.function.Consumer) invocation.getArgument(8);
+            if (sink != null) {
+                // 2665 个巨型 message_update 事件（真实故障形态）+ 2 个巨型 tool_execution_end
+                String huge = "{\"type\":\"message_update\",\"assistantMessageEvent\":{\"type\":\"thinking_delta\",\"delta\":\""
+                        + "x".repeat(107_000) + "\"}}";
+                for (int i = 0; i < 30; i++) sink.accept("[STDOUT] " + huge);
+                sink.accept("[STDOUT] {\"type\":\"agent_end\"}");
+            }
+            Path ws = invocation.getArgument(1);
+            Files.createDirectories(ws.resolve("output"));
+            Files.writeString(ws.resolve("output/scan-result-enhanced.json"),
+                    "{\"schemaVersion\":\"2.0\"}", StandardCharsets.UTF_8);
+            return new ExecutorContainerResult(0, false, "DONE", "", "DONE");
+        });
+        var runtime = runtimeWith(properties());
+        var resultFile = runtime.execute(workspace, new AiEnhancementScanRuntime.UUIDs(taskId, runId), context,
+                ExecutorContainerService.CancellationToken.none(), null);
+        assertThat(resultFile.getFileName().toString()).isEqualTo("scan-result-enhanced.json");
+        // 每次 flush ≤ 单行上限×批量行数：30 条截断行 → 全程缓冲不可能超过 maxLine×lines+ε
+        var logged = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(context, atLeastOnce()).log(eq(cn.rvport.backend.task.TaskLogType.STDOUT), logged.capture());
+        String all = String.join("", logged.getAllValues());
+        assertThat(all.length()).isLessThan(30 * (AiEnhancementScanRuntime.MAX_LOG_LINE_CHARS + 200));
+        assertThat(all).contains("agent_end");
+    }
 }
