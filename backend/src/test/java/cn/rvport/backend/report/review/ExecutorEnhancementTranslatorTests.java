@@ -74,4 +74,34 @@ class ExecutorEnhancementTranslatorTests {
         assertThat(reviewed.enhancements()).hasSize(2);
         assertThat(reviewed.enhancements().get(1).verdict()).isEqualTo(EnhancementVerdict.INSERT);
     }
+
+    @Test
+    void uncoveredItemsAndEvidenceRendersAndScopeOutCovered() throws Exception {
+        // 未覆盖条目 → INSUFFICIENT_EVIDENCE 兜底；evidence quote/reading 渲染；scope_out → KEEP+INSUFFICIENT
+        var items = List.of(item(id1, "f-1"), item(id2, "f-2"), item(UUID.randomUUID(), "f-3"));
+        var enhanced = mapper.readTree("""
+            {"schemaVersion":"2.0","findings":[
+             {"id":"f-1","fact":{},"conclusion":{},
+              "extensions":{"org.rvport.kb-scanner.enhance-review":{"verdict":"scope_out",
+               "reason_category":"scope","note":"范围外","evidence":[
+                {"quote":"#ifdef","lines":"1-2","reading":"条件编译"},{"quote":"","reading":""}]}}},
+             {"id":"f-2","fact":{},"conclusion":{},
+              "extensions":{"org.rvport.kb-scanner.enhance-review":{"verdict":"uncertain","evidence":[]}}},
+             {"id":"","extensions":{}}
+            ],"diagnostics":[]}
+            """);
+        var reviewed = ExecutorEnhancementTranslator.translate(items, enhanced, mapper);
+        // f-3 未被技能输出覆盖 → INSUFFICIENT 兜底
+        assertThat(reviewed.results()).hasSize(3);
+        assertThat(reviewed.results().get(2).verdict()).isEqualTo(AiReviewValidator.Verdict.INSUFFICIENT_EVIDENCE);
+        // scope_out → INSUFFICIENT（回译 default 分支）+ KEEP 建议
+        assertThat(reviewed.results().get(0).verdict()).isEqualTo(AiReviewValidator.Verdict.INSUFFICIENT_EVIDENCE);
+        assertThat(reviewed.enhancements().get(0).verdict()).isEqualTo(EnhancementVerdict.KEEP);
+        assertThat(reviewed.enhancements().get(0).reason()).contains("scope").contains("范围外").contains("#ifdef").contains("条件编译");
+        // uncertain → KEEP + [需人工复核] 前缀 + 0.50 置信度
+        assertThat(reviewed.enhancements().get(1).confidence()).isEqualByComparingTo(new java.math.BigDecimal("0.50"));
+        assertThat(reviewed.enhancements().get(1).reason()).startsWith("[需人工复核] ");
+        // f-2 原始 verdict uncertain → INSUFFICIENT
+        assertThat(reviewed.results().get(1).verdict()).isEqualTo(AiReviewValidator.Verdict.INSUFFICIENT_EVIDENCE);
+    }
 }

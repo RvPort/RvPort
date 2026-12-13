@@ -60,4 +60,33 @@ class ExecutorEnhancementProjectorTests {
         var doc = ExecutorEnhancementProjector.project(List.of(manual), mapper);
         assertThat(doc.path("findings").size()).isZero();
     }
+
+    @Test
+    void skipsDefensiveShapesAndKeepsSummaryCount() throws Exception {
+        // 防御分支逐条：非 KB_FINDING 的 SCANNER 条目 / evidence 非法形态 / finding 缺失 /
+        // finding 无 id / finding id 空白 —— 全部跳过，summary.findings 反映实际投影数
+        var wrongSourceType = new ReviewItemSnapshot(UUID.randomUUID(), "SCANNER", "OTHER", UUID.randomUUID(),
+                UUID.randomUUID(), "i", "e", Map.of("evidence", Map.of("finding", Map.of("id", "x"))),
+                "t", "t", "k", "p", 1, 1, 1, null, "h", null, null,
+                new ReviewDecision(ReviewState.PENDING_REVIEW, null, null), null, Map.of(), UUID.randomUUID());
+        var evidenceNotMap = new ReviewItemSnapshot(UUID.randomUUID(), "SCANNER", "KB_FINDING", UUID.randomUUID(),
+                UUID.randomUUID(), "i", "e", Map.of("evidence", "not-a-map"),
+                "t", "t", "k", "p", 1, 1, 1, null, "h", null, null,
+                new ReviewDecision(ReviewState.PENDING_REVIEW, null, null), null, Map.of(), UUID.randomUUID());
+        var noFinding = new ReviewItemSnapshot(UUID.randomUUID(), "SCANNER", "KB_FINDING", UUID.randomUUID(),
+                UUID.randomUUID(), "i", "e", Map.of("evidence", Map.of("other", 1)),
+                "t", "t", "k", "p", 1, 1, 1, null, "h", null, null,
+                new ReviewDecision(ReviewState.PENDING_REVIEW, null, null), null, Map.of(), UUID.randomUUID());
+        var blankId = new ReviewItemSnapshot(UUID.randomUUID(), "SCANNER", "KB_FINDING", UUID.randomUUID(),
+                UUID.randomUUID(), "i", "e", Map.of("evidence", Map.of("finding", Map.of("id", "  "))),
+                "t", "t", "k", "p", 1, 1, 1, null, "h", null, null,
+                new ReviewDecision(ReviewState.PENDING_REVIEW, null, null), null, Map.of(), UUID.randomUUID());
+        var good = scannerItem("finding-ok", "intrinsic_call", "x");
+        var doc = ExecutorEnhancementProjector.project(
+                List.of(wrongSourceType, evidenceNotMap, noFinding, blankId, good), mapper);
+        assertThat(doc.path("findings").size()).isEqualTo(1);
+        assertThat(doc.path("findings").get(0).path("id").asText()).isEqualTo("finding-ok");
+        assertThat(doc.path("summary").path("findings").asInt()).isEqualTo(1);
+        assertThat(doc.path("summary").path("countUnit").asText()).isEqualTo("finding");
+    }
 }

@@ -70,6 +70,28 @@ class AiEnhancementBridgeTests {
     }
 
     @Test
+    void insertCastsSourceRefsAndAdjustmentToJsonb() throws Exception {
+        // 真机回归：source_refs 列是 jsonb，varchar 直插报 "column is of type jsonb but expression
+        // is of type character varying"——source_refs 与 adjustment 两个占位都必须带 ::jsonb cast。
+        try (var db = new JooqMockDatabase()) {
+            var repo = new ReportEnhancementBridge.DslAdapter(db.dsl(), mapper);
+            var bridge = new ReportEnhancementBridge(repo, mapper);
+            var doc = mapper.readTree(enhancedDoc("not_needed", "inactive_branch"));
+            db.enqueueRows(1); // delete stale PROPOSED
+            db.enqueueRows(1); // one suggestion insert
+            bridge.bridge(UUID.randomUUID(), List.of(doc.path("findings").get(0)));
+            var insertSql = db.executions().stream()
+                    .map(cn.rvport.backend.testfixture.JooqMockDatabase.Execution::sql)
+                    .filter(s -> s.contains("insert into report_enhancement_suggestions"))
+                    .findFirst().orElseThrow();
+            // 两个 jsonb 列各出现一次 cast；占位总数与绑定数一致（11 列 / 9 个 ? + 2 个字面量）
+            assertThat(insertSql).contains("?::jsonb,?::jsonb");
+            long placeholders = insertSql.chars().filter(c -> c == '?').count();
+            assertThat(placeholders).isEqualTo(9);
+        }
+    }
+
+    @Test
     void newFindingBridgesAsInsertWithFullBody() throws Exception {
         try (var db = new JooqMockDatabase()) {
             var repo = new ReportEnhancementBridge.DslAdapter(db.dsl(), mapper);

@@ -41,7 +41,7 @@ public class ReportEnhancementBridge {
             for (var s : suggestions) {
                 dsl.execute("""
                     insert into report_enhancement_suggestions(id,report_id,item_id,verdict,confidence,reason,reason_en,source_refs,adjustment,state,source_task_type)
-                    values (?,?,?,?,?,?,?,?,?::jsonb,'PROPOSED','AI_ENHANCE_SCAN')
+                    values (?,?,?,?,?,?,?,?::jsonb,?::jsonb,'PROPOSED','AI_ENHANCE_SCAN')
                     on conflict (report_id,item_id) do nothing
                     """, UUID.randomUUID(), reportId, s.itemId(), s.verdict().name(), s.confidence(),
                     s.reason(), s.reasonEn(), json(s.sourceRefs()), s.adjustment() == null ? null : json(Map.of(
