@@ -38,6 +38,12 @@ class ReviewItemQueryTests {
         var q=new ReviewItemQuery(1,50,null,"TO_FIX","SCANNER","KB_FINDING","FINDING","HIGH","file","test","reviewState","asc");
         assertThat(q.apply(List.of(item,Map.of("id","b"))).items()).containsExactly(item);
         assertThat(query(1,50,null,null," ").apply(List.of(item)).total()).isEqualTo(1);
+        // riskLevel 比较器防御分支：缺失/null riskLevel（text(value()) 走 null → ""）与
+        // originalSnapshot 回退取值都归 default 桶；desc 时不抛异常即可（次级排序键稳定）
+        var nullRisk=new java.util.LinkedHashMap<String,Object>(); nullRisk.put("id","n1");
+        var nestedRisk=Map.<String,Object>of("id","n2","originalSnapshot",Map.of("riskLevel","HIGH"));
+        assertThatCode(()->query(null,null,"riskLevel","desc",null).apply(List.of(nullRisk,nestedRisk)))
+                .doesNotThrowAnyException();
     }
     @Test void rejectsInvalidPageSizeAndSortRatherThanConcatenatingSql() {
         for(var query:List.of(query(0,50,null,null,null),query(1,0,null,null,null),query(1,201,null,null,null),

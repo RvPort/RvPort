@@ -57,10 +57,6 @@ class ReportAiReviewRuntimeExecutorReworkTests {
                 "REPORT_GENERATE", cn.rvport.backend.task.TaskStatus.RUNNING, 0, null, actor,
                 null, null, null, null, 60, null, null, 0);
         when(context.task()).thenReturn(taskView);
-        var profileRecord = new cn.rvport.backend.jooq.tables.records.ModelProfilesRecord();
-        profileRecord.setId(UUID.randomUUID()); profileRecord.setOwnerUserId(actor);
-        var runtimeRecord = new cn.rvport.backend.jooq.tables.records.AgentRuntimesRecord();
-        runtimeRecord.setId(UUID.randomUUID()); runtimeRecord.setAgentType("OPENCODE");
         var resolved = resolvedConfig();
         when(models.resolveExecution(eq(actor), eq(projectId), any(), any())).thenReturn(resolved);
         var enhancedFile = temp.resolve("enhanced.json");
@@ -86,6 +82,39 @@ class ReportAiReviewRuntimeExecutorReworkTests {
         assertThat(reviewed.results().get(0).verdict().name()).isEqualTo("SUSPECTED_FALSE_POSITIVE");
         assertThat(reviewed.enhancements()).hasSize(1);
         assertThat(reviewed.enhancements().get(0).verdict()).isEqualTo(EnhancementVerdict.REMOVE);
+    }
+
+    @Test
+    void hostWorkspacePrefixReplacedWhenHostRootDiffers(@TempDir Path temp) throws Exception {
+        // hostWorkspace 分支：workspaceRoot ≠ workspaceHostRoot 时，传给执行器的路径已替换前缀
+        var models = mock(cn.rvport.backend.modelprofile.ModelProfileService.class);
+        var registry = mock(cn.rvport.backend.agentruntime.AgentRuntimeAdapterRegistry.class);
+        var artifacts = mock(cn.rvport.backend.artifact.StoredArtifactService.class);
+        var context = mock(cn.rvport.backend.worker.TaskExecutionContext.class);
+        var executorRuntime = mock(AiEnhancementScanRuntime.class);
+        var workerRoot = Files.createDirectory(temp.resolve("worker-root"));
+        var hostRoot = Files.createDirectory(temp.resolve("host-root"));
+        var properties = new AiMigrationExecutorProperties("container", "img", "vol",
+                java.time.Duration.ofMinutes(10), 1, "url", "master", workerRoot.toString(), null,
+                hostRoot.toString(), hostRoot.toString());
+        when(context.attemptId()).thenReturn(attemptId);
+        when(context.task()).thenReturn(new cn.rvport.backend.task.TaskView(UUID.randomUUID(), projectId,
+                "REPORT_GENERATE", cn.rvport.backend.task.TaskStatus.RUNNING, 0, null, actor,
+                null, null, null, null, 60, null, null, 0));
+        when(models.resolveExecution(eq(actor), eq(projectId), any(), any())).thenReturn(resolvedConfig());
+        var enhancedFile = Files.createDirectory(temp.resolve("out")).resolve("enhanced.json");
+        Files.writeString(enhancedFile, "{\"schemaVersion\":\"2.0\",\"findings\":[],\"diagnostics\":[]}");
+        var workspaceCaptor = org.mockito.ArgumentCaptor.forClass(Path.class);
+        var hostCaptor = org.mockito.ArgumentCaptor.forClass(Path.class);
+        when(executorRuntime.execute(workspaceCaptor.capture(), any(AiEnhancementScanRuntime.UUIDs.class),
+                any(cn.rvport.backend.worker.TaskExecutionContext.class), any(), anyMap()))
+                .thenAnswer(invocation -> enhancedFile);
+        var runtime = new ReportAiReviewRuntime(models, registry, artifacts, new ObjectMapper());
+        runtime.setExecutorRuntime(executorRuntime, properties);
+        runtime.run(manifest(ReportMode.AI_ENHANCED), selection(actor, projectId), context);
+        // 报告链 workspace 直接建在 workspaceHostRoot（daemon 可见路径）下——单参入口不再需要
+        // worker 内→宿主前缀替换（对照独立增强链的 hostWorkspace()）
+        assertThat(workspaceCaptor.getValue().toString()).startsWith(hostRoot.toString());
     }
 
     @Test
