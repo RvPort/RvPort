@@ -183,7 +183,10 @@ public class ReportAiReviewRuntime {
      */
     private Reviewed runViaExecutor(ReportReviewManifest manifest,AgentModelRuntimeConfig config,TaskExecutionContext context) throws IOException,InterruptedException {
         context.throwIfCancellationRequested();
-        var workspace=java.nio.file.Files.createTempDirectory("rvport-enhance-report-");
+        // workspace 必须位于 workspaceRoot（宿主可见路径）——执行器容器由宿主 daemon 挂载，
+        // worker 内 /tmp 路径对 daemon 不存在（bind source path does not exist → 125）。
+        var workspace=java.nio.file.Files.createDirectories(java.nio.file.Path.of(
+                executorProperties.workspaceRoot(),"enhance-report-"+UUID.randomUUID()));
         try {
             // 投影：manifest SCANNER/KB_FINDING 条目 → v2 findings
             var projected=ExecutorEnhancementProjector.project(manifest.items(),mapper);
@@ -222,6 +225,17 @@ public class ReportAiReviewRuntime {
         }
     }
     private record BatchOutput(List<AiReviewValidator.Result> results,List<ReportEnhancementSuggestion> enhancements) { }
+
+    /** worker 容器内路径 → docker daemon 可见的宿主路径（前缀替换 workspaceRoot → workspaceHostRoot）。 */
+    private Path hostWorkspace(Path workspace) {
+        Path root = Path.of(executorProperties.workspaceRoot()).toAbsolutePath().normalize();
+        Path hostRoot = Path.of(executorProperties.workspaceHostRoot()).toAbsolutePath().normalize();
+        Path normalized = workspace.toAbsolutePath().normalize();
+        if (normalized.startsWith(root) && !hostRoot.equals(root)) {
+            return hostRoot.resolve(root.relativize(normalized));
+        }
+        return normalized;
+    }
     private BatchOutput runBatch(ReportAiWorkspace workspace,List<ReviewItemSnapshot> items,
             AgentModelRuntimeConfig config,Duration timeout,TaskExecutionContext context,java.util.concurrent.atomic.AtomicLong activeMillis) throws IOException,InterruptedException {
         context.throwIfCancellationRequested();

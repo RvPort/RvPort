@@ -98,7 +98,7 @@ public class AiEnhancementScanRuntime {
         try {
             // 12 参全量版：/app/output 与 /app/input 分别绑定宿主 output/ 与 input/ 目录
             result = executorContainers.executeAttempt(
-                    ids.taskId(), workspace, workspace, environment, cancellation,
+                    ids.taskId(), workspace, hostWorkspace(workspace), environment, cancellation,
                     killContainer -> context.registerCancellableResource(killContainer::run), context.attemptId(),
                     workspace.resolve("executor.log"),
                     line -> {
@@ -159,6 +159,17 @@ public class AiEnhancementScanRuntime {
                 }
             }
         }
+    }
+
+    /** worker 容器内路径 → docker daemon 可见的宿主路径（前缀替换 workspaceRoot → workspaceHostRoot）。 */
+    private Path hostWorkspace(Path workspace) {
+        Path root = Path.of(executorProperties.workspaceRoot()).toAbsolutePath().normalize();
+        Path hostRoot = Path.of(executorProperties.workspaceHostRoot()).toAbsolutePath().normalize();
+        Path normalized = workspace.toAbsolutePath().normalize();
+        if (normalized.startsWith(root) && !hostRoot.equals(root)) {
+            return hostRoot.resolve(root.relativize(normalized));
+        }
+        return normalized;
     }
 
     /** 任务标识聚合（避免长参数列表）。 */
