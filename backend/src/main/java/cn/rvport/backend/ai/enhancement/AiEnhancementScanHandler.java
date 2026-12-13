@@ -24,8 +24,9 @@ public class AiEnhancementScanHandler implements TaskHandler {
     @Override
     public TaskHandlerResult handle(TaskExecutionContext context) {
         try {
-            int bridged = service.execute(context.input(AiEnhancementScanInput.class), context);
-            return TaskHandlerResult.success("增强扫描完成，桥接建议 " + bridged + " 条");
+            int reviewed = service.execute(context.input(AiEnhancementScanInput.class), context);
+            return TaskHandlerResult.success("增强扫描完成，已审核 " + reviewed
+                    + " 条，产物已归档（报告生成时可消费）");
         } catch (java.io.IOException | InterruptedException failure) {
             if (failure instanceof InterruptedException interrupted) Thread.currentThread().interrupt();
             throw new IllegalStateException("AI_ENHANCE_SCAN_EXECUTION_FAILED " + failure.getMessage(), failure);
