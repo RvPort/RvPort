@@ -252,4 +252,91 @@ class AiEnhancementScanServiceExecuteTest {
         // 运行时收到含 marker.c 的快照（projectInput 被调用过）
         verify(runtime).projectInput(any(Path.class), any(byte[].class), eq(repoDir));
     }
+
+    @Test
+    void executeRejectsMissingScanResultArtifactRow(@TempDir Path temp) throws Exception {
+        // line 185 分支：kb_scan_artifacts 无行 → SCAN_RESULT_MISSING
+        var wsRoot = Files.createDirectory(temp.resolve("ws-missing-artifact"));
+        when(dsl.fetchOne(contains("kb_scan_artifacts"), any(UUID.class))).thenReturn(null);
+        var input = new AiEnhancementScanInput(UUID.randomUUID(), runId, scanRunId, null);
+        var service = serviceWith(properties(wsRoot));
+        assertThatThrownBy(() -> service.execute(input, context))
+                .isInstanceOf(cn.rvport.backend.common.error.ApiException.class)
+                .satisfies(ex -> assertThat(((cn.rvport.backend.common.error.ApiException) ex).code())
+                        .isEqualTo("AI_ENHANCE_SCAN_SCAN_RESULT_MISSING"));
+        verifyNoInteractions(runtime);
+    }
+
+    @Test
+    void executeUsesNonNullPrefixableSnapshotPath(@TempDir Path temp) throws Exception {
+        // line 205 分支：repository_path 指向不存在目录 → 快照 null（技能仅用内嵌 context）
+        var wsRoot = Files.createDirectory(temp.resolve("ws-stale-snapshot"));
+        var wsRow = mock(org.jooq.Record.class);
+        when(dsl.fetchOne(contains("source_workspaces"), any(UUID.class))).thenReturn(wsRow);
+        when(wsRow.get("repository_path", String.class)).thenReturn(temp.resolve("gone").toString());
+        stubRuntimeWritesEnhanced(Files.createDirectory(temp.resolve("ws-out10")));
+        var input = new AiEnhancementScanInput(UUID.randomUUID(), runId, scanRunId, UUID.randomUUID());
+        when(repository.findRun(runId)).thenReturn(java.util.Optional.of(Map.of("id", runId, "status", "RUNNING")));
+        var service = serviceWith(properties(wsRoot));
+        assertThat(service.execute(input, context)).isEqualTo(3);
+        verify(runtime).projectInput(any(Path.class), any(byte[].class), org.mockito.ArgumentMatchers.isNull());
+    }
+
+    @Test
+    void executeFailsFastWhenStageBindingThrows(@TempDir Path temp) throws Exception {
+        // line 168-169 分支：阶段绑定抛 ApiException → MODEL_NOT_CONFIGURED
+        var wsRoot = Files.createDirectory(temp.resolve("ws-bindfail"));
+        var models = mock(cn.rvport.backend.modelprofile.ModelProfileService.class);
+        when(models.resolveAgentForStage(eq(cn.rvport.backend.modelprofile.ModelProfileStage.REPORT_AI_REVIEW), any(UUID.class)))
+                .thenThrow(new cn.rvport.backend.common.error.ApiException(
+                        org.springframework.http.HttpStatus.BAD_REQUEST, "MODEL_ASSIGNMENT_MISSING", "未绑定"));
+        var service = serviceWithModel(models, properties(wsRoot));
+        var input = new AiEnhancementScanInput(UUID.randomUUID(), runId, scanRunId, null);
+        when(repository.findRun(runId)).thenReturn(java.util.Optional.of(Map.of("id", runId, "status", "RUNNING")));
+        assertThatThrownBy(() -> service.execute(input, context))
+                .isInstanceOf(java.io.IOException.class)
+                .hasMessageContaining("AI_ENHANCE_SCAN_MODEL_NOT_CONFIGURED")
+                .hasMessageContaining("MODEL_ASSIGNMENT_MISSING");
+        verifyNoInteractions(runtime);
+    }
+
+    @Test
+    void executeFailsFastWhenModelNullAndApiKeyBlank(@TempDir Path temp) throws Exception {
+        // line 172 其余分支：model()==null 与 apiKey 空白两个变体（baseUrl 变体已被 incomplete 覆盖）
+        var wsRoot = Files.createDirectory(temp.resolve("ws-nullmodel"));
+        var models = mock(cn.rvport.backend.modelprofile.ModelProfileService.class);
+        when(models.resolveAgentForStage(eq(cn.rvport.backend.modelprofile.ModelProfileStage.REPORT_AI_REVIEW), any(UUID.class)))
+                .thenReturn(null);
+        var service = serviceWithModel(models, properties(wsRoot));
+        var input = new AiEnhancementScanInput(UUID.randomUUID(), runId, scanRunId, null);
+        when(repository.findRun(runId)).thenReturn(java.util.Optional.of(Map.of("id", runId, "status", "RUNNING")));
+        assertThatThrownBy(() -> service.execute(input, context))
+                .isInstanceOf(java.io.IOException.class)
+                .hasMessageContaining("reason=unresolved");
+        // apiKey 空白变体
+        var models2 = mock(cn.rvport.backend.modelprofile.ModelProfileService.class);
+        when(models2.resolveAgentForStage(eq(cn.rvport.backend.modelprofile.ModelProfileStage.REPORT_AI_REVIEW), any(UUID.class)))
+                .thenReturn(resolved(" ", "test-model", "http://test.invalid"));
+        var service2 = serviceWithModel(models2, properties(wsRoot));
+        assertThatThrownBy(() -> service2.execute(input, context))
+                .isInstanceOf(java.io.IOException.class)
+                .hasMessageContaining("reason=incomplete");
+    }
+
+    @Test
+    void executePreservesUnprefixedFailureEvenWhenPublishBroken(@TempDir Path temp) throws Exception {
+        // line 143 null-message 分支 + line 150 publish 失败吞掉分支：原始失败不被掩盖
+        var wsRoot = Files.createDirectory(temp.resolve("ws-broken-publish"));
+        when(runtime.execute(any(Path.class), any(AiEnhancementScanRuntime.UUIDs.class), any(TaskExecutionContext.class), any(), any()))
+                .thenThrow(new IOException("raw io failure without prefix"));
+        // 覆盖 setUp 的直通 stub：publish 抛运行时异常（发布通道已坏）。
+        // doThrow 语法：when() 语法会先触发 setUp 的 thenAnswer（其 getArgument(0) 对非 Supplier 实参为 null）。
+        doThrow(new RuntimeException("publish channel broken")).when(context).publish(any());
+        var input = new AiEnhancementScanInput(UUID.randomUUID(), runId, scanRunId, null);
+        when(repository.findRun(runId)).thenReturn(java.util.Optional.of(Map.of("id", runId, "status", "RUNNING")));
+        var service = serviceWith(properties(wsRoot));
+        assertThatThrownBy(() -> service.execute(input, context))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("raw io failure without prefix");
+    }
 }

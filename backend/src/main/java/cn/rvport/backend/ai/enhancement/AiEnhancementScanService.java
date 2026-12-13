@@ -168,6 +168,9 @@ public class AiEnhancementScanService {
         } catch (ApiException ex) {
             throw new IOException("AI_ENHANCE_SCAN_MODEL_NOT_CONFIGURED stage=REPORT_AI_REVIEW code=" + ex.code());
         }
+        if (config == null) {
+            throw new IOException("AI_ENHANCE_SCAN_MODEL_NOT_CONFIGURED stage=REPORT_AI_REVIEW reason=unresolved");
+        }
         var model = config.model();
         if (model == null || isBlank(model.baseUrl()) || isBlank(model.apiKey()) || isBlank(model.model())) {
             throw new IOException("AI_ENHANCE_SCAN_MODEL_NOT_CONFIGURED stage=REPORT_AI_REVIEW reason=incomplete");

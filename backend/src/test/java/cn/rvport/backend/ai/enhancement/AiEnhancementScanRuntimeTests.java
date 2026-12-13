@@ -70,8 +70,37 @@ class AiEnhancementScanRuntimeTests {
         assertThat(resultFile.getFileName().toString()).isEqualTo("scan-result-enhanced.json");
         // 重载解析陷阱：6 参重载对前 6 参数类型兼容——verify 用全 any() 的 11 参形式强制选择，env 从 stub 的 invocation 捕获。
         assertThat(capturedEnvironment)
-                .containsEntry("AI_MIGRATION_SKILL_PATH", AiEnhancementScanRuntime.ENHANCE_SKILL_PATH)
+                .containsEntry("AI_MIGRATION_SKILL_PATH", AiEnhancementScanRuntime.CONTAINER_SKILL_PATH)
                 .doesNotContainKey("API_KEY"); // 模型凭据由 handler 注入，runtime 不感知
+    }
+
+    @Test
+    void executeCopiesHostSkillCopyIntoWorkspace(@TempDir Path temp) throws Exception {
+        // 技能副本复制合同：宿主副本目录存在时复制进 workspace（容器内 /app/riscv-enhance-scan 可见）。
+        // 源路径经包级 copySkillIntoWorkspace(source, target) 注入（不触碰真实宿主副本目录）。
+        Path hostSkill = Files.createDirectories(temp.resolve("skill-src"));
+        Files.writeString(hostSkill.resolve("SKILL.md"), "# riscv-enhance-scan");
+        Files.createDirectories(hostSkill.resolve("scripts"));
+        Files.writeString(hostSkill.resolve("scripts/validate.py"), "print('v')");
+        Path workspace = Files.createDirectory(temp.resolve("ws-skill"));
+        Path skillTarget = workspace.resolve("riscv-enhance-scan");
+        runtimeWith(properties()).copySkillIntoWorkspaceForTest(hostSkill, skillTarget);
+        assertThat(Files.isRegularFile(skillTarget.resolve("SKILL.md"))).isTrue();
+        assertThat(Files.isRegularFile(skillTarget.resolve("scripts/validate.py"))).isTrue();
+        // 再跑一次覆盖「已存在先清理」分支
+        runtimeWith(properties()).copySkillIntoWorkspaceForTest(hostSkill, skillTarget);
+        assertThat(Files.isRegularFile(skillTarget.resolve("SKILL.md"))).isTrue();
+    }
+
+    @Test
+    void executeToleratesMissingHostSkillCopy(@TempDir Path temp) throws Exception {
+        // 副本缺失不阻塞执行（entrypoint --skill 缺省兜底）：execute 里的 isDirectory 分支 false 路径
+        Path workspace = Files.createDirectory(temp.resolve("ws-noskill"));
+        stubContainerWritesResult(workspace, "2.0");
+        var runtime = runtimeWith(properties());
+        var resultFile = runtime.execute(workspace, new AiEnhancementScanRuntime.UUIDs(taskId, runId), context,
+                ExecutorContainerService.CancellationToken.none(), null);
+        assertThat(resultFile.getFileName().toString()).isEqualTo("scan-result-enhanced.json");
     }
 
     @Test
