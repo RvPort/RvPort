@@ -145,6 +145,9 @@ class LiquibaseMigrationTests {
                 "ai_enhancement_scan_runs_status_check", "RUNNING");
         assertCheckConstraintContains(jdbcTemplate, "tasks", "tasks_type_chk", "AI_ENHANCE_SCAN");
         assertUniqueIndexExists(jdbcTemplate, "ai_enhancement_scan_runs_task_id_key");
+        // 0148：stored_artifacts owner_type 扩 AI_ENHANCE_SCAN（独立链产物通道）
+        assertCheckConstraintContains(jdbcTemplate, "stored_artifacts",
+                "stored_artifacts_owner_type_chk", "AI_ENHANCE_SCAN");
 
         Integer adminCount = jdbcTemplate.queryForObject(
                 "select count(*) from users where username = 'admin'",

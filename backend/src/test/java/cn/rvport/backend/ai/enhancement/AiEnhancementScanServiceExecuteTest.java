@@ -106,6 +106,12 @@ class AiEnhancementScanServiceExecuteTest {
                 new cn.rvport.backend.artifact.StoredArtifactResource(null, resource));
         when(resource.getInputStream()).thenReturn(
                 new java.io.ByteArrayInputStream("{\"schemaVersion\":\"2.0\"}".getBytes()));
+        // 产物落库（0148 合同）：store 返回带 id 的视图（成功路径都依赖）
+        var storedView = new cn.rvport.backend.artifact.StoredArtifactView(UUID.randomUUID(), UUID.randomUUID(),
+                UUID.randomUUID(), cn.rvport.backend.artifact.StoredArtifactOwnerType.AI_ENHANCE_SCAN, runId,
+                "SCAN_RESULT_ENHANCED_JSON", "bucket", "key", "application/json", 10, "sha", Map.of(), null);
+        when(artifacts.store(any(cn.rvport.backend.artifact.StoredArtifactCreateCommand.class), eq(context)))
+                .thenReturn(storedView);
         // 桥接返回
         when(bridge.bridge(any(), anyList())).thenReturn(
                 new cn.rvport.backend.ai.enhancement.ReportEnhancementBridge.Bridged(1, 2, 1, List.of()));
@@ -122,10 +128,10 @@ class AiEnhancementScanServiceExecuteTest {
         when(repository.findRun(runId)).thenReturn(java.util.Optional.of(Map.of("id", runId, "status", "RUNNING")));
         var service = serviceWith(properties(wsRoot));
         int bridged = service.execute(input, context);
-        assertThat(bridged).isEqualTo(3); // removed 1 + keep 2 + inserts 0
+        assertThat(bridged).isZero(); // 产物 stub 无 enhance-review 扩展 → reviewed 0
         verify(repository).markRunning(runId);
-        verify(repository).markFinished(eq(runId), eq("SUCCEEDED"), isNull(), eq(true), isNull());
-        verify(bridge).bridge(eq(runId), anyList());
+        verify(repository).markFinished(eq(runId), eq("SUCCEEDED"), isNull(), eq(true), any(UUID.class));
+        verify(artifacts).store(any(cn.rvport.backend.artifact.StoredArtifactCreateCommand.class), eq(context));
     }
 
     @Test
@@ -170,7 +176,44 @@ class AiEnhancementScanServiceExecuteTest {
         stubRuntimeWritesEnhanced(Files.createDirectory(temp.resolve("ws-out4")));
         var service = serviceWith(properties(wsRoot));
         int bridged = service.execute(input, context);
-        assertThat(bridged).isEqualTo(3);
+        assertThat(bridged).isZero();
+    }
+
+    @Test
+    void executeStoresEnhancedArtifactInsteadOfBridgeInsert(@TempDir Path temp) throws Exception {
+        // 真机回归：建议表 report_id FK 指向 reports——独立增强扫描还没有报告，桥接落库必然
+        // FK 违规。合同改为：产物 artifact 落 stored_artifacts（ownerType=AI_ENHANCE_SCAN）+
+        // 运行行 SUCCEEDED + result_json_artifact_id 回填；不再调用 bridge。
+        var wsRoot = Files.createDirectory(temp.resolve("ws-artifact"));
+        stubRuntimeWritesEnhanced(Files.createDirectory(temp.resolve("ws-out-artifact")));
+        var artifactId = UUID.randomUUID();
+        var artifactRow = mock(org.jooq.Record.class);
+        var artifactRefId = UUID.randomUUID();
+        when(dsl.fetchOne(contains("kb_scan_artifacts"), any(UUID.class))).thenReturn(artifactRow);
+        when(artifactRow.get("stored_artifact_id", UUID.class)).thenReturn(artifactRefId);
+        var resource = mock(org.springframework.core.io.Resource.class);
+        when(artifacts.download(artifactRefId)).thenReturn(
+                new cn.rvport.backend.artifact.StoredArtifactResource(null, resource));
+        when(resource.getInputStream()).thenReturn(
+                new java.io.ByteArrayInputStream("{\"schemaVersion\":\"2.0\",\"findings\":[]}".getBytes()));
+        var storedView = new cn.rvport.backend.artifact.StoredArtifactView(artifactId, UUID.randomUUID(),
+                UUID.randomUUID(), cn.rvport.backend.artifact.StoredArtifactOwnerType.AI_ENHANCE_SCAN, runId,
+                "SCAN_RESULT_ENHANCED_JSON", "bucket", "key", "application/json", 10, "sha", Map.of(), null);
+        var commandCaptor = org.mockito.ArgumentCaptor.forClass(cn.rvport.backend.artifact.StoredArtifactCreateCommand.class);
+        when(artifacts.store(commandCaptor.capture(), eq(context))).thenReturn(storedView);
+        var service = new AiEnhancementScanService(repository, mock(cn.rvport.backend.task.TaskService.class),
+                runtime, bridge, artifacts, dsl, new ObjectMapper(),
+                properties(wsRoot), models(null));
+        var input = new AiEnhancementScanInput(UUID.randomUUID(), runId, scanRunId, null);
+        when(repository.findRun(runId)).thenReturn(java.util.Optional.of(Map.of("id", runId, "status", "RUNNING")));
+        int count = service.execute(input, context);
+        verify(repository).markFinished(eq(runId), eq("SUCCEEDED"), isNull(), eq(true), eq(artifactId));
+        verifyNoInteractions(bridge);
+        var command = commandCaptor.getValue();
+        assertThat(command.ownerType().name()).isEqualTo("AI_ENHANCE_SCAN");
+        assertThat(command.ownerId()).isEqualTo(runId);
+        assertThat(command.artifactType()).isEqualTo("SCAN_RESULT_ENHANCED_JSON");
+        assertThat(new String(command.content(), java.nio.charset.StandardCharsets.UTF_8)).contains("schemaVersion");
     }
 
     @Test
@@ -187,19 +230,22 @@ class AiEnhancementScanServiceExecuteTest {
     }
 
     @Test
-    void executeInsertCarriesFindingBodyInAdjustment(@TempDir Path temp) throws Exception {
+    void executeStoresFindingsVerbatimInArtifact(@TempDir Path temp) throws Exception {
+        // 产物合同：enhanced.json 全文（含技能新增 finding 体）原样入 artifact，不做语义改写
         var wsRoot = Files.createDirectory(temp.resolve("ws-root6"));
-        var insertBody = new ReportEnhancementSuggestion(UUID.randomUUID(),
-                cn.rvport.backend.report.review.EnhancementVerdict.INSERT, new java.math.BigDecimal("0.8"),
-                "新发现", "new finding", List.of(),
-                new ReportEnhancementSuggestion.Adjustment("{\"id\":\"enh-1\"}", null, null, null, null), "PROPOSED");
-        when(bridge.newFindings(any(), anyList())).thenReturn(List.of(insertBody));
-        stubRuntimeWritesEnhanced(Files.createDirectory(temp.resolve("ws-out7")));
+        var enhancedFile = Files.createDirectory(temp.resolve("ws-out6")).resolve("scan-result-enhanced.json");
+        Files.writeString(enhancedFile, "{\"schemaVersion\":\"2.0\",\"findings\":[{\"id\":\"enh-1\"}]}");
+        when(runtime.execute(any(Path.class), any(AiEnhancementScanRuntime.UUIDs.class), any(TaskExecutionContext.class), any(), any()))
+                .thenAnswer(invocation -> enhancedFile);
         var input = new AiEnhancementScanInput(UUID.randomUUID(), runId, scanRunId, null);
         when(repository.findRun(runId)).thenReturn(java.util.Optional.of(Map.of("id", runId, "status", "RUNNING")));
         var service = serviceWith(properties(wsRoot));
-        int bridged = service.execute(input, context);
-        assertThat(bridged).isEqualTo(4); // removed 1 + keep 2 + insert 1
+        int reviewed = service.execute(input, context);
+        assertThat(reviewed).isZero(); // 无 enhance-review 扩展 → reviewed 0，但产物仍归档
+        var captor = org.mockito.ArgumentCaptor.forClass(cn.rvport.backend.artifact.StoredArtifactCreateCommand.class);
+        verify(artifacts).store(captor.capture(), eq(context));
+        assertThat(new String(captor.getValue().content(), java.nio.charset.StandardCharsets.UTF_8))
+                .contains("enh-1");
     }
 
     @Test
@@ -248,7 +294,7 @@ class AiEnhancementScanServiceExecuteTest {
         when(repository.findRun(runId)).thenReturn(java.util.Optional.of(Map.of("id", runId, "status", "RUNNING")));
         var service = serviceWith(properties(wsRoot));
         int bridged = service.execute(input, context);
-        assertThat(bridged).isEqualTo(3);
+        assertThat(bridged).isZero();
         // 运行时收到含 marker.c 的快照（projectInput 被调用过）
         verify(runtime).projectInput(any(Path.class), any(byte[].class), eq(repoDir));
     }
@@ -278,7 +324,7 @@ class AiEnhancementScanServiceExecuteTest {
         var input = new AiEnhancementScanInput(UUID.randomUUID(), runId, scanRunId, UUID.randomUUID());
         when(repository.findRun(runId)).thenReturn(java.util.Optional.of(Map.of("id", runId, "status", "RUNNING")));
         var service = serviceWith(properties(wsRoot));
-        assertThat(service.execute(input, context)).isEqualTo(3);
+        assertThat(service.execute(input, context)).isZero();
         verify(runtime).projectInput(any(Path.class), any(byte[].class), org.mockito.ArgumentMatchers.isNull());
     }
 

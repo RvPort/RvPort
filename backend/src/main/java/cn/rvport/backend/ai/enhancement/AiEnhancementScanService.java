@@ -4,7 +4,6 @@ import cn.rvport.backend.ai.migration.executor.AiMigrationExecutorProperties;
 import cn.rvport.backend.ai.migration.executor.ExecutorContainerService;
 import cn.rvport.backend.artifact.StoredArtifactService;
 import cn.rvport.backend.common.error.ApiException;
-import cn.rvport.backend.report.review.ReportEnhancementSuggestion;
 import cn.rvport.backend.task.RvPortTaskTypes;
 import cn.rvport.backend.task.TaskService;
 import cn.rvport.backend.task.TaskCreateCommand;
@@ -33,21 +32,21 @@ public class AiEnhancementScanService {
     private final AiEnhancementScanRepository repository;
     private final TaskService taskService;
     private final AiEnhancementScanRuntime runtime;
-    private final ReportEnhancementBridge bridge;
     private final StoredArtifactService artifacts;
     private final DSLContext dsl;
     private final ObjectMapper mapper;
     private final AiMigrationExecutorProperties executorProperties;
     private final cn.rvport.backend.modelprofile.ModelProfileService models;
 
+    /** bridge 参数保留（Spring 装配兼容）；独立链落库走产物 artifact 通道（0148），不再写建议表。 */
     public AiEnhancementScanService(AiEnhancementScanRepository repository, TaskService taskService,
-            AiEnhancementScanRuntime runtime, ReportEnhancementBridge bridge, StoredArtifactService artifacts,
-            DSLContext dsl, ObjectMapper mapper, AiMigrationExecutorProperties executorProperties,
+            AiEnhancementScanRuntime runtime, @SuppressWarnings("unused") ReportEnhancementBridge bridge,
+            StoredArtifactService artifacts, DSLContext dsl, ObjectMapper mapper,
+            AiMigrationExecutorProperties executorProperties,
             cn.rvport.backend.modelprofile.ModelProfileService models) {
         this.repository = repository;
         this.taskService = taskService;
         this.runtime = runtime;
-        this.bridge = bridge;
         this.artifacts = artifacts;
         this.dsl = dsl;
         this.mapper = mapper;
@@ -120,25 +119,35 @@ public class AiEnhancementScanService {
         try {
             Path resultFile = runtime.execute(workspace, new AiEnhancementScanRuntime.UUIDs(context.task().id(), input.runId()),
                     context, ExecutorContainerService.CancellationToken.none(), modelEnvironment);
-            // 桥接：enhance-review extensions → 建议表（PROPOSED 覆盖语义）
+            // 产物落 stored_artifacts（独立链不写建议表：report_id/item_id FK 指向报告域，
+            // 增强扫描时报告尚不存在——真机 FK 违规教训；建议由 AI_ENHANCED 报告生成时投影产物产生）。
             JsonNode enhanced;
             try {
                 enhanced = mapper.readTree(java.nio.file.Files.readString(resultFile));
             } catch (IOException parseFailure) {
                 throw new IOException("AI_ENHANCE_SCAN_OUTPUT_INVALID", parseFailure);
             }
-            var findings = new java.util.ArrayList<JsonNode>();
-            enhanced.path("findings").forEach(findings::add);
-            var bridged = bridge.bridge(input.runId(), findings);
-            var inserts = bridge.newFindings(enhanced,
-                    findings.stream().map(f -> f.path("id").asText()).toList());
+            byte[] enhancedBytes = Files.readAllBytes(resultFile);
+            var summary = new LinkedHashMap<String, Object>();
+            int total = 0; int reviewed = 0;
+            for (JsonNode f : enhanced.path("findings")) {
+                total++;
+                if (!f.path("extensions").path("org.rvport.kb-scanner.enhance-review").isMissingNode()) reviewed++;
+            }
+            summary.put("findings", total);
+            summary.put("reviewed", reviewed);
+            summary.put("scanRunId", input.scanRunId().toString());
+            var artifact = artifacts.store(new cn.rvport.backend.artifact.StoredArtifactCreateCommand(
+                    input.projectId(), context.task().id(), cn.rvport.backend.artifact.StoredArtifactOwnerType.AI_ENHANCE_SCAN,
+                    input.runId(), RESULT_ARTIFACT_TYPE, "application/json", enhancedBytes,
+                    Map.copyOf(summary), "json"), context);
+            UUID artifactId = artifact.id();
             context.publish(() -> {
-                markSucceededWithInserts(input.runId(), resultFile, findings, inserts);
+                markSucceededWithInserts(input.runId(), resultFile, null, artifactId);
                 return null;
             });
-            context.progress(100, "增强扫描完成 " + bridged.removedCount() + " 剔除 / " + bridged.keepCount() + " 保留 / "
-                    + inserts.size() + " 新增候选");
-            return bridged.removedCount() + bridged.keepCount() + inserts.size();
+            context.progress(100, "增强扫描完成 " + reviewed + "/" + total + " 条目已审核，产物已归档");
+            return reviewed;
         } catch (IOException | InterruptedException failure) {
             String code = failure.getMessage() != null && failure.getMessage().startsWith("AI_ENHANCE_SCAN")
                     ? failure.getMessage().split(" ")[0] : "AI_ENHANCE_SCAN_INTERNAL_ERROR";
@@ -154,10 +163,11 @@ public class AiEnhancementScanService {
         }
     }
 
-    private void markSucceededWithInserts(UUID runId, Path resultFile, List<JsonNode> findings,
-            List<ReportEnhancementSuggestion> inserts) {
-        repository.markFinished(runId, "SUCCEEDED", null, true, null);
-        // INSERT 建议的完整 finding 体已在 adjustment JSON；产物文件本身入 stored_artifacts 由归档候选机制覆盖
+    /** 增强产物 artifact 类型（stored_artifacts.artifact_type，0148 owner_type 扩 AI_ENHANCE_SCAN）。 */
+    static final String RESULT_ARTIFACT_TYPE = "SCAN_RESULT_ENHANCED_JSON";
+
+    private void markSucceededWithInserts(UUID runId, Path resultFile, List<JsonNode> findings, UUID artifactId) {
+        repository.markFinished(runId, "SUCCEEDED", null, true, artifactId);
     }
 
     /** REPORT_AI_REVIEW 阶段绑定解析 + 三要素校验（对照 ReportReviewGenerationService.ai / AiMigrationService.resolveStageBinding）。 */
