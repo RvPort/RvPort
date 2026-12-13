@@ -56,7 +56,7 @@ public class AiEnhancementScanService {
     @Transactional
     public Map<String, Object> create(UUID projectId, UUID scanRunId, UUID actor) {
         var scan = dsl.fetchOne("""
-                select r.id, r.status, r.source_revision_id from kb_scan_runs r where r.id=?
+                select r.id, r.project_id, r.status, r.source_revision_id from kb_scan_runs r where r.id=?
                 """, scanRunId);
         if (scan == null || !projectId.equals(scan.get("project_id", UUID.class))) {
             throw new ApiException(HttpStatus.NOT_FOUND, "KB_SCAN_RUN_NOT_FOUND",
