@@ -38,10 +38,12 @@ public class AiEnhancementScanService {
     private final DSLContext dsl;
     private final ObjectMapper mapper;
     private final AiMigrationExecutorProperties executorProperties;
+    private final cn.rvport.backend.modelprofile.ModelProfileService models;
 
     public AiEnhancementScanService(AiEnhancementScanRepository repository, TaskService taskService,
             AiEnhancementScanRuntime runtime, ReportEnhancementBridge bridge, StoredArtifactService artifacts,
-            DSLContext dsl, ObjectMapper mapper, AiMigrationExecutorProperties executorProperties) {
+            DSLContext dsl, ObjectMapper mapper, AiMigrationExecutorProperties executorProperties,
+            cn.rvport.backend.modelprofile.ModelProfileService models) {
         this.repository = repository;
         this.taskService = taskService;
         this.runtime = runtime;
@@ -50,6 +52,7 @@ public class AiEnhancementScanService {
         this.dsl = dsl;
         this.mapper = mapper;
         this.executorProperties = executorProperties;
+        this.models = models;
     }
 
     /** 发起（合同 1.3）：SUCCEEDED KB 扫描 + 单飞行互斥；创建任务与运行记录。 */
@@ -99,6 +102,15 @@ public class AiEnhancementScanService {
                 "AI_ENHANCE_SCAN_RUN_LOOKUP_EMPTY runId=" + input.runId() + " repo=" + repository.getClass().getSimpleName()));
         context.throwIfCancellationRequested();
         repository.markRunning(input.runId());
+        // 模型凭据：REPORT_AI_REVIEW 阶段绑定（与 AI_ENHANCED 报告链同源）。起容器之前
+        // 校验三要素，缺失即业务错误快速失败（对照 AiMigrationAgentRuntime 的 NOT_CONFIGURED 模式）。
+        var config = resolveStageModel(context.task().createdBy(), context.task().projectId());
+        var modelEnvironment = Map.of(
+                "API_KEY", config.model().apiKey(),
+                "MODEL", config.model().model(),
+                "BASE_URL", config.model().baseUrl());
+        context.log(cn.rvport.backend.task.TaskLogType.STDOUT,
+                "MODEL_EXECUTION stage=REPORT_AI_REVIEW modelProfileId=" + config.modelProfile().getId());
         // 投影：SCAN_RESULT_JSON artifact → /app/input/scan-result.json
         byte[] scanResult = loadScanResult(input.scanRunId());
         UUID workspaceId = UUID.randomUUID();
@@ -107,7 +119,7 @@ public class AiEnhancementScanService {
         runtime.projectInput(workspace, scanResult, sourceSnapshot);
         try {
             Path resultFile = runtime.execute(workspace, new AiEnhancementScanRuntime.UUIDs(context.task().id(), input.runId()),
-                    context, ExecutorContainerService.CancellationToken.none(), null);
+                    context, ExecutorContainerService.CancellationToken.none(), modelEnvironment);
             // 桥接：enhance-review extensions → 建议表（PROPOSED 覆盖语义）
             JsonNode enhanced;
             try {
@@ -147,6 +159,23 @@ public class AiEnhancementScanService {
         repository.markFinished(runId, "SUCCEEDED", null, true, null);
         // INSERT 建议的完整 finding 体已在 adjustment JSON；产物文件本身入 stored_artifacts 由归档候选机制覆盖
     }
+
+    /** REPORT_AI_REVIEW 阶段绑定解析 + 三要素校验（对照 ReportReviewGenerationService.ai / AiMigrationService.resolveStageBinding）。 */
+    private cn.rvport.backend.agentruntime.AgentModelRuntimeConfig resolveStageModel(UUID actor, UUID project) throws IOException {
+        cn.rvport.backend.agentruntime.AgentModelRuntimeConfig config;
+        try {
+            config = models.resolveAgentForStage(cn.rvport.backend.modelprofile.ModelProfileStage.REPORT_AI_REVIEW, actor);
+        } catch (ApiException ex) {
+            throw new IOException("AI_ENHANCE_SCAN_MODEL_NOT_CONFIGURED stage=REPORT_AI_REVIEW code=" + ex.code());
+        }
+        var model = config.model();
+        if (model == null || isBlank(model.baseUrl()) || isBlank(model.apiKey()) || isBlank(model.model())) {
+            throw new IOException("AI_ENHANCE_SCAN_MODEL_NOT_CONFIGURED stage=REPORT_AI_REVIEW reason=incomplete");
+        }
+        return config;
+    }
+
+    private static boolean isBlank(String value) { return value == null || value.isBlank(); }
 
     private byte[] loadScanResult(UUID scanRunId) throws java.io.IOException {
         var row = dsl.fetchOne("""

@@ -38,7 +38,47 @@ class AiEnhancementScanServiceExecuteTest {
 
     private AiEnhancementScanService serviceWith(AiMigrationExecutorProperties properties) {
         return new AiEnhancementScanService(repository, mock(cn.rvport.backend.task.TaskService.class),
-                runtime, bridge, artifacts, dsl, new ObjectMapper(), properties);
+                runtime, bridge, artifacts, dsl, new ObjectMapper(), properties, models(null));
+    }
+
+    /** 带模型服务的服务（modelService 为 null 时退化——旧行为分支测试用）。 */
+    private AiEnhancementScanService serviceWithModel(cn.rvport.backend.modelprofile.ModelProfileService models,
+            AiMigrationExecutorProperties properties) {
+        return new AiEnhancementScanService(repository, mock(cn.rvport.backend.task.TaskService.class),
+                runtime, bridge, artifacts, dsl, new ObjectMapper(), properties, models);
+    }
+
+    private AiEnhancementScanService serviceWithModel(cn.rvport.backend.modelprofile.ModelProfileService models) {
+        return serviceWithModel(models, properties(java.nio.file.Path.of("/tmp/enh-test-nonexistent")));
+    }
+
+    /** 构造 REPORT_AI_REVIEW 阶段绑定的模型服务桩：完整三要素。 */
+    private cn.rvport.backend.modelprofile.ModelProfileService models(Path workspaceRoot) {
+        var models = mock(cn.rvport.backend.modelprofile.ModelProfileService.class);
+        when(models.resolveAgentForStage(eq(cn.rvport.backend.modelprofile.ModelProfileStage.REPORT_AI_REVIEW), any(UUID.class)))
+                .thenReturn(resolved("test-key", "test-model", "http://test.invalid"));
+        return models;
+    }
+
+    /** 三要素缺一（BASE_URL 空）：独立 mock（不能 spy mock）。 */
+    private cn.rvport.backend.modelprofile.ModelProfileService incomplete() {
+        var models = mock(cn.rvport.backend.modelprofile.ModelProfileService.class);
+        when(models.resolveAgentForStage(eq(cn.rvport.backend.modelprofile.ModelProfileStage.REPORT_AI_REVIEW), any(UUID.class)))
+                .thenReturn(resolved("test-key", "test-model", ""));
+        return models;
+    }
+
+    private cn.rvport.backend.agentruntime.AgentModelRuntimeConfig resolved(String key, String model, String baseUrl) {
+        var profileRecord = new cn.rvport.backend.jooq.tables.records.ModelProfilesRecord();
+        profileRecord.setId(UUID.randomUUID());
+        var runtimeRecord = new cn.rvport.backend.jooq.tables.records.AgentRuntimesRecord();
+        runtimeRecord.setId(UUID.randomUUID());
+        runtimeRecord.setAgentType("OPENCODE");
+        return new cn.rvport.backend.agentruntime.AgentModelRuntimeConfig(runtimeRecord, profileRecord,
+                new cn.rvport.backend.codexprovider.CodexProviderResolvedConfig(true, "opencode",
+                        cn.rvport.backend.codexprovider.CodexProviderType.OPENAI_COMPATIBLE,
+                        baseUrl, model, cn.rvport.backend.codexprovider.CodexProviderWireApi.CHAT,
+                        key, 10, 1800));
     }
 
     private AiMigrationExecutorProperties properties(Path workspaceRoot) {
@@ -160,6 +200,37 @@ class AiEnhancementScanServiceExecuteTest {
         var service = serviceWith(properties(wsRoot));
         int bridged = service.execute(input, context);
         assertThat(bridged).isEqualTo(4); // removed 1 + keep 2 + insert 1
+    }
+
+    @Test
+    void executeInjectsModelCredentialsFromStageBinding(@TempDir Path temp) throws Exception {
+        // 合同：execute 经 REPORT_AI_REVIEW 阶段绑定解析模型，注入 API_KEY/MODEL/BASE_URL 到执行器容器
+        var wsRoot = Files.createDirectory(temp.resolve("ws-model"));
+        stubRuntimeWritesEnhanced(Files.createDirectory(temp.resolve("ws-out-model")));
+        var service = serviceWithModel(models(wsRoot));
+        var input = new AiEnhancementScanInput(UUID.randomUUID(), runId, scanRunId, null);
+        when(repository.findRun(runId)).thenReturn(java.util.Optional.of(Map.of("id", runId, "status", "RUNNING")));
+        service.execute(input, context);
+        var captor = org.mockito.ArgumentCaptor.forClass(Map.class);
+        verify(runtime).execute(any(Path.class), any(AiEnhancementScanRuntime.UUIDs.class),
+                any(TaskExecutionContext.class), any(), captor.capture());
+        @SuppressWarnings("unchecked")
+        var env = (Map<String, String>) captor.getValue();
+        assertThat(env).containsEntry("API_KEY", "test-key").containsEntry("MODEL", "test-model")
+                .containsEntry("BASE_URL", "http://test.invalid");
+    }
+
+    @Test
+    void executeFailsFastWhenStageModelIncomplete(@TempDir Path temp) throws Exception {
+        // 模型三要素缺失（base_url 空）→ 起容器之前业务错误快速失败
+        var wsRoot = Files.createDirectory(temp.resolve("ws-nomodel"));
+        var service = serviceWithModel(incomplete(), properties(wsRoot));
+        var input = new AiEnhancementScanInput(UUID.randomUUID(), runId, scanRunId, null);
+        when(repository.findRun(runId)).thenReturn(java.util.Optional.of(Map.of("id", runId, "status", "RUNNING")));
+        assertThatThrownBy(() -> service.execute(input, context))
+                .isInstanceOf(java.io.IOException.class)
+                .hasMessageContaining("AI_ENHANCE_SCAN_MODEL_NOT_CONFIGURED");
+        verifyNoInteractions(runtime);
     }
 
     @Test

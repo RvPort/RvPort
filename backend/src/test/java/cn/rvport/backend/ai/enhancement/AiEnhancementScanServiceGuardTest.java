@@ -34,7 +34,7 @@ class AiEnhancementScanServiceGuardTest {
         when(fetch.get("project_id", UUID.class)).thenReturn(pid);
         when(fetch.get("status", String.class)).thenReturn("FAILED");
         var service = new AiEnhancementScanService(repo, mock(TaskService.class), null, null, null, dsl,
-                new com.fasterxml.jackson.databind.ObjectMapper(), null);
+                new com.fasterxml.jackson.databind.ObjectMapper(), null, null);
         assertThatThrownBy(() -> service.create(pid, UUID.randomUUID(), UUID.randomUUID()))
                 .isInstanceOf(ApiException.class)
                 .satisfies(ex -> assertThat(((ApiException) ex).code()).isEqualTo("AI_ENHANCE_SCAN_SCAN_NOT_SUCCEEDED"));
@@ -53,7 +53,7 @@ class AiEnhancementScanServiceGuardTest {
         when(fetch.get("source_revision_id")).thenReturn(null);
         when(repo.hasActiveByScanRun(scanId)).thenReturn(true);
         var service = new AiEnhancementScanService(repo, mock(TaskService.class), null, null, null, dsl,
-                new com.fasterxml.jackson.databind.ObjectMapper(), null);
+                new com.fasterxml.jackson.databind.ObjectMapper(), null, null);
         assertThatThrownBy(() -> service.create(pid, scanId, UUID.randomUUID()))
                 .isInstanceOf(ApiException.class)
                 .satisfies(ex -> assertThat(((ApiException) ex).code()).isEqualTo("AI_ENHANCE_SCAN_ALREADY_RUNNING"));
@@ -79,7 +79,7 @@ class AiEnhancementScanServiceGuardTest {
                 .thenReturn(new TaskResponse(taskId, pid, "AI_ENHANCE_SCAN",
                         cn.rvport.backend.task.TaskStatus.PENDING, 0, null, null, null, null, null, null, null, null));
         var service = new AiEnhancementScanService(repo, taskService, null, null, null, dsl,
-                new com.fasterxml.jackson.databind.ObjectMapper(), null);
+                new com.fasterxml.jackson.databind.ObjectMapper(), null, null);
         var result = service.create(pid, scanId, actor);
         assertThat(result).containsKeys("taskId", "runId");
         verify(repo).createRun(any(), eq(pid), eq(scanId), eq(taskId), isNull(), eq(actor));
@@ -92,7 +92,7 @@ class AiEnhancementScanServiceGuardTest {
         var pid = UUID.randomUUID(); var otherPid = UUID.randomUUID(); var runId = UUID.randomUUID();
         when(repo.findRun(runId)).thenReturn(java.util.Optional.of(Map.of("id", runId, "projectId", pid)));
         var service = new AiEnhancementScanService(repo, mock(TaskService.class), null, null, null, dsl,
-                new com.fasterxml.jackson.databind.ObjectMapper(), null);
+                new com.fasterxml.jackson.databind.ObjectMapper(), null, null);
         var run = service.detail(pid, runId, UUID.randomUUID(), false);
         assertThat(run).containsEntry("projectId", pid);
         assertThatThrownBy(() -> service.detail(otherPid, runId, UUID.randomUUID(), false))
@@ -105,7 +105,7 @@ class AiEnhancementScanServiceGuardTest {
         var dsl = mock(DSLContext.class);
         when(dsl.fetchOne(anyString(), org.mockito.ArgumentMatchers.<Object>any())).thenReturn(null);
         var service = new AiEnhancementScanService(mock(AiEnhancementScanRepository.class), mock(TaskService.class),
-                null, null, null, dsl, new com.fasterxml.jackson.databind.ObjectMapper(), null);
+                null, null, null, dsl, new com.fasterxml.jackson.databind.ObjectMapper(), null, null);
         assertThatThrownBy(() -> service.create(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID()))
                 .isInstanceOf(ApiException.class)
                 .satisfies(ex -> assertThat(((ApiException) ex).code()).isEqualTo("KB_SCAN_RUN_NOT_FOUND"));
@@ -129,7 +129,7 @@ class AiEnhancementScanServiceGuardTest {
                 .thenReturn(new TaskResponse(taskId, pid, "AI_ENHANCE_SCAN",
                         cn.rvport.backend.task.TaskStatus.PENDING, 0, null, null, null, null, null, null, null, null));
         var service = new AiEnhancementScanService(repo, taskService, null, null, null, dsl,
-                new com.fasterxml.jackson.databind.ObjectMapper(), null);
+                new com.fasterxml.jackson.databind.ObjectMapper(), null, null);
         service.create(pid, scanId, actor);
         verify(repo).createRun(any(), eq(pid), eq(scanId), eq(taskId), eq(revision), eq(actor));
     }
@@ -141,7 +141,7 @@ class AiEnhancementScanServiceGuardTest {
         when(dsl.fetchOne(anyString(), org.mockito.ArgumentMatchers.<Object>any())).thenReturn(fetch);
         when(fetch.get("project_id", UUID.class)).thenReturn(UUID.randomUUID()); // 不同的项目
         var service = new AiEnhancementScanService(mock(AiEnhancementScanRepository.class), mock(TaskService.class),
-                null, null, null, dsl, new com.fasterxml.jackson.databind.ObjectMapper(), null);
+                null, null, null, dsl, new com.fasterxml.jackson.databind.ObjectMapper(), null, null);
         assertThatThrownBy(() -> service.create(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID()))
                 .isInstanceOf(ApiException.class)
                 .satisfies(ex -> assertThat(((ApiException) ex).code()).isEqualTo("KB_SCAN_RUN_NOT_FOUND"));
@@ -183,11 +183,21 @@ class AiEnhancementScanServiceGuardTest {
                 "AI_ENHANCE_SCAN", cn.rvport.backend.task.TaskStatus.RUNNING, 0, null, UUID.randomUUID(),
                 null, null, null, null, 60, null, null, 0));
         // 桥接返回（SUCCEEDED 路径仅用于 markFinished 参数一致；本测试断言 OUTPUT_INVALID 回写）
+        var models = mock(cn.rvport.backend.modelprofile.ModelProfileService.class);
+        when(models.resolveAgentForStage(eq(cn.rvport.backend.modelprofile.ModelProfileStage.REPORT_AI_REVIEW), any(UUID.class)))
+                .thenReturn(new cn.rvport.backend.agentruntime.AgentModelRuntimeConfig(
+                        new cn.rvport.backend.jooq.tables.records.AgentRuntimesRecord(),
+                        new cn.rvport.backend.jooq.tables.records.ModelProfilesRecord(),
+                        new cn.rvport.backend.codexprovider.CodexProviderResolvedConfig(true, "opencode",
+                                cn.rvport.backend.codexprovider.CodexProviderType.OPENAI_COMPATIBLE,
+                                "http://guard.invalid", "guard-model",
+                                cn.rvport.backend.codexprovider.CodexProviderWireApi.CHAT, "guard-key", 10, 1800)));
         var service = new AiEnhancementScanService(repo, mock(TaskService.class),
                 runtime, bridge, artifacts, dsl, new com.fasterxml.jackson.databind.ObjectMapper(),
                 new AiMigrationExecutorProperties("container", "img", "vol",
                         Duration.ofMinutes(10), 1, "url", "master", wsRoot.toString(), null,
-                        wsRoot.toString(), wsRoot.toString()));
+                        wsRoot.toString(), wsRoot.toString()),
+                models);
         assertThatThrownBy(() -> service.execute(input, context))
                 .isInstanceOf(IOException.class).hasMessageContaining("AI_ENHANCE_SCAN_OUTPUT_INVALID");
         verify(repo).markFinished(eq(runId), eq("FAILED"), eq("AI_ENHANCE_SCAN_OUTPUT_INVALID"), eq(false), isNull());
@@ -199,7 +209,7 @@ class AiEnhancementScanServiceGuardTest {
         // scan row null → KB_SCAN_RUN_NOT_FOUND
         when(dsl.fetchOne(anyString(), org.mockito.ArgumentMatchers.<Object>any())).thenReturn(null);
         var service = new AiEnhancementScanService(mock(AiEnhancementScanRepository.class), mock(TaskService.class),
-                null, null, null, dsl, new com.fasterxml.jackson.databind.ObjectMapper(), null);
+                null, null, null, dsl, new com.fasterxml.jackson.databind.ObjectMapper(), null, null);
         assertThatThrownBy(() -> service.create(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID()))
                 .isInstanceOf(ApiException.class)
                 .satisfies(ex -> assertThat(((ApiException) ex).code()).isEqualTo("KB_SCAN_RUN_NOT_FOUND"));
