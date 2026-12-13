@@ -26,7 +26,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class AiEnhancementScanRuntime {
 
-    static final String ENHANCE_SKILL_PATH = "/root/.pi/agent/skills/riscv-enhance-scan";
+    static final String ENHANCE_SKILL_PATH = "/var/lib/rvport/ai-workspaces/skill-copy/riscv-enhance-scan";
     static final String RESULT_FILE = "scan-result-enhanced.json";
 
     private static final String ENHANCE_PROMPT = """
