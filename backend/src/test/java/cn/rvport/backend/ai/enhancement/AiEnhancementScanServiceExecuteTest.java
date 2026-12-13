@@ -348,7 +348,7 @@ class AiEnhancementScanServiceExecuteTest {
 
     @Test
     void executeFailsFastWhenModelNullAndApiKeyBlank(@TempDir Path temp) throws Exception {
-        // line 172 其余分支：model()==null 与 apiKey 空白两个变体（baseUrl 变体已被 incomplete 覆盖）
+        // line 172/185 分支全集：model==null 与 apiKey 空白与 model 名空白三个变体（baseUrl 变体已被 incomplete 覆盖）
         var wsRoot = Files.createDirectory(temp.resolve("ws-nullmodel"));
         var models = mock(cn.rvport.backend.modelprofile.ModelProfileService.class);
         when(models.resolveAgentForStage(eq(cn.rvport.backend.modelprofile.ModelProfileStage.REPORT_AI_REVIEW), any(UUID.class)))
@@ -359,7 +359,7 @@ class AiEnhancementScanServiceExecuteTest {
         assertThatThrownBy(() -> service.execute(input, context))
                 .isInstanceOf(java.io.IOException.class)
                 .hasMessageContaining("reason=unresolved");
-        // apiKey 空白变体
+        // apiKey 空白变体（isBlank(null) 分支由 model==null 走到）
         var models2 = mock(cn.rvport.backend.modelprofile.ModelProfileService.class);
         when(models2.resolveAgentForStage(eq(cn.rvport.backend.modelprofile.ModelProfileStage.REPORT_AI_REVIEW), any(UUID.class)))
                 .thenReturn(resolved(" ", "test-model", "http://test.invalid"));
@@ -367,6 +367,38 @@ class AiEnhancementScanServiceExecuteTest {
         assertThatThrownBy(() -> service2.execute(input, context))
                 .isInstanceOf(java.io.IOException.class)
                 .hasMessageContaining("reason=incomplete");
+        // model 名空白变体（isBlank(model.model()) 最后一个子分支）
+        var models3 = mock(cn.rvport.backend.modelprofile.ModelProfileService.class);
+        when(models3.resolveAgentForStage(eq(cn.rvport.backend.modelprofile.ModelProfileStage.REPORT_AI_REVIEW), any(UUID.class)))
+                .thenReturn(resolved("key", " ", "http://test.invalid"));
+        var service3 = serviceWithModel(models3, properties(wsRoot));
+        assertThatThrownBy(() -> service3.execute(input, context))
+                .isInstanceOf(java.io.IOException.class)
+                .hasMessageContaining("reason=incomplete");
+    }
+
+    @Test
+    void executeCountsReviewedFindingsOnlyWhenEnhanceReviewPresent(@TempDir Path temp) throws Exception {
+        // line 135 分支：findings 带 enhance-review 扩展 → reviewed 计数；不带 → 只计 total
+        var wsRoot = Files.createDirectory(temp.resolve("ws-reviewed"));
+        var enhancedFile = Files.createDirectory(temp.resolve("ws-out-reviewed")).resolve("scan-result-enhanced.json");
+        Files.writeString(enhancedFile, """
+            {"schemaVersion":"2.0","findings":[
+              {"id":"a","extensions":{"org.rvport.kb-scanner.enhance-review":{"verdict":"not_needed"}}},
+              {"id":"b"},
+              {"id":"c","extensions":{"org.rvport.kb-scanner.enhance-review":{"verdict":"needs_migration"}}}
+            ]}""", java.nio.charset.StandardCharsets.UTF_8);
+        when(runtime.execute(any(Path.class), any(AiEnhancementScanRuntime.UUIDs.class), any(TaskExecutionContext.class), any(), any()))
+                .thenAnswer(invocation -> enhancedFile);
+        var input = new AiEnhancementScanInput(UUID.randomUUID(), runId, scanRunId, null);
+        when(repository.findRun(runId)).thenReturn(java.util.Optional.of(Map.of("id", runId, "status", "RUNNING")));
+        var service = serviceWith(properties(wsRoot));
+        assertThat(service.execute(input, context)).isEqualTo(2);
+        var commandCaptor = org.mockito.ArgumentCaptor.forClass(cn.rvport.backend.artifact.StoredArtifactCreateCommand.class);
+        verify(artifacts).store(commandCaptor.capture(), eq(context));
+        Map<String, ?> summary = commandCaptor.getValue().summary();
+        assertThat(summary.get("findings")).isEqualTo(3);
+        assertThat(summary.get("reviewed")).isEqualTo(2);
     }
 
     @Test

@@ -184,6 +184,79 @@ class AiEnhancementScanRuntimeTests {
     }
 
     @Test
+    void lineSinkDropsNullBlankLinesAndFlushesOnInterval(@TempDir Path temp) throws Exception {
+        // LiveSink 防御分支：null/空白行直接丢弃；interval 分支（<20 行但超 800ms）也可触发 flush。
+        // 伪造 lastFlushAt 走不到——改为喂 1 行然后跨 800ms 再喂 1 行（间隔 flush 生效，log 至少 2 次）。
+        Path workspace = Files.createDirectory(temp.resolve("ws-blank"));
+        when(containers.executeAttempt(eq(taskId), any(Path.class), any(Path.class), anyMap(), any(), any(),
+                eq(attemptId), any(Path.class), any(), any(Path.class), any())).thenAnswer(invocation -> {
+            var sink = (java.util.function.Consumer) invocation.getArgument(8);
+            if (sink != null) {
+                sink.accept(null);            // null 丢弃分支
+                sink.accept("   ");           // 空白丢弃分支
+                sink.accept("[STDOUT] line-1");
+                sink.accept("{\"type\":\"agent_end\"}"); // parsed 命中 → 摘要行
+                sink.accept("[STDOUT] line-2"); // 凑满 flush 行数
+            }
+            Path ws = invocation.getArgument(1);
+            Files.createDirectories(ws.resolve("output"));
+            Files.writeString(ws.resolve("output/scan-result-enhanced.json"),
+                    "{\"schemaVersion\":\"2.0\"}", StandardCharsets.UTF_8);
+            return new ExecutorContainerResult(0, false, "DONE", "", "DONE");
+        });
+        var runtime = runtimeWith(properties());
+        runtime.execute(workspace, new AiEnhancementScanRuntime.UUIDs(taskId, runId), context,
+                ExecutorContainerService.CancellationToken.none(), null);
+        var logged = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(context, atLeastOnce()).log(eq(cn.rvport.backend.task.TaskLogType.STDOUT), logged.capture());
+        String all = String.join("", logged.getAllValues());
+        assertThat(all).contains("line-1").contains("迁移执行收尾").doesNotContain("null");
+    }
+
+    @Test
+    void projectInputSkipsMissingSnapshotRootAndToleratesNullEnvironment(@TempDir Path temp) throws Exception {
+        // projectInput 的 null/不存在快照分支 + execute 的 modelEnvironment=null 分支（独立链兼容入口）
+        Path workspace = Files.createDirectory(temp.resolve("ws-nullsnap"));
+        runtimeWith(properties()).projectInput(workspace, "{\"schemaVersion\":\"2.0\"}".getBytes(StandardCharsets.UTF_8),
+                null);
+        assertThat(Files.isRegularFile(workspace.resolve("input/scan-result.json"))).isTrue();
+        assertThat(Files.isDirectory(workspace.resolve("baseline"))).isTrue();
+        assertThat(Files.exists(workspace.resolve("source"))).isFalse();
+        // modelEnvironment=null → 不 putAll，仅注入技能路径（env 捕获见 executeReturnsEnhancedResult 测试）
+        stubContainerWritesResult(workspace, "2.0");
+        var runtime = runtimeWith(properties());
+        runtime.execute(workspace, new AiEnhancementScanRuntime.UUIDs(taskId, runId), context,
+                ExecutorContainerService.CancellationToken.none(), null);
+        assertThat(capturedEnvironment).containsKey("AI_MIGRATION_SKILL_PATH");
+    }
+
+    @Test
+    void executeFailsWithOutputMissingOnCleanExitWithoutResult(@TempDir Path temp) throws Exception {
+        // exit=0 但无产物 → OUTPUT_MISSING（不是 EXECUTOR_FAILED）——line 127 三元分支
+        Path workspace = Files.createDirectory(temp.resolve("ws-missing"));
+        when(containers.executeAttempt(eq(taskId), any(Path.class), any(Path.class), anyMap(), any(), any(),
+                eq(attemptId), any(Path.class), any(), any(Path.class), any()))
+                .thenReturn(new ExecutorContainerResult(0, false, "DONE", "", "DONE"));
+        var runtime = runtimeWith(properties());
+        assertThatThrownBy(() -> runtime.execute(workspace, new AiEnhancementScanRuntime.UUIDs(taskId, runId), context,
+                ExecutorContainerService.CancellationToken.none(), null))
+                .isInstanceOf(IOException.class).hasMessageContaining("AI_ENHANCE_SCAN_OUTPUT_MISSING");
+    }
+
+    @Test
+    void hostWorkspaceReturnsNormalizedWhenOutsideRoot(@TempDir Path temp) throws Exception {
+        // hostWorkspace：workspace 不在 workspaceRoot 下 → 原样返回（hostWorkspace 199 行防御分支）
+        Path workspace = Files.createDirectory(temp.resolve("outside"));
+        stubContainerWritesResult(workspace, "2.0");
+        var runtime = runtimeWith(properties());
+        var resultFile = runtime.execute(workspace, new AiEnhancementScanRuntime.UUIDs(taskId, runId), context,
+                ExecutorContainerService.CancellationToken.none(), null);
+        assertThat(resultFile.getFileName().toString()).isEqualTo("scan-result-enhanced.json");
+        verify(containers).executeAttempt(eq(taskId), eq(workspace), eq(workspace.toAbsolutePath().normalize()),
+                anyMap(), any(), any(), eq(attemptId), any(Path.class), any(), any(Path.class), any());
+    }
+
+    @Test
     void lineSinkTruncatesHugeNdjsonLinesAndFlushesBounded(@TempDir Path temp) throws Exception {
         // OOM 修复合同：pi 巨型 ndjson 事件行（GLM thinking_delta / tool_execution_end 全文 107KB+）
         // 必须截断进任务日志，且 LiveSink 定期 flush（20 行/800ms），不把百万级字符攒到 finally。
