@@ -11,6 +11,7 @@ import cn.rvport.backend.codexprovider.CodexProcessResult;
 import cn.rvport.backend.report.ReportGenerateInput;
 import cn.rvport.backend.task.TaskLogType;
 import cn.rvport.backend.worker.TaskExecutionContext;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -39,17 +40,18 @@ public class ReportAiReviewRuntime {
     private final ObjectMapper mapper;
     private final ReportAiCheckpointRepository checkpoints;
     private final ReportAiBudget budget;
+    private final org.jooq.DSLContext dsl;
     public ReportAiReviewRuntime(ModelProfileService models,AgentRuntimeAdapterRegistry adapters,StoredArtifactService artifacts,ObjectMapper mapper) {
-        this(models,adapters,artifacts,mapper,null,ReportAiBudget.defaults());
+        this(models,adapters,artifacts,mapper,null,ReportAiBudget.defaults(),null);
     }
     public ReportAiReviewRuntime(ModelProfileService models,AgentRuntimeAdapterRegistry adapters,StoredArtifactService artifacts,
             ObjectMapper mapper,ReportAiCheckpointRepository checkpoints) {
-        this(models,adapters,artifacts,mapper,checkpoints,ReportAiBudget.defaults());
+        this(models,adapters,artifacts,mapper,checkpoints,ReportAiBudget.defaults(),null);
     }
     @org.springframework.beans.factory.annotation.Autowired
     public ReportAiReviewRuntime(ModelProfileService models,AgentRuntimeAdapterRegistry adapters,StoredArtifactService artifacts,
-            ObjectMapper mapper,ReportAiCheckpointRepository checkpoints,ReportAiBudget budget) {
-        this.models=models;this.adapters=adapters;this.artifacts=artifacts;this.mapper=mapper;this.checkpoints=checkpoints;this.budget=budget;
+            ObjectMapper mapper,ReportAiCheckpointRepository checkpoints,ReportAiBudget budget,org.jooq.DSLContext dsl) {
+        this.models=models;this.adapters=adapters;this.artifacts=artifacts;this.mapper=mapper;this.checkpoints=checkpoints;this.budget=budget;this.dsl=dsl;
     }
     public AgentModelRuntimeConfig resolveExecution(ModelExecutionSelection selection,UUID actor,UUID project) {
         if(selection==null)throw ModelExecutionSelection.missing();selection.requireActor(actor);
@@ -188,8 +190,10 @@ public class ReportAiReviewRuntime {
         var workspace=java.nio.file.Files.createDirectories(java.nio.file.Path.of(
                 executorProperties.workspaceRoot(),"enhance-report-"+UUID.randomUUID()));
         try {
-            // 投影：manifest SCANNER/KB_FINDING 条目 → v2 findings
-            var projected=ExecutorEnhancementProjector.project(manifest.items(),mapper);
+            // 投影：manifest SCANNER/KB_FINDING 条目 → v2 findings；骨架取 KB 原产 scan-result.json
+            // （技能 --input-only 预检要求 scan/project/diagnostics 顶层键——纯合成文档会被拒收 INPUT_INVALID）
+            var baseResult=loadBaseScanResult(manifest.items(),context);
+            var projected=ExecutorEnhancementProjector.project(manifest.items(),mapper,baseResult);
             if(projected.path("findings").size()==0) {
                 return new Reviewed(List.of(),Map.of("execution","NOT_REQUIRED","expected",0,"valid",0,
                         "skippedInheritedExcluded",manifest.items().size()),List.of());
@@ -345,5 +349,26 @@ public class ReportAiReviewRuntime {
                 {"enhancements":[{"findingId":"<条目id>","verdict":"...","confidence":0.0,"reason":"中文","reasonEn":"English","sourceRefs":["<evidenceRefs 中的引用>"],"adjustment":null}],"skipped":[{"findingId":"...","reason":"..."}]}
                 每条输入 finding 恰好出现在 enhancements 或 skipped 之一；不得编造不存在的 findingId；证据不足用 skipped 表达，不硬造结论。
                 """;
+    }
+
+    /** 条目来源 KB 扫描的原产 SCAN_RESULT_JSON（投影骨架）；不可得时返回 null（合成骨架降级）。 */
+    private JsonNode loadBaseScanResult(List<ReviewItemSnapshot> items,TaskExecutionContext context) throws IOException {
+        if(dsl==null) return null; // 降级构造器（测试/未装配）：合成骨架（技能预检会拒收，行为显式）
+        for(var item:items) {
+            if(!"SCANNER".equals(item.origin()) || !"KB_FINDING".equals(item.sourceType()) || item.sourceRunId()==null) continue;
+            try {
+                var row=dsl.fetchOne("""
+                        select stored_artifact_id from kb_scan_artifacts
+                        where scan_run_id=? and artifact_type='SCAN_RESULT_JSON' and stored_artifact_id is not null
+                        """,item.sourceRunId());
+                if(row==null) continue;
+                try(var input=artifacts.download(row.get("stored_artifact_id",UUID.class)).resource().getInputStream()) {
+                    return mapper.readTree(input.readAllBytes());
+                }
+            } catch(IOException downloadFailed) {
+                context.log(TaskLogType.STDERR,"KB 原产产物读取失败，投影退回合成骨架 / KB artifact unavailable; falling back to synthetic skeleton");
+            }
+        }
+        return null;
     }
 }

@@ -16,10 +16,19 @@ public final class ExecutorEnhancementProjector {
     /**
      * SCANNER 条目的 originalSnapshot.evidence.finding 内嵌完整 v2 finding（入库时原样保留）。
      * 非 KB_FINDING/非 SCANNER 条目跳过；v2 finding 缺失的条目跳过（防御）。
+     *
+     * @param baseResult kb-scanner 原产 scan-result.json（技能输入 schema 要求 scan/project/
+     *                   diagnostics 等顶层键——真机教训：纯合成最小文档会被 --input-only 预检
+     *                   以 INPUT_INVALID 拒绝）。null 时退回合成骨架（防御路径，技能仍会拒收）。
      */
-    public static JsonNode project(List<ReviewItemSnapshot> items, ObjectMapper mapper) {
-        ObjectNode root = mapper.createObjectNode();
-        root.put("schemaVersion", "2.0");
+    public static JsonNode project(List<ReviewItemSnapshot> items, ObjectMapper mapper, JsonNode baseResult) {
+        ObjectNode root;
+        if (baseResult != null && baseResult.isObject()) {
+            root = baseResult.deepCopy();
+        } else {
+            root = mapper.createObjectNode();
+            root.put("schemaVersion", "2.0");
+        }
         ArrayNode findings = root.putArray("findings");
         for (var item : items) {
             if (!"SCANNER".equals(item.origin()) || !"KB_FINDING".equals(item.sourceType())) continue;
@@ -36,10 +45,15 @@ public final class ExecutorEnhancementProjector {
                 // 单条解析失败跳过（投影层不阻断；技能侧校验器为权威门禁）
             }
         }
-        // summary 最小形态（技能校验器 --input-only 要求 summary 存在；重算由技能负责）
-        var summary = root.putObject("summary");
+        // findings 以复核清单为准（继承排除等已由 manifest 决定）；summary 重算
+        var summary = root.withObject("summary");
         summary.put("findings", findings.size());
         summary.put("countUnit", "finding");
         return root;
+    }
+
+    /** 兼容旧签名：无骨架的合成投影（技能 --input-only 会拒收，保留供既有测试与降级路径）。 */
+    public static JsonNode project(List<ReviewItemSnapshot> items, ObjectMapper mapper) {
+        return project(items, mapper, null);
     }
 }

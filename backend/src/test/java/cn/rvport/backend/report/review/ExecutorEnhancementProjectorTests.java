@@ -89,4 +89,31 @@ class ExecutorEnhancementProjectorTests {
         assertThat(doc.path("summary").path("findings").asInt()).isEqualTo(1);
         assertThat(doc.path("summary").path("countUnit").asText()).isEqualTo("finding");
     }
+
+    @Test
+    void projectsOntoBaseSkeletonPreservingTopLevelContract() throws Exception {
+        // 真机回归：技能 --input-only 预检要求 scan/project/diagnostics 顶层键——纯合成最小文档
+        // 被拒 INPUT_INVALID。合同：以 KB 原产 scan-result.json 为骨架，仅替换 findings 与 summary。
+        var base = mapper.readTree("""
+            {"schemaVersion":"2.0","scan":{"tool":"kb-scanner","version":"1"},"project":{"name":"p"},
+             "diagnostics":[],"findings":[{"id":"stale","fact":{}}],
+             "summary":{"findings":1,"countUnit":"finding"},"extraMarker":true}
+            """);
+        var good = scannerItem("finding-ok", "intrinsic_call", "x");
+        var doc = ExecutorEnhancementProjector.project(List.of(good), mapper, base);
+        assertThat(doc.path("scan").path("tool").asText()).isEqualTo("kb-scanner");
+        assertThat(doc.path("project").path("name").asText()).isEqualTo("p");
+        assertThat(doc.path("diagnostics").isArray()).isTrue();
+        assertThat(doc.path("extraMarker").asBoolean()).isTrue();
+        assertThat(doc.path("findings").size()).isEqualTo(1);
+        assertThat(doc.path("findings").get(0).path("id").asText()).isEqualTo("finding-ok");
+        assertThat(doc.path("summary").path("findings").asInt()).isEqualTo(1);
+        // 旧签名（无骨架）→ 合成文档，无 scan 键
+        var synthetic = ExecutorEnhancementProjector.project(List.of(good), mapper);
+        assertThat(synthetic.has("scan")).isFalse();
+        assertThat(synthetic.path("findings").size()).isEqualTo(1);
+        // 骨架为 null/非对象 → 与旧签名等价
+        assertThat(ExecutorEnhancementProjector.project(List.of(good), mapper, null).has("scan")).isFalse();
+        assertThat(ExecutorEnhancementProjector.project(List.of(good), mapper, mapper.nullNode()).has("scan")).isFalse();
+    }
 }

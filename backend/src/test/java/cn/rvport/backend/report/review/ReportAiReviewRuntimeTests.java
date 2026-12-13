@@ -302,7 +302,7 @@ class ReportAiReviewRuntimeTests {
     }
     @Test void outputAndRecordQuotaFailuresAreTerminalAndNotPartialSuccess() throws Exception {
         var limits=new ReportAiBudget(1,65536,65536,100,1L<<30,100,7200);
-        var runtime=new ReportAiReviewRuntime(models,registry,artifacts,json,null,limits);
+        var runtime=new ReportAiReviewRuntime(models,registry,artifacts,json,null,limits,null);
         when(adapter.run(any())).thenAnswer(call->{
             AgentRuntimeExecutionRequest request=call.getArgument(0);Files.writeString(request.workspace().resolve("output/results.jsonl"),"x".repeat(101));
             return new CodexProcessResult(0,false,"","");
