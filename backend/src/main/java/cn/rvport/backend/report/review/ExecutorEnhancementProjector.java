@@ -30,6 +30,7 @@ public final class ExecutorEnhancementProjector {
             root.put("schemaVersion", "2.0");
         }
         ArrayNode findings = root.putArray("findings");
+        var collected = new java.util.ArrayList<JsonNode>();
         for (var item : items) {
             if (!"SCANNER".equals(item.origin()) || !"KB_FINDING".equals(item.sourceType())) continue;
             var evidence = item.originalSnapshot().get("evidence");
@@ -39,12 +40,15 @@ public final class ExecutorEnhancementProjector {
             try {
                 JsonNode v2 = mapper.readTree(mapper.writeValueAsString(finding));
                 if (v2.isObject() && !v2.path("id").asText().isBlank()) {
-                    findings.add(v2);
+                    collected.add(v2);
                 }
             } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) {
                 // 单条解析失败跳过（投影层不阻断；技能侧校验器为权威门禁）
             }
         }
+        // 按 id 字典序输出（防御：旧版技能验证器带 stable-order 规则；新版已删，双兼容）
+        collected.sort(java.util.Comparator.comparing(a -> a.path("id").asText()));
+        for (JsonNode v2 : collected) findings.add(v2);
         // findings 以复核清单为准（继承排除等已由 manifest 决定）；summary 重算
         var summary = root.withObject("summary");
         summary.put("findings", findings.size());

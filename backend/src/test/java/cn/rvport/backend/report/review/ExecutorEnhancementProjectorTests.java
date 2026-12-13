@@ -108,6 +108,12 @@ class ExecutorEnhancementProjectorTests {
         assertThat(doc.path("findings").size()).isEqualTo(1);
         assertThat(doc.path("findings").get(0).path("id").asText()).isEqualTo("finding-ok");
         assertThat(doc.path("summary").path("findings").asInt()).isEqualTo(1);
+        // findings 按 id 字典序输出（防御旧版技能验证器 stable-order 规则）
+        var f1 = scannerItem("finding-zzz", "intrinsic_call", "x");
+        var f2 = scannerItem("finding-aaa", "macro_invocation", "y");
+        var sorted = ExecutorEnhancementProjector.project(List.of(f1, f2, good), mapper, base);
+        assertThat(sorted.path("findings")).extracting(n -> n.path("id").asText())
+                .containsExactly("finding-aaa", "finding-ok", "finding-zzz");
         // 旧签名（无骨架）→ 合成文档，无 scan 键
         var synthetic = ExecutorEnhancementProjector.project(List.of(good), mapper);
         assertThat(synthetic.has("scan")).isFalse();
