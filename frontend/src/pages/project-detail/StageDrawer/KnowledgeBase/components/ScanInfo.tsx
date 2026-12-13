@@ -228,7 +228,7 @@ export function ScanInfo({
             </Button>
           ) : null}
           {enhancementRun && ['PENDING', 'RUNNING'].includes(enhancementRun.status) ? (
-            <p>任务进行中，完成后可在结果评估报告的工作台查看增强建议。</p>
+            <p>任务进行中；完成后增强产物将随本次扫描归档，生成评估报告时自动消费。</p>
           ) : null}
         </section>
         <div className={styles.scanArtifactsHeading}>
