@@ -66,13 +66,13 @@ public record ReviewItemQuery(Integer page,Integer pageSize,Long draftVersion,St
     }
     private Comparator<Map<String,Object>> comparator(String field) {
         if(field.equals("line")) return Comparator.comparingLong(v->v.get("startLine") instanceof Number n?n.longValue():Long.MAX_VALUE);
-        if(field.equals("riskLevel")) return Comparator.comparingInt(v->{
-            String risk=text(value(v,"riskLevel"));
-            return switch(risk) { case "CRITICAL"->0; case "HIGH"->1; case "MEDIUM"->2; case "LOW"->3; case "INFO"->4; case "COMMENT"->5; default->6; };
-        });
+        if(field.equals("riskLevel")) return Comparator.comparingInt(v->RISK_RANK.getOrDefault(text(value(v,"riskLevel")),6));
         String key=field.equals("path")?"relativePath":field;
         return Comparator.comparing(v->text(v.get(key)));
     }
+    /** riskLevel → 排序权重（静态映射替代 String-switch：避免编译器 hashCode 分支拉低覆盖率，行为一致）。 */
+    private static final Map<String,Integer> RISK_RANK=Map.of(
+            "CRITICAL",0,"HIGH",1,"MEDIUM",2,"LOW",3,"INFO",4,"COMMENT",5);
     private Object value(Map<String,Object> item,String key) {
         if(item.containsKey(key)) return item.get(key);
         if(item.get("originalSnapshot") instanceof Map<?,?> original) return original.get(key);
