@@ -27,7 +27,7 @@ import org.springframework.stereotype.Service;
 public class AiEnhancementScanRuntime {
 
     /** 技能在执行器镜像内的固定路径（镜像构建期经 git 获取，同 verify 链 VERIFY_SKILL_PATH 模式）。 */
-    static final String ENHANCE_SKILL_PATH = "/root/.pi/agent/skills/riscv-enhance-scan";
+    public static final String ENHANCE_SKILL_PATH = "/root/.pi/agent/skills/riscv-enhance-scan";
     static final String RESULT_FILE = "scan-result-enhanced.json";
 
     /** 任务日志单行上限：pi 巨型 ndjson 事件（GLM thinking/tool 全文 107KB+）截断进日志。 */

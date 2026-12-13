@@ -210,27 +210,9 @@ public class ReportAiReviewRuntime {
             var inputDir=workspace.resolve("input");java.nio.file.Files.createDirectories(inputDir);
             java.nio.file.Files.writeString(inputDir.resolve("scan-result.json"),
                     mapper.writeValueAsString(projected),java.nio.charset.StandardCharsets.UTF_8);
-            // 技能副本放入 workspace（执行器容器内 /app/riscv-enhance-scan/ 可见）
-            var skillTarget = workspace.resolve("riscv-enhance-scan");
-            if (java.nio.file.Files.exists(skillTarget)) {
-                try (var walk = java.nio.file.Files.walk(skillTarget)) {
-                    walk.sorted(java.util.Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
-                }
-            }
-            var skillSource = java.nio.file.Path.of(executorProperties.workspaceRoot(), "skill-copy", "riscv-enhance-scan");
-            if (java.nio.file.Files.isDirectory(skillSource)) {
-                try (var walk = java.nio.file.Files.walk(skillSource)) {
-                    for (Path srcFile : walk.toList()) {
-                        Path dest = skillTarget.resolve(skillSource.relativize(srcFile).toString());
-                        if (java.nio.file.Files.isDirectory(srcFile)) {
-                            java.nio.file.Files.createDirectories(dest);
-                        } else {
-                            java.nio.file.Files.createDirectories(dest.getParent());
-                            java.nio.file.Files.copy(srcFile, dest, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                        }
-                    }
-                }
-            }
+            // 技能经镜像内置路径加载（对齐独立增强链/verify 链）——workspace 复制方案不可行：
+            // CommandFactory 只 bind input/baseline/source/output/.prompt.txt，复制进 workspace
+            // 的技能目录容器内不可见（真机实测 --skill /app/riscv-enhance-scan 触发 pi cp 秒退）。
             // entrypoint.sh 读 /app/.prompt.txt 作为 pi 的用户指令（缺失 → pi 收到空 prompt）
             java.nio.file.Files.writeString(workspace.resolve(".prompt.txt"),
                     "你执行 RvPort AI 增强扫描任务，按已加载技能 riscv-enhance-scan 的「平台运行模式」一节执行。\n"
@@ -243,7 +225,7 @@ public class ReportAiReviewRuntime {
                     "API_KEY",config.model().apiKey()==null?"":config.model().apiKey(),
                     "MODEL",config.model().model()==null?"":config.model().model(),
                     "BASE_URL",config.model().baseUrl()==null?"":config.model().baseUrl(),
-                    "AI_MIGRATION_SKILL_PATH","/app/riscv-enhance-scan");
+                    "AI_MIGRATION_SKILL_PATH",cn.rvport.backend.ai.enhancement.AiEnhancementScanRuntime.ENHANCE_SKILL_PATH);
             var resultFile=executorRuntime.execute(workspace,ids,context,ExecutorContainerService.CancellationToken.none(),modelEnv);
             // 翻译回 Reviewed
             var enhanced=mapper.readTree(java.nio.file.Files.readString(resultFile,java.nio.charset.StandardCharsets.UTF_8));
