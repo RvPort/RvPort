@@ -54,6 +54,8 @@ public class AiEnhancementScanRuntime {
     public Path projectInput(Path workspace, byte[] scanResultJson, Path sourceSnapshotRoot) throws IOException {
         Path input = workspace.resolve("input");
         Files.createDirectories(input);
+        // CommandFactory 对 input/baseline/source/output 全部 bind——目录必须存在
+        Files.createDirectories(workspace.resolve("baseline"));
         Files.write(input.resolve("scan-result.json"), scanResultJson);
         if (sourceSnapshotRoot != null && Files.isDirectory(sourceSnapshotRoot)) {
             Path source = workspace.resolve("source");

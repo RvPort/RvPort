@@ -196,6 +196,8 @@ public class ReportAiReviewRuntime {
             }
             // 源码快照物化（manifest.source.files 的 artifact → source/{path}）
             var sourceRoot=workspace.resolve("source");java.nio.file.Files.createDirectories(sourceRoot);
+            // CommandFactory 对 input/baseline/source/output/.prompt.txt 全部 bind——目录必须存在
+            java.nio.file.Files.createDirectories(workspace.resolve("baseline"));
             for(var file:manifest.source().files()) {
                 var target=sourceRoot.resolve(file.path()).normalize();
                 if(!target.startsWith(sourceRoot)) continue;
