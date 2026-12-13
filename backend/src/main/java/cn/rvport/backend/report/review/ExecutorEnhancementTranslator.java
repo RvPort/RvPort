@@ -34,6 +34,7 @@ public final class ExecutorEnhancementTranslator {
         }
         var resultMap = new LinkedHashMap<UUID, AiReviewValidator.Result>();
         var enhancements = new ArrayList<ReportEnhancementSuggestion>();
+        int novelFindings = 0;
         for (JsonNode finding : enhanced.path("findings")) {
             String findingId = finding.path("id").asText("");
             var item = byFindingId.get(findingId);
@@ -53,13 +54,10 @@ public final class ExecutorEnhancementTranslator {
                         prefix + reason(review, "note"), prefix + reason(review, "note"),
                         evidenceRefs, null, "PROPOSED"));
             } else if (item == null && !findingId.isBlank()) {
-                // 技能新增 finding → INSERT 建议（完整 finding 体）
-                var body = mapper.valueToTree(finding).toString();
-                enhancements.add(new ReportEnhancementSuggestion(
-                        UUID.nameUUIDFromBytes(findingId.getBytes()), EnhancementVerdict.INSERT,
-                        new BigDecimal("0.80"), "AI 增强扫描新发现", "New finding from enhancement scan",
-                        List.of(), new ReportEnhancementSuggestion.Adjustment(body, null, null, null, null),
-                        "PROPOSED"));
+                // 技能新增 finding（骨架遗留或合并去重产生）：不进建议表——建议表 item_id FK
+                // 强制引用 report_review_items，新 finding 无条目行（真机 FK 违规教训）。
+                // 其完整 JSON 随 enhanced 产物归档（独立链 0148 通道），此处仅计数进摘要。
+                novelFindings++;
             }
         }
         // skipped/未覆盖条目 → INSUFFICIENT_EVIDENCE（复核完整性合同：每条 manifest 条目都要有结论）
@@ -72,7 +70,8 @@ public final class ExecutorEnhancementTranslator {
         }
         var results = new ArrayList<>(resultMap.values());
         return new ReportAiReviewRuntime.Reviewed(List.copyOf(results),
-                Map.of("execution", "COMPLETED", "protocol", "executor-enhance.v1"),
+                Map.of("execution", "COMPLETED", "protocol", "executor-enhance.v1",
+                        "novelFindings", novelFindings),
                 List.copyOf(enhancements), false);
     }
 

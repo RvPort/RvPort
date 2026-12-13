@@ -62,6 +62,8 @@ class ExecutorEnhancementTranslatorTests {
 
     @Test
     void newFindingsCarriedAsInsertEnhancements() throws Exception {
+        // 真机 FK 回归：清单外 finding 不再产 INSERT 建议行（item_id FK 引用不存在的
+        // report_review_items 行会炸发布）；只计入 novelFindings 摘要，JSON 随产物归档。
         var items = List.of(item(id1, "f-1"));
         var enhanced = mapper.readTree("""
             {"schemaVersion":"2.0","findings":[
@@ -71,8 +73,9 @@ class ExecutorEnhancementTranslatorTests {
             ],"diagnostics":[]}
             """);
         var reviewed = ExecutorEnhancementTranslator.translate(items, enhanced, mapper);
-        assertThat(reviewed.enhancements()).hasSize(2);
-        assertThat(reviewed.enhancements().get(1).verdict()).isEqualTo(EnhancementVerdict.INSERT);
+        assertThat(reviewed.enhancements()).hasSize(1); // 仅 f-1 的 KEEP 建议
+        assertThat(reviewed.enhancements().get(0).verdict()).isEqualTo(EnhancementVerdict.KEEP);
+        assertThat(reviewed.summary()).containsEntry("novelFindings", 1);
     }
 
     @Test
