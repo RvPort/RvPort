@@ -70,14 +70,16 @@ class AiEnhancementScanRuntimeTests {
         assertThat(resultFile.getFileName().toString()).isEqualTo("scan-result-enhanced.json");
         // 重载解析陷阱：6 参重载对前 6 参数类型兼容——verify 用全 any() 的 11 参形式强制选择，env 从 stub 的 invocation 捕获。
         assertThat(capturedEnvironment)
-                .containsEntry("AI_MIGRATION_SKILL_PATH", AiEnhancementScanRuntime.CONTAINER_SKILL_PATH)
+                .containsEntry("AI_MIGRATION_SKILL_PATH", AiEnhancementScanRuntime.ENHANCE_SKILL_PATH)
                 .doesNotContainKey("API_KEY"); // 模型凭据由 handler 注入，runtime 不感知
+        // 技能走镜像内置路径（同 verify 链模式），不依赖 workspace 副本
+        assertThat(AiEnhancementScanRuntime.ENHANCE_SKILL_PATH).startsWith("/root/.pi/agent/skills/");
     }
 
     @Test
     void executeCopiesHostSkillCopyIntoWorkspace(@TempDir Path temp) throws Exception {
-        // 技能副本复制合同：宿主副本目录存在时复制进 workspace（容器内 /app/riscv-enhance-scan 可见）。
-        // 源路径经包级 copySkillIntoWorkspace(source, target) 注入（不触碰真实宿主副本目录）。
+        // 技能副本复制核心（copySkillIntoWorkspaceForTest）：保留为技能副本通道的备用能力。
+        // 源/目标路径均注入（不触碰真实宿主目录）。
         Path hostSkill = Files.createDirectories(temp.resolve("skill-src"));
         Files.writeString(hostSkill.resolve("SKILL.md"), "# riscv-enhance-scan");
         Files.createDirectories(hostSkill.resolve("scripts"));

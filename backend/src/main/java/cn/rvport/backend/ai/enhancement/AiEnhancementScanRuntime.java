@@ -26,10 +26,8 @@ import org.springframework.stereotype.Service;
 @Service
 public class AiEnhancementScanRuntime {
 
-    /** 宿主侧技能副本目录（SkillAdminService 维护；绑定进容器 /app 后容器内路径见 CONTAINER_SKILL_PATH）。 */
-    static final String ENHANCE_SKILL_PATH = "/var/lib/rvport/ai-workspaces/skill-copy/riscv-enhance-scan";
-    /** 执行器容器内技能路径（workspace bind 在 /app，技能副本由 execute 复制进 workspace）。 */
-    static final String CONTAINER_SKILL_PATH = "/app/riscv-enhance-scan";
+    /** 技能在执行器镜像内的固定路径（镜像构建期经 git 获取，同 verify 链 VERIFY_SKILL_PATH 模式）。 */
+    static final String ENHANCE_SKILL_PATH = "/root/.pi/agent/skills/riscv-enhance-scan";
     static final String RESULT_FILE = "scan-result-enhanced.json";
 
     /** 任务日志单行上限：pi 巨型 ndjson 事件（GLM thinking/tool 全文 107KB+）截断进日志。 */
@@ -97,14 +95,13 @@ public class AiEnhancementScanRuntime {
             }
         }
         Files.writeString(promptFile, ENHANCE_PROMPT, StandardCharsets.UTF_8);
-        // 技能副本复制进 workspace（bind 在容器 /app）——ENHANCE_SKILL_PATH 是宿主侧目录，
-        // 执行器容器看不到；不复制 pi 会以无技能上下文启动（真机实测：模型盲目 find 技能文件）。
-        copySkillIntoWorkspace(workspace);
         // 模型凭据由 handler 经 AgentModelRuntimeConfig 注入（同迁移/验证 executeInContainer）；
         // 此处只注入非凭据平台变量。凭据由调用方 merge 进来。
+        // 技能经镜像内置路径加载（--skill）——不复制进 workspace：CommandFactory 的 bind
+        // 清单不含 workspace 根，复制进 workspace 的目录容器内不可见（真机实测）。
         Map<String, String> environment = new LinkedHashMap<>();
         if (modelEnvironment != null) environment.putAll(modelEnvironment);
-        environment.put("AI_MIGRATION_SKILL_PATH", CONTAINER_SKILL_PATH);
+        environment.put("AI_MIGRATION_SKILL_PATH", ENHANCE_SKILL_PATH);
         var liveSink = new LiveSink(context);
         Path outputDir = workspace.resolve("output");
         Files.createDirectories(outputDir);
@@ -205,16 +202,7 @@ public class AiEnhancementScanRuntime {
         return normalized;
     }
 
-    /** 宿主技能副本（ENHANCE_SKILL_PATH）复制进 workspace 根（容器内 /app/riscv-enhance-scan 可见）。 */
-    private void copySkillIntoWorkspace(Path workspace) throws IOException {
-        Path skillSource = Path.of(ENHANCE_SKILL_PATH);
-        if (!Files.isDirectory(skillSource)) {
-            return; // 副本缺失：entrypoint 仍有 --skill 缺省与 pi 的原生技能加载兜底
-        }
-        copySkillIntoWorkspaceForTest(skillSource, workspace.resolve("riscv-enhance-scan"));
-    }
-
-    /** 复制核心（包级可见供测试注入源路径；生产路径来自 ENHANCE_SKILL_PATH）。 */
+    /** 复制核心（包级可见供测试；保留为技能副本通道——镜像内路径为主，副本机制备用）。 */
     void copySkillIntoWorkspaceForTest(Path skillSource, Path skillTarget) throws IOException {
         if (Files.exists(skillTarget)) {
             try (var walk = Files.walk(skillTarget)) {
