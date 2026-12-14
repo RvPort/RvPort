@@ -1,0 +1,244 @@
+{
+  "version": "kb-exclusion-v1",
+  "description": "规划级语义向量；目录案例表示相互独立的虚拟树，不是同一物理目录。",
+  "cases": [
+    {
+      "id": "name-root",
+      "names": [
+        "drivers"
+      ],
+      "paths": [],
+      "candidate": "drivers/a.c",
+      "kind": "file",
+      "excluded": true
+    },
+    {
+      "id": "name-nested",
+      "names": [
+        "drivers"
+      ],
+      "paths": [],
+      "candidate": "lib/drivers/a.c",
+      "kind": "file",
+      "excluded": true
+    },
+    {
+      "id": "name-directory-entry",
+      "names": [
+        "drivers"
+      ],
+      "paths": [],
+      "candidate": "lib/drivers",
+      "kind": "directory",
+      "excluded": true
+    },
+    {
+      "id": "name-same-file",
+      "names": [
+        "drivers"
+      ],
+      "paths": [],
+      "candidate": "src/drivers",
+      "kind": "file",
+      "excluded": false
+    },
+    {
+      "id": "prefix-not-name",
+      "names": [
+        "drivers"
+      ],
+      "paths": [],
+      "candidate": "drivers_extra/a.c",
+      "kind": "file",
+      "excluded": false
+    },
+    {
+      "id": "name-case-sensitive",
+      "names": [
+        "drivers"
+      ],
+      "paths": [],
+      "candidate": "Drivers/a.c",
+      "kind": "file",
+      "excluded": false
+    },
+    {
+      "id": "exact-root",
+      "names": [],
+      "paths": [
+        "drivers"
+      ],
+      "candidate": "drivers/a.c",
+      "kind": "file",
+      "excluded": true
+    },
+    {
+      "id": "exact-nested-kept",
+      "names": [],
+      "paths": [
+        "drivers"
+      ],
+      "candidate": "lib/drivers/a.c",
+      "kind": "file",
+      "excluded": false
+    },
+    {
+      "id": "wrapper-kept",
+      "names": [],
+      "paths": [
+        "drivers"
+      ],
+      "candidate": "dpdk/drivers/a.c",
+      "kind": "file",
+      "excluded": false
+    },
+    {
+      "id": "wrapper-explicit",
+      "names": [],
+      "paths": [
+        "dpdk/drivers"
+      ],
+      "candidate": "dpdk/drivers/a.c",
+      "kind": "file",
+      "excluded": true
+    },
+    {
+      "id": "exact-file",
+      "names": [],
+      "paths": [
+        "src/generated.c"
+      ],
+      "candidate": "src/generated.c",
+      "kind": "file",
+      "excluded": true
+    },
+    {
+      "id": "normalized-build",
+      "names": [],
+      "paths": [
+        " ./drivers// "
+      ],
+      "normalizedPaths": [
+        "drivers"
+      ],
+      "candidate": "drivers/CMakeLists.txt",
+      "kind": "file",
+      "excluded": true
+    },
+    {
+      "id": "backslash",
+      "names": [],
+      "paths": [
+        "vendor\\simd"
+      ],
+      "normalizedPaths": [
+        "vendor/simd"
+      ],
+      "candidate": "vendor/simd/a.h",
+      "kind": "file",
+      "excluded": true
+    },
+    {
+      "id": "dedupe-sort",
+      "names": [
+        "drivers",
+        "doc",
+        "drivers"
+      ],
+      "paths": [
+        "./vendor/",
+        "vendor"
+      ],
+      "normalizedNames": [
+        "doc",
+        "drivers"
+      ],
+      "normalizedPaths": [
+        "vendor"
+      ],
+      "candidate": "vendor/a.c",
+      "kind": "file",
+      "excluded": true
+    },
+    {
+      "id": "glob",
+      "names": [],
+      "paths": [
+        "drivers/**"
+      ],
+      "invalid": true
+    },
+    {
+      "id": "traversal",
+      "names": [],
+      "paths": [
+        "src/../drivers"
+      ],
+      "invalid": true
+    },
+    {
+      "id": "absolute",
+      "names": [],
+      "paths": [
+        "/drivers"
+      ],
+      "invalid": true
+    },
+    {
+      "id": "unc",
+      "names": [],
+      "paths": [
+        "\\\\server\\share"
+      ],
+      "invalid": true
+    },
+    {
+      "id": "drive",
+      "names": [],
+      "paths": [
+        "C:\\drivers"
+      ],
+      "invalid": true
+    },
+    {
+      "id": "root",
+      "names": [],
+      "paths": [
+        "./"
+      ],
+      "invalid": true
+    },
+    {
+      "id": "empty-rule",
+      "names": [],
+      "paths": [
+        " "
+      ],
+      "invalid": true
+    },
+    {
+      "id": "csv-path",
+      "names": [],
+      "paths": [
+        "drivers,doc"
+      ],
+      "invalid": true
+    },
+    {
+      "id": "bad-name",
+      "names": [
+        "lib/drivers"
+      ],
+      "paths": [],
+      "invalid": true
+    },
+    {
+      "id": "control",
+      "names": [],
+      "paths": [
+        "drivers\nx"
+      ],
+      "invalid": true
+    }
+  ]
+}

@@ -33,12 +33,12 @@ def main(argv: list[str] | None = None) -> int:
     scan.add_argument("--language", default="c,cpp")
     scan.add_argument("--rules", required=True)
     scan.add_argument("--compile-commands")
-    scan.add_argument("--exclude", default=".git,build")
+    scan.add_argument("--exclude", default=".git,build", help="逗号分隔的任意层级目录名；空值关闭默认排除，大小写敏感，不支持 glob")
     scan.add_argument(
         "--exclude-path",
         action="append",
         default=[],
-        help="按项目根目录下的精确目录路径排除，可重复传入；例如 --exclude-path third_party/simd --exclude-path vendor/foo",
+        help="按项目根目录下的精确文件或目录子树排除，进入目录前剪枝，可重复传入；例如 --exclude-path third_party/simd --exclude-path vendor/foo",
     )
     scan.add_argument("--output", required=True)
     scan.add_argument("--format", default="json,html")

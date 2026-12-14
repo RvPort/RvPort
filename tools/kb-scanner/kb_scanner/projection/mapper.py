@@ -163,8 +163,13 @@ class CompatibilityMapper:
             findings.append(finding)
         findings.sort(key=lambda item: (item["file"], item["line"], item["column"] or 0, item["rule_id"], item["id"]))
         summary = _summary(findings, len(workspace.files))
+        if workspace.scan_scope is not None:
+            from ..exclusion import SCOPE_EXTENSION
+            summary["extensions"] = {SCOPE_EXTENSION: workspace.scan_scope}
         readiness = _readiness(assessments)
         if readiness is not None:
+            if workspace.scan_scope is not None and not workspace.files:
+                readiness["state"] = "unknown"
             summary["readiness"] = readiness
         payload = dict(zip(TOP_LEVEL_FIELDS, (
             "1.0",

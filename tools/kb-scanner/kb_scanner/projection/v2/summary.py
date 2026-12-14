@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ...exclusion import SCOPE_EXTENSION
 from ...core import AssessmentSnapshot, WorkspaceSnapshot
 from .models import Finding, Summary
 from ..candidates import counts, EXTENSION
@@ -15,6 +16,8 @@ class V2SummaryReducer:
         readiness = _readiness(assessments, findings, input_complete, self._family)
         status = "complete" if input_complete else "partial"
         reasons = () if input_complete else ("missing_input",)
+        if workspace.scan_scope is not None and not workspace.files:
+            readiness = "unknown"
         gaps = sum(
             bool((item.conclusion.extensions or {}).get("org.rvport.kb-scanner.classification", {}).get("portabilityGap"))
             for item in findings
@@ -23,7 +26,7 @@ class V2SummaryReducer:
             files=len(workspace.files), findings=len(findings), issues=selected['candidates'], hints=selected['hints'],
             blocking=selected['blocking'], portabilityGaps=gaps, inactiveOrGuarded=selected['excluded'],
             referenceSources=0, references=0, readiness=readiness, status=status, reasonCodes=reasons,
-            extensions={EXTENSION: selected},
+            extensions={EXTENSION: selected, **({SCOPE_EXTENSION: workspace.scan_scope} if workspace.scan_scope is not None else {})},
         )
 
 

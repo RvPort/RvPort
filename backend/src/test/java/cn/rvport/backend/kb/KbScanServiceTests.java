@@ -110,6 +110,36 @@ class KbScanServiceTests {
     private Path tempDir;
 
     @Test
+    void invalidExclusionAndScopeFailBeforeTaskAndRunWrites() throws Exception {
+        UUID project=UUID.randomUUID(),source=UUID.randomUUID(),actor=UUID.randomUUID();
+        when(sourceRepository.findActive(project)).thenReturn(Optional.of(sourceRevision(project,source,tempDir)));
+        Path rules=Files.createDirectories(tempDir.resolve("rules"));
+        Files.writeString(rules.resolve("fixture.json"),"{}");
+        var properties=new RvPortProperties(null,new RvPortProperties.KbScan(null,null,rules.toString(),
+                null,null,null,"c,cpp","x86","riscv64",null,null),null);
+        var service=service(properties);
+        for(String path:List.of("../bad","/drivers","C:/drivers","drivers/../src","drivers//src","drivers\nsecret")) {
+            assertThatThrownBy(()->service.create(project,new KbScanRequest(null,null,null,null,null,List.of(path)),
+                    actor,false,new MockHttpServletRequest())).isInstanceOfSatisfying(ApiException.class,ex->{
+                assertThat(ex.status()).isEqualTo(HttpStatus.BAD_REQUEST);
+                assertThat(ex.code()).isEqualTo("KB_SCAN_OPTIONS_INVALID");
+                assertThat(ex.details().get("messageEn")).isNotNull();
+                assertThat(ex.getMessage()).doesNotContain(path);
+            });
+        }
+        for(var request:List.of(new KbScanRequest(null,null,"unknown",null,null,null),
+                new KbScanRequest(null,null,null,null,new KbScanScope("PATHS",List.of()),null))) {
+            assertThatThrownBy(()->service.create(project,request,actor,false,new MockHttpServletRequest()))
+                    .isInstanceOfSatisfying(ApiException.class,ex->assertThat(ex.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+        }
+        org.mockito.Mockito.verifyNoInteractions(taskService,kbScanRepository,auditLogService);
+        org.mockito.Mockito.verify(sourcePlans,org.mockito.Mockito.never()).createKb(any(),any());
+        // 基线确认继续使用原解析器及其既有 SOURCE_REQUEST_INVALID 映射。
+        assertThatThrownBy(()->service.resolveOptions(new KbScanRequest(null,null,null,null,null,List.of("../bad"))))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("ANALYSIS_PATH_INVALID");
+    }
+
+    @Test
     void createsSourceScanWithoutSuccessfulBuildAndPinsRulesAndLanguageIdentity() throws Exception {
         UUID project = UUID.randomUUID();
         UUID source = UUID.randomUUID();

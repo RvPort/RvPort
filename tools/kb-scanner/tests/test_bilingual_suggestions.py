@@ -111,6 +111,13 @@ class BilingualCliComponentTests(unittest.TestCase):
                 Draft202012Validator(SCHEMA).validate(payload)
                 self.assertEqual([], reference_errors(payload))
                 expected = LEDGER["fixtures"][fixture]["2.0"]
+                # 新增范围扩展单独验证；原始发现、结论、知识标识及日志继续匹配旧摘要。
+                scope = payload["summary"]["extensions"].pop("org.rvport.kb-scanner.scan-scope")
+                self.assertEqual("kb-exclusion-v1", scope["version"])
+                self.assertFalse(scope["denominatorKnown"])
+                self.assertIsNone(scope["excludedDescendantFileCount"])
+                self.assertTrue(scope["limitation"])
+                self.assertTrue(scope["limitation_en"])
                 self.assertEqual(expected["after"], digest(payload))
                 self.assertEqual(expected["logSha256"], hashlib.sha256(artifacts["scan.log"]).hexdigest())
                 rendered = artifacts["scan-report.html"].decode("utf-8")
@@ -163,6 +170,8 @@ class BilingualCliComponentTests(unittest.TestCase):
                         if not extensions:
                             del finding["fact"]["extensions"]
                 # 当前开源快照单独冻结；旧账本保留用于追溯。
+                scope = report["summary"]["extensions"].pop("org.rvport.kb-scanner.scan-scope")
+                self.assertEqual("kb-exclusion-v1", scope["version"])
                 expected = CURRENT_BASELINE["fixtures"][fixture]["2.0"]["withoutCandidateUsageSha256"]
                 self.assertEqual(expected, digest(report))
 

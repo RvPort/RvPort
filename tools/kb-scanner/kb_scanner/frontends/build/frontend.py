@@ -8,6 +8,7 @@ Evidence，输出 FrontendSnapshot。
 from __future__ import annotations
 
 from pathlib import Path
+from ...exclusion import ExclusionPolicy, compilation_entry_allowed
 
 from ...core import (
     CompletionStatus,
@@ -116,7 +117,13 @@ class BuildFrontend:
                     if path.stat().st_size > self._max_bytes:
                         raise ValueError("input exceeds size budget")
                     source = self._reader(path)
-                    result = self._parse(source, relative, input_kind, context.target_arch)
+                    if input_kind is BuildInputKind.COMPILATION_DATABASE:
+                        policy = ExclusionPolicy(context.excludes, context.exclude_paths)
+                        authorized = frozenset(workspace.files)
+                        result = parse_machine_json(source, relative, input_kind.value, context.target_arch,
+                            include_entry=lambda entry: compilation_entry_allowed(entry, path, workspace.root, policy, authorized))
+                    else:
+                        result = self._parse(source, relative, input_kind, context.target_arch)
             except (OSError, UnicodeError, ValueError, TypeError) as exc:
                 diagnostic = _diagnostic(
                     "build-frontend.input-partial",

@@ -109,7 +109,14 @@ public class KbScanService {
         validateWorkingCopy(sourceRevision);
         KbScanContextService.Selection selection = scanContextService.resolve(projectId, sourceRevision.id());
 
-        var options=resolveOptions(request);
+        ResolvedOptions options;
+        try { options=resolveOptions(request); }
+        catch (IllegalArgumentException ex) {
+            // 身份校验仍由现有解析器负责；HTTP 入口不将坏输入泄漏为 500。
+            throw new ApiException(HttpStatus.BAD_REQUEST,"KB_SCAN_OPTIONS_INVALID",
+                    "扫描参数无效，请检查语言、扫描范围和根目录相对排除路径",
+                    Map.of("messageEn","Invalid scan options; check language, scan scope and root-relative exclusion paths"));
+        }
         var identity=options.identity();
         String language=String.join(",",identity.effectiveLanguages()),sourceArch=identity.effectiveSourceArch(),targetArch=identity.targetArch();
         String ruleVersion=options.ruleVersion();Map<String,Object> scanScope=options.scanScope();List<String> excludePaths=options.excludePaths();

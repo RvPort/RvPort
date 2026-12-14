@@ -35,5 +35,10 @@ class PerformanceCompatibilityTests(unittest.TestCase):
                                              timeout_seconds=60)
                 self.assertEqual(0, result.returncode, result)
                 payload = json.loads((out / "scan-result.json").read_text())
+                scope = payload["summary"]["extensions"].pop("org.rvport.kb-scanner.scan-scope")
+                self.assertEqual("kb-exclusion-v1", scope["version"])
+                self.assertIsNone(scope["excludedDescendantFileCount"])
+                if not payload["summary"]["extensions"]:
+                    del payload["summary"]["extensions"]
                 digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
                 self.assertEqual(expected[version], digest)

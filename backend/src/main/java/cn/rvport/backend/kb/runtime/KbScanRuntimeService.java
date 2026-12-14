@@ -163,6 +163,10 @@ public class KbScanRuntimeService {
                     safeList(input.excludePaths()), "runtime-inventory@1") : plan.identity();
             KbSourceInventory.Inventory inventory = plan != null || "PATHS".equals(inventoryIdentity.scanScope().get("mode"))
                     ? KbSourceInventory.inspect(sourceRoot, inventoryIdentity, 100_000) : null;
+            if (inventory != null) safeProcessLog(context, TaskLogType.STDOUT,
+                    "KB_SCAN_SCOPE enumeratedFiles=" + inventory.files().size()
+                    + " prunedDirectories=" + inventory.scanScope().get("prunedDirectoryCount")
+                    + " 排除后代与实际分析数未知 / Excluded descendants and analyzed counts are unknown.\n");
 
             toolRunId = context.publish(() -> toolRunRepository.create(
                     run.projectId(),

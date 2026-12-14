@@ -259,7 +259,8 @@
     ],
     "kb_scanner/frontends/build/adapters.py": [
       "tests.unit.build_selection.test_adapters",
-      "tests.unit.autoconf.test_project"
+      "tests.unit.autoconf.test_project",
+      "tests.unit.test_exclusion_scope"
     ],
     "kb_scanner/frontends/build/vocabulary.py": [
       "tests.unit.build_selection.test_vocabulary_safety"
@@ -286,11 +287,13 @@
     "kb_scanner/frontends/build/frontend.py": [
       "tests.unit.test_make_effect_frontend",
       "tests.unit.autoconf.test_project",
-      "tests.unit.build_selection.test_workspace_frontend"
+      "tests.unit.build_selection.test_workspace_frontend",
+      "tests.unit.test_exclusion_scope"
     ],
     "kb_scanner/frontends/build/workspace.py": [
       "tests.unit.autoconf.test_project",
-      "tests.unit.build_selection.test_workspace_frontend"
+      "tests.unit.build_selection.test_workspace_frontend",
+      "tests.unit.test_exclusion_scope"
     ],
     "kb_scanner/analyzers/autoconf_selection.py": [
       "tests.unit.autoconf.test_graph"
@@ -460,6 +463,36 @@
     ],
     "kb_scanner/analyzers/test_selection.py": [
       "tests.unit.classification_assessment.test_test_analysis"
+    ],
+    "kb_scanner/exclusion.py": [
+      "tests.unit.test_exclusion_scope"
+    ],
+    "kb_scanner/discovery.py": [
+      "tests.unit.test_exclusion_scope"
+    ],
+    "kb_scanner/frontends/cpp/workspace.py": [
+      "tests.unit.test_exclusion_scope"
+    ],
+    "kb_scanner/adapters/cli.py": [
+      "tests.unit.test_exclusion_scope"
+    ],
+    "kb_scanner/frontends/cpp/compilation_database.py": [
+      "tests.unit.test_exclusion_scope"
+    ],
+    "kb_scanner/projection/mapper.py": [
+      "tests.unit.test_exclusion_scope"
+    ],
+    "kb_scanner/projection/v2/summary.py": [
+      "tests.unit.test_exclusion_scope"
+    ],
+    "kb_scanner/core/results.py": [
+      "tests.unit.test_exclusion_scope"
+    ],
+    "kb_scanner/cpp_frontend.py": [
+      "tests.unit.test_exclusion_scope"
+    ],
+    "tools/test_exclusion_scale.py": [
+      "tests.unit.test_exclusion_scale"
     ]
   },
   "boundaryPolicy": "Native C/C++, Make, retained Bash adapters, RPM shell and Autoconf syntax parsing use fakes in isolated unit runs. Real grammar and CLI scans run separately as components; no project command is executed.",

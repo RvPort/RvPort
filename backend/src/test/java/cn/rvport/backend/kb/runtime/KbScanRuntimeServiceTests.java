@@ -193,6 +193,10 @@ class KbScanRuntimeServiceTests {
         assertThat(summary.getValue()).containsEntry("analysisComplete",true).containsEntry("resultAvailable",true)
                 .containsEntry("missingEvidence",List.of("COMPILE_DATABASE_UNAVAILABLE"));
         assertThat((Map<String,Object>)summary.getValue().get("coverage")).containsEntry("knownSourceFileCount",2);
+        verify(context).log(eq(TaskLogType.STDOUT), org.mockito.ArgumentMatchers.argThat(message ->
+                message.startsWith("KB_SCAN_SCOPE enumeratedFiles=2 prunedDirectories=0")
+                && message.contains("未知") && message.contains("unknown")
+                && !message.contains(sourceRoot.toString()) && message.length() < 256));
         verify(buildValidationRepository,never()).findById(any());
         verify(storedArtifactService,never()).download(any());
     }

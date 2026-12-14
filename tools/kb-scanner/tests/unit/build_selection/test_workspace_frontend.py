@@ -15,7 +15,7 @@ class _Collector:
     def __init__(self, result: StageResult[WorkspaceSnapshot]) -> None:
         self.result = result
 
-    def collect(self, *_: object) -> StageResult[WorkspaceSnapshot]:
+    def collect(self, *_: object, **kwargs: object) -> StageResult[WorkspaceSnapshot]:
         return self.result
 
 
@@ -52,8 +52,8 @@ class WorkspaceFrontendTests(unittest.TestCase):
     def test_workspace_discovery_and_build_path_failures_are_bounded(self) -> None:
         scan_context = context()
         cpp_snapshot = StageResult(WorkspaceSnapshot(scan_context.input_root, ()))
-        collector = ProjectWorkspaceCollector(_Collector(cpp_snapshot))
-        with patch.object(Path, "rglob", side_effect=OSError("discovery")):
+        collector = ProjectWorkspaceCollector()
+        with patch("kb_scanner.discovery.os.scandir", side_effect=OSError("discovery")):
             self.assertEqual(collector.collect(scan_context).status, CompletionStatus.FAILED)
         failed = StageResult(None, CompletionStatus.FAILED)
         self.assertEqual(ProjectWorkspaceCollector(_Collector(failed)).collect(scan_context).status, CompletionStatus.FAILED)
@@ -72,16 +72,16 @@ class WorkspaceFrontendTests(unittest.TestCase):
                 return original_resolve(path, *args, **kwargs)
 
             with patch.object(Path, "resolve", selective_resolve):
-                result = ProjectWorkspaceCollector(_Collector(local_cpp)).collect(local_context)
+                result = ProjectWorkspaceCollector().collect(local_context)
             self.assertEqual(result.status, CompletionStatus.PARTIAL)
-            self.assertTrue(any(item.code == "workspace.build-path-unreadable" for item in result.diagnostics))
+            self.assertTrue(any(item.code == "workspace.path-unreadable" for item in result.diagnostics))
 
             outside = root.parent / "outside.mk"
             outside.write_text("A=1", encoding="utf-8")
             (root / "linked.mk").symlink_to(outside)
-            result = ProjectWorkspaceCollector(_Collector(local_cpp)).collect(local_context)
+            result = ProjectWorkspaceCollector().collect(local_context)
             self.assertEqual(result.status, CompletionStatus.PARTIAL)
-            self.assertTrue(any(item.code == "workspace.build-path-escape" for item in result.diagnostics))
+            self.assertTrue(any(item.code == "workspace.path-escape" for item in result.diagnostics))
 
     def test_build_frontend_routes_all_inputs_and_retains_partial_diagnostics(self) -> None:
         workspace = ProjectWorkspaceCollector().collect(context()).value

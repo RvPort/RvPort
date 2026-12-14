@@ -76,6 +76,7 @@ class WorkspaceSnapshot:
 
     root: Path
     files: tuple[str, ...]
+    scan_scope: dict | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "root", self.root.resolve())
