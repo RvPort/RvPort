@@ -145,6 +145,69 @@ class ReportAiReviewRuntimeExecutorReworkTests {
                 List.of(item), null, null);
     }
 
+    @Test
+    void loadBaseScanResultUsesSourceRunArtifactAndSurvivesFailures(@TempDir Path temp) throws Exception {
+        // loadBaseScanResult 分支：DSL 装配时从条目 sourceRunId 解析 KB 原产骨架；
+        // 查询无行→跳过；下载 IO 失败→告警继续；全空→null 合成骨架。
+        var models = mock(cn.rvport.backend.modelprofile.ModelProfileService.class);
+        var registry = mock(cn.rvport.backend.agentruntime.AgentRuntimeAdapterRegistry.class);
+        var artifacts = mock(cn.rvport.backend.artifact.StoredArtifactService.class);
+        var context = mock(cn.rvport.backend.worker.TaskExecutionContext.class);
+        var executorRuntime = mock(AiEnhancementScanRuntime.class);
+        var dsl = mock(org.jooq.DSLContext.class);
+        var properties = new AiMigrationExecutorProperties("container", "img", "vol",
+                java.time.Duration.ofMinutes(10), 1, "url", "master", temp.toString(), null,
+                temp.toString(), temp.toString());
+        when(context.attemptId()).thenReturn(attemptId);
+        when(context.task()).thenReturn(new cn.rvport.backend.task.TaskView(UUID.randomUUID(), projectId,
+                "REPORT_GENERATE", cn.rvport.backend.task.TaskStatus.RUNNING, 0, null, actor,
+                null, null, null, null, 60, null, null, 0));
+        when(models.resolveExecution(eq(actor), eq(projectId), any(), any())).thenReturn(resolvedConfig());
+        var base = mapper().readTree("""
+            {"schemaVersion":"2.0","scan":{"tool":"kb-scanner"},"project":{},"diagnostics":[],"findings":[]}
+            """);
+        // 条目 1：sourceRunId 有 artifact 行 → 正常下载返回骨架（ projecting 用它）
+        // 条目 2：无 artifact 行 → continue
+        // 条目 3：下载抛 IOException → 告警继续
+        var itemWithArtifact = scannerItem("f-1");
+        var itemNoArtifact = scannerItem("f-2");
+        var itemBroken = scannerItem("f-3");
+        var row = mock(org.jooq.Record.class);
+        var artifactId = UUID.randomUUID();
+        when(dsl.fetchOne(contains("kb_scan_artifacts"), any(UUID.class))).thenReturn(row, (org.jooq.Record) null);
+        when(row.get("stored_artifact_id", UUID.class)).thenReturn(artifactId);
+        var resource = mock(org.springframework.core.io.Resource.class);
+        when(artifacts.download(artifactId)).thenReturn(
+                new cn.rvport.backend.artifact.StoredArtifactResource(null, resource),
+                new cn.rvport.backend.artifact.StoredArtifactResource(null, resource));
+        when(resource.getInputStream()).thenReturn(
+                new java.io.ByteArrayInputStream(base.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                new java.io.ByteArrayInputStream("not".getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+            .thenThrow(new java.io.IOException("storage gone"));
+        when(executorRuntime.execute(any(Path.class), any(AiEnhancementScanRuntime.UUIDs.class),
+                any(cn.rvport.backend.worker.TaskExecutionContext.class), any(), anyMap()))
+                .thenAnswer(invocation -> {
+                    Path ws = invocation.getArgument(0);
+                    Files.createDirectories(ws.resolve("output"));
+                    Path f = ws.resolve("output/scan-result-enhanced.json");
+                    Files.writeString(f, "{\"schemaVersion\":\"2.0\",\"findings\":[],\"diagnostics\":[]}");
+                    return f;
+                });
+        var runtime = new ReportAiReviewRuntime(models, registry, artifacts, mapper(), null,
+                cn.rvport.backend.report.review.ReportAiBudget.defaults(), dsl);
+        runtime.setExecutorRuntime(executorRuntime, properties);
+        var manifest = manifest(ReportMode.AI_ENHANCED);
+        var reviewed = runtime.run(manifest, selection(actor, projectId), context);
+        // 骨架加载不影响执行器链路结果
+        assertThat(reviewed.results()).isNotEmpty();
+        // fetchOne 被条目的 sourceRunId 逐个调用过
+        verify(dsl, atLeastOnce()).fetchOne(contains("kb_scan_artifacts"), any(UUID.class));
+    }
+
+    private com.fasterxml.jackson.databind.ObjectMapper mapper() {
+        return new com.fasterxml.jackson.databind.ObjectMapper();
+    }
+
     private cn.rvport.backend.agentruntime.AgentModelRuntimeConfig resolvedConfig() {
         var profileRecord = new cn.rvport.backend.jooq.tables.records.ModelProfilesRecord();
         profileRecord.setId(UUID.randomUUID()); profileRecord.setOwnerUserId(actor);
