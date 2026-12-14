@@ -36,6 +36,8 @@ public class SourceFetchRuntimeService {
 
     private static final String TOOL_NAME = "rvport-git-sync";
     private static final String TOOL_VERSION = "1";
+    @org.springframework.beans.factory.annotation.Value("${rvport.source.submodules.total-timeout-seconds:300}")
+    private int totalTimeoutSeconds=300;
 
     private final SourceRepository sourceRepository;
     private final ProjectRepository projectRepository;
@@ -46,6 +48,8 @@ public class SourceFetchRuntimeService {
     private final OptimizationCycleService optimizationCycleService;
     private final TaskEventService taskEventService;
     private final cn.rvport.backend.source.baseline.SourceImportService imports;
+    private final cn.rvport.backend.source.submodule.GitOriginRepository origins;
+    private final cn.rvport.backend.source.submodule.GitSubmoduleResolver submodules;
 
     public SourceFetchRuntimeService(
             SourceRepository sourceRepository,
@@ -56,7 +60,9 @@ public class SourceFetchRuntimeService {
             RvPortProperties properties,
             OptimizationCycleService optimizationCycleService,
             TaskEventService taskEventService,
-            cn.rvport.backend.source.baseline.SourceImportService imports
+            cn.rvport.backend.source.baseline.SourceImportService imports,
+            cn.rvport.backend.source.submodule.GitOriginRepository origins,
+            cn.rvport.backend.source.submodule.GitSubmoduleResolver submodules
     ) {
         this.sourceRepository = sourceRepository;
         this.projectRepository = projectRepository;
@@ -67,6 +73,7 @@ public class SourceFetchRuntimeService {
         this.optimizationCycleService = optimizationCycleService;
         this.taskEventService = taskEventService;
         this.imports=imports;
+        this.origins=origins;this.submodules=submodules;
     }
 
     public SourceRevisionView sync(SourceGitSyncInput input, TaskExecutionContext context) {
@@ -83,6 +90,7 @@ public class SourceFetchRuntimeService {
         Path tempDir = projectRoot.resolve(".tmp-" + revisionId).normalize();
         Path finalDir = projectRoot.resolve(revisionId.toString()).normalize();
         CredentialService.GitRuntimeCredential credential = null;
+        cn.rvport.backend.source.submodule.GitImportBudget budget = null;
         try {
             context.progress(10, "开始 Git 源码同步");
             context.publish(() -> { requireGitSourceInput(input); return null; });
@@ -90,24 +98,44 @@ public class SourceFetchRuntimeService {
             deleteRecursively(tempDir);
             Files.createDirectories(projectRoot);
             credential = input.credentialId() == null ? null : credentialService.gitRuntimeCredential(input.credentialId(), input.projectId());
-            GitSyncResult result = gitClientAdapter.sync(new GitSyncCommand(
+            String url;
+            try { url=cn.rvport.backend.source.submodule.SubmoduleUrl.normalize(input.gitUrl()); }
+            catch(IllegalArgumentException invalid) {throw new cn.rvport.backend.source.submodule.SubmoduleFailure("SOURCE_SUBMODULE_INPUT_REJECTED","MAIN_FETCH","",null,"UNSAFE_INPUT",false);}
+            String pinned = origins.pinned(input.projectId(), context.task().id(), input.sourceImportId(), url);
+            java.time.Instant deadline = deadline(context.task(),java.time.Instant.now(),totalTimeoutSeconds);
+            budget = submodules.budget(tempDir, deadline, context);
+            var activeBudget = budget;
+            GitSyncCommand command = new GitSyncCommand(
                     input.gitUrl(),
-                    blankToNull(input.gitBranch()),
-                    blankToNull(input.gitCommit()),
+                    pinned == null ? blankToNull(input.gitBranch()) : null,
+                    pinned == null ? blankToNull(input.gitCommit()) : pinned,
                     tempDir,
                     credential,
-                    Duration.ofMinutes(5),
-                    process -> context.registerLocalProcess(process, Duration.ofSeconds(5))
-            ));
+                    Duration.ofSeconds(Math.max(1,totalTimeoutSeconds)),
+                    process -> activeBudget.register(process), true
+            );
+            GitSyncResult result;
+            try {result=gitClientAdapter.sync(command);}
+            catch(GitRuntimeException failed) {
+                budget.check();
+                throw new cn.rvport.backend.source.submodule.SubmoduleFailure("SOURCE_SUBMODULE_FETCH_FAILED","MAIN_FETCH","",pinned,"PROCESS_FAILED",false);
+            }
+            budget.check();
             context.throwIfCancellationRequested();
             writeLogs(context, result);
             if (result.exitCode() != 0) {
-                fail(toolRunId, input.sourceImportId(), result.exitCode(), "Git 同步失败", result, credential, context);
+                throw cn.rvport.backend.source.submodule.GitSubmoduleResolver.fetchFailure(result,"MAIN_FETCH","",pinned);
             }
+            context.publish(() -> origins.pin(input.projectId(), context.task().id(), input.sourceImportId(), url, result.actualCommit()));
+            var originCommand = new GitSyncCommand(command.gitUrl(), blankToNull(input.gitBranch()), blankToNull(input.gitCommit()),
+                    tempDir, command.credential(), command.timeout(), command.processRegistrar(), true);
+            var expanded = submodules.resolve(originCommand, result.actualCommit(), input.sourceImportId(),
+                    imports.usesExpandedOrigin(input.projectId()), deadline, context);
+            budget.check();
             moveWorktree(tempDir, finalDir);
             context.throwIfCancellationRequested();
             var origin=new SourceRevisionView(revisionId,input.projectId(),cn.rvport.backend.source.SourceRevisionType.GIT,input.versionLabel(),input.gitUrl(),
-                    input.gitUrl(),input.gitBranch(),result.actualCommit(),null,finalDir.toString(),input.versionNote(),false,context.task().createdBy(),OffsetDateTime.now());
+                    input.gitUrl(),input.gitBranch(),expanded.commit(),null,finalDir.toString(),input.versionNote(),false,context.task().createdBy(),OffsetDateTime.now(),expanded.origin());
             SourceRevisionView revision=imports.publish(origin,input.sourceImportId(),
                     new cn.rvport.backend.source.baseline.SourceImportService.Expected(input.expectedHeadCommit(),input.expectedWorkspaceVersion()),context);
             context.publish(()->{toolRunRepository.finish(toolRunId,TaskStatus.SUCCEEDED,result.exitCode(),successSummary(input,revision,result));return null;});
@@ -115,15 +143,25 @@ public class SourceFetchRuntimeService {
             return revision;
         } catch (TaskAttemptLostException ex) {
             deleteRecursively(tempDir);
-            // A published revision may already refer to finalDir; never delete it on late failure.
+            // 已发布目录在 managed/revisions 下，由发布操作负责恢复。
+            throw ex;
+        } catch (cn.rvport.backend.worker.TaskCancelledException ex) {
+            // 取消由 Worker 结束任务并清除中断标志；不能在中断线程上写数据库或降级为普通获取失败。
             throw ex;
         } catch (TaskExecutionException ex) {
             deleteRecursively(tempDir);
+            if (ex instanceof cn.rvport.backend.source.submodule.SubmoduleFailure failure) {
+                context.publish(() -> { sourceRepository.failImport(input.sourceImportId(), failure.safeMessage());
+                    toolRunRepository.finish(toolRunId, TaskStatus.FAILED, (Integer)failure.details().get("exitCode"), failure.details()); return null; });
+                context.log(TaskLogType.STDERR, cn.rvport.backend.source.submodule.GitDiagnosticJson.encode(failure.details()));
+            }
             throw ex;
         } catch (cn.rvport.backend.common.error.ApiException ex) {
             deleteRecursively(tempDir);
+            var details=new LinkedHashMap<String,Object>(ex.details());details.put("reasonCode",ex.code());
+            details.put("phase","SOURCE_OBJECT_UNSUPPORTED".equals(ex.code())?"FLATTEN":"PUBLISH");details.put("retryable",false);
             context.publish(()->{sourceRepository.failImport(input.sourceImportId(),ex.getMessage());
-                toolRunRepository.finish(toolRunId,TaskStatus.FAILED,null,Map.of("reasonCode",ex.code()));return null;});
+                toolRunRepository.finish(toolRunId,TaskStatus.FAILED,null,details);return null;});
             throw ex;
         } catch (Exception ex) {
             deleteRecursively(tempDir);
@@ -133,6 +171,11 @@ public class SourceFetchRuntimeService {
                 return null;
             });
             throw new TaskExecutionException(TaskErrorCode.HANDLER_FAILED, "Git 同步失败", ex);
+        } finally {
+            if(budget!=null)budget.close();
+            // 发布得到的是 managed/revisions 下的新快照，获取副本永不作为正式源码目录。
+            deleteRecursively(tempDir);
+            deleteRecursively(finalDir);
         }
     }
 
@@ -173,27 +216,6 @@ public class SourceFetchRuntimeService {
         if (result.stderr() != null && !result.stderr().isBlank()) {
             context.log(TaskLogType.STDERR, result.stderr());
         }
-    }
-
-    private void fail(
-            UUID toolRunId,
-            UUID sourceImportId,
-            int exitCode,
-            String message,
-            GitSyncResult result,
-            CredentialService.GitRuntimeCredential credential,
-            TaskExecutionContext context
-    ) {
-        context.publish(() -> {
-        sourceRepository.failImport(sourceImportId, message);
-        toolRunRepository.finish(toolRunId, TaskStatus.FAILED, exitCode, Map.of(
-                "error", message,
-                "durationMs", result.duration().toMillis(),
-                "hasCredential", credential != null
-        ));
-        return null;
-        });
-        throw new TaskExecutionException(TaskErrorCode.HANDLER_FAILED, message, null);
     }
 
     private Map<String, Object> successSummary(SourceGitSyncInput input, SourceRevisionView revision, GitSyncResult result) {
@@ -242,5 +264,14 @@ public class SourceFetchRuntimeService {
 
     private String blankToNull(String value) {
         return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    static java.time.Instant deadline(cn.rvport.backend.task.TaskView task,java.time.Instant now,int seconds) {
+        var limit=now.plusSeconds(Math.max(1,seconds));
+        if(task.startedAt()!=null && task.timeoutSeconds()!=null && task.timeoutSeconds()>0) {
+            var taskLimit=task.startedAt().toInstant().plusSeconds(task.timeoutSeconds());
+            if(taskLimit.isBefore(limit))return taskLimit;
+        }
+        return limit;
     }
 }

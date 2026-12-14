@@ -12,6 +12,11 @@ public record GitSyncCommand(
         Path worktreeDir,
         CredentialService.GitRuntimeCredential credential,
         Duration timeout,
-        Consumer<Process> processRegistrar
+        Consumer<Process> processRegistrar,
+        boolean objectsOnly
 ) {
+    public GitSyncCommand(String url, String branch, String commit, Path directory,
+            CredentialService.GitRuntimeCredential credential, Duration timeout, Consumer<Process> registrar) {
+        this(url, branch, commit, directory, credential, timeout, registrar, false);
+    }
 }

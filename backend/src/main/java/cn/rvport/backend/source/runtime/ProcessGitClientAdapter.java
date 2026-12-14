@@ -44,14 +44,24 @@ public class ProcessGitClientAdapter implements GitClientAdapter {
             List<String> stdout = new ArrayList<>();
             List<String> stderr = new ArrayList<>();
             int exitCode = runClone(command, askPassScript, stdout, stderr);
-            if (exitCode == 0 && command.gitCommit() != null && !command.gitCommit().isBlank()) {
+            if (exitCode == 0 && !command.objectsOnly() && command.gitCommit() != null && !command.gitCommit().isBlank()) {
                 exitCode = run(List.of("git", "-C", command.worktreeDir().toString(), "checkout", "--detach", command.gitCommit()),
                         command, askPassScript, stdout, stderr);
             }
             String actualCommit = "";
             if (exitCode == 0) {
-                ProcessResult revParse = runProcess(List.of("git", "-C", command.worktreeDir().toString(), "rev-parse", "HEAD"),
+                String revision = command.objectsOnly() && command.gitCommit() != null ? command.gitCommit() : "HEAD";
+                if (revision.startsWith("-")) throw new GitRuntimeException("Git 提交参数无效", null);
+                ProcessResult revParse = runProcess(command.objectsOnly()
+                        ? List.of("git", "-C", command.worktreeDir().toString(), "rev-parse", "--verify", revision + "^{commit}")
+                        : List.of("git", "-C", command.worktreeDir().toString(), "rev-parse", "HEAD"),
                         command, askPassScript);
+                // 对象不在公开分支历史内时，只按锁定 SHA 获取，不回退到分支 HEAD。
+                if (revParse.exitCode()!=0 && command.objectsOnly() && revision.matches("[0-9a-f]{40}([0-9a-f]{24})?")) {
+                    int fetch=run(List.of("git","-C",command.worktreeDir().toString(),"fetch","--no-tags","--no-write-fetch-head","--",command.gitUrl(),revision),
+                            command,askPassScript,stdout,stderr);
+                    if(fetch==0)revParse=runProcess(List.of("git","-C",command.worktreeDir().toString(),"rev-parse","--verify",revision+"^{commit}"),command,askPassScript);
+                }
                 stdout.add(revParse.stdout());
                 stderr.add(revParse.stderr());
                 exitCode = revParse.exitCode();
@@ -61,8 +71,8 @@ public class ProcessGitClientAdapter implements GitClientAdapter {
             }
             return new GitSyncResult(
                     exitCode,
-                    sanitize(String.join(System.lineSeparator(), stdout), command),
-                    sanitize(String.join(System.lineSeparator(), stderr), command),
+                    boundedJoin(List.of(sanitize(boundedJoin(stdout), command))),
+                    boundedJoin(List.of(sanitize(boundedJoin(stderr), command))),
                     actualCommit,
                     Duration.between(startedAt, Instant.now())
             );
@@ -74,15 +84,28 @@ public class ProcessGitClientAdapter implements GitClientAdapter {
         }
     }
 
+    private String boundedJoin(List<String> parts) {
+        String joined=String.join(System.lineSeparator(),parts);
+        String marker="\n[output truncated]";
+        String content=joined.endsWith(marker)?joined.substring(0,joined.length()-marker.length()):joined;
+        byte[] bytes=content.getBytes(StandardCharsets.UTF_8);
+        if(bytes.length<=65536)return joined;
+        int end=65536;
+        while(end>0 && (bytes[end]&0xc0)==0x80)end--;
+        return new String(bytes,0,end,StandardCharsets.UTF_8)+marker;
+    }
+
     private int runClone(GitSyncCommand command, Path askPassScript, List<String> stdout, List<String> stderr) {
         List<String> args = new ArrayList<>();
         args.add("git");
         args.add("clone");
         args.add("--no-tags");
+        if (command.objectsOnly()) args.add("--no-checkout");
         if (command.gitBranch() != null && !command.gitBranch().isBlank()) {
             args.add("--branch");
             args.add(command.gitBranch());
         }
+        if (command.gitUrl().startsWith("-")) throw new GitRuntimeException("Git 地址参数无效", null);
         args.add(command.gitUrl());
         args.add(command.worktreeDir().toString());
         return run(args, command, askPassScript, stdout, stderr);
@@ -96,29 +119,51 @@ public class ProcessGitClientAdapter implements GitClientAdapter {
     }
 
     private ProcessResult runProcess(List<String> args, GitSyncCommand command, Path askPassScript) {
+        Process process = null;
+        var collectors=java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
         try {
-            Process process = processStarter.start(args, environment ->
+            process = processStarter.start(args, environment ->
                     prepareEnvironment(environment, command.credential(), askPassScript));
             if (command.processRegistrar() != null) {
                 command.processRegistrar().accept(process);
             }
-            CompletableFuture<String> stdoutFuture = CompletableFuture.supplyAsync(() -> readAll(process.getInputStream()));
-            CompletableFuture<String> stderrFuture = CompletableFuture.supplyAsync(() -> readAll(process.getErrorStream()));
+            Process running = process;
+            CompletableFuture<String> stdoutFuture = CompletableFuture.supplyAsync(() -> readAll(running.getInputStream()),collectors);
+            CompletableFuture<String> stderrFuture = CompletableFuture.supplyAsync(() -> readAll(running.getErrorStream()),collectors);
             boolean finished = process.waitFor(timeout(command).toMillis(), TimeUnit.MILLISECONDS);
             if (!finished) {
+                process.descendants().forEach(ProcessHandle::destroyForcibly);
                 process.destroyForcibly();
                 return new ProcessResult(124, stdoutFuture.join(), append(stderrFuture.join(), "Git 命令执行超时"));
             }
-            return new ProcessResult(process.exitValue(), stdoutFuture.join(), stderrFuture.join());
+            String stdout=stdoutFuture.join(),stderr=stderrFuture.join();
+            int code=stdout.contains("[output collection failed]") || stderr.contains("[output collection failed]") ? 125 : process.exitValue();
+            return new ProcessResult(code, stdout, stderr);
         } catch (IOException ex) {
             throw new GitRuntimeException("Git 命令启动失败", ex);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new GitRuntimeException("Git 命令被中断", ex);
+        } finally {
+            if (process != null && process.isAlive()) {
+                process.descendants().forEach(ProcessHandle::destroyForcibly);
+                process.destroyForcibly();
+            }
+            collectors.shutdownNow();
         }
     }
 
     private void prepareEnvironment(Map<String, String> environment, CredentialService.GitRuntimeCredential credential, Path askPassScript) {
+        environment.keySet().removeIf(key -> key.startsWith("GIT_") || key.equals("SSH_ASKPASS") || key.startsWith("RVPORT_GIT_"));
+        environment.put("GIT_CONFIG_NOSYSTEM", "1");
+        environment.put("GIT_CONFIG_GLOBAL", "/dev/null");
+        String[][] settings = {{"core.hooksPath", "/dev/null"}, {"credential.helper", ""}, {"http.followRedirects", "false"},
+                {"protocol.allow", "never"}, {"protocol.http.allow", "always"}, {"protocol.https.allow", "always"},
+                {"protocol.ssh.allow", "always"}, {"core.attributesFile", "/dev/null"}, {"submodule.recurse", "false"}};
+        environment.put("GIT_CONFIG_COUNT", Integer.toString(settings.length));
+        for (int i = 0; i < settings.length; i++) {
+            environment.put("GIT_CONFIG_KEY_" + i, settings[i][0]); environment.put("GIT_CONFIG_VALUE_" + i, settings[i][1]);
+        }
         environment.put("GIT_TERMINAL_PROMPT", "0");
         if (credential == null) {
             return;
@@ -173,20 +218,35 @@ public class ProcessGitClientAdapter implements GitClientAdapter {
         CredentialService.GitRuntimeCredential credential = command.credential();
         if (credential != null && credential.secret() != null && !credential.secret().isBlank()) {
             sanitized = sanitized.replace(credential.secret(), "****");
+            // 有界采集恰好截断秘密时，尾部的秘密前缀也不得落盘。
+            int marker = sanitized.indexOf("\n[output truncated]");
+            if (marker >= 0) {
+                String head = sanitized.substring(0, marker), secret = credential.secret();
+                for (int length = Math.min(head.length(), secret.length() - 1); length > 0; length--) {
+                    if (head.endsWith(secret.substring(0, length))) { sanitized = head.substring(0, head.length() - length) + "****\n[output truncated]"; break; }
+                }
+            }
         }
         if (command.worktreeDir() != null) {
             sanitized = sanitized
                     .replace(command.worktreeDir().toString(), "<worktree>")
                     .replace(command.worktreeDir().toAbsolutePath().normalize().toString(), "<worktree>");
         }
-        return sanitized;
+        return sanitized.replaceAll("(?i)(https?://)[^\\s/@]+@", "$1<redacted>@")
+                .replaceAll("(?i)(authorization[=:]\\s*)[^\\r\\n]+", "$1<redacted>")
+                .replaceAll("(?i)([?&](?:token|access_token|password|secret)=)[^&\\s]+", "$1<redacted>");
     }
 
     private String readAll(InputStream inputStream) {
-        try (inputStream) {
-            return new String(inputStream.readAllBytes(), StandardCharsets.UTF_8);
+        try (inputStream; var output = new java.io.ByteArrayOutputStream()) {
+            byte[] buffer = new byte[8192]; int count; boolean truncated = false;
+            while ((count = inputStream.read(buffer)) != -1) {
+                int keep = Math.min(count, 65536 - output.size());
+                output.write(buffer, 0, keep); truncated |= keep < count;
+            }
+            return output.toString(StandardCharsets.UTF_8) + (truncated ? "\n[output truncated]" : "");
         } catch (IOException ex) {
-            return "";
+            return "[output collection failed]";
         }
     }
 

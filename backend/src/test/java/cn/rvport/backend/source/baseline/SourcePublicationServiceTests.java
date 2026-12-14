@@ -72,6 +72,20 @@ class SourcePublicationServiceTests {
         assertThat(publish("hash")).isEqualTo(result);verifyNoInteractions(git,sources);
         assertThatThrownBy(()->publish("other")).isInstanceOf(cn.rvport.backend.common.error.ApiException.class);
     }
+    @Test void expandedImportRebasesOntoManagedHeadAndRepairKeepsOriginalSourceFacts()throws Exception {
+        UUID id=UUID.randomUUID();
+        var fact=new cn.rvport.backend.source.submodule.GitOrigin(id,"flatten-v1","https://example.org/root","dev",a,a,tree,null,List.of());
+        var previous=new SourceRevisionView(base,project,SourceRevisionType.GIT,"v1","https://example.org/root","https://example.org/root","dev",a,null,"fixed",null,true,actor,null,fact);
+        when(sources.findById(base)).thenReturn(Optional.of(previous));
+        var imported=previous.withGitOrigin(new cn.rvport.backend.source.submodule.GitOrigin(id,"flatten-v1","https://example.org/root","dev",b,b,tree,null,List.of()));
+        expected=new SourceRepairSession(sessionId,project,actor,null,null,SourceRepairSession.Kind.IMPORT,a,2,1,SourceRepairSession.Status.ACTIVE,OffsetDateTime.now().plusMinutes(15),"candidate");session.set(expected);
+        when(workspaces.commit(project,a)).thenReturn(Optional.of(new SourceWorkspaceRepository.Commit(a,null,tree,base,1,"IMPORT",actor,null,"初始","Initial")));
+        when(git.importExpanded(any(),any(),any(),eq(a),any(),eq(previous),eq(true))).thenReturn(new ManagedSourceGit.Prepared(b,tree,true));
+        var result=service.publish(expected,null,root.resolve("candidate"),id.toString(),"hash","导入","Import",imported);
+        assertThat(result).containsEntry("commit",b);verify(git,never()).importCommit(any(),any(),any(),any());
+        verify(sources).createManaged(any(),argThat(s->s.gitOrigin().importedManagedCommit().equals(b)),eq(b),any(),eq("导入"),eq(false),eq(actor));
+        verify(sources).completeImport(eq(id),any());
+    }
     @Test void unchangedTreeEndsSessionWithoutRevisionOrProjectCommit() throws Exception {
         when(git.prepare(any(),any(),eq(a),anyString())).thenReturn(new ManagedSourceGit.Prepared(a,tree,false));
         assertThat(publish("hash")).containsEntry("status","NO_CHANGES").containsEntry("commit",a);

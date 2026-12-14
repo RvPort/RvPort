@@ -19,6 +19,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class SourceImportService {
     public record Expected(String headCommit,Long workspaceVersion) { }
+    public boolean usesExpandedOrigin(UUID project) {
+        return workspaces.find(project).flatMap(w -> sources.findById(w.headRevisionId())).map(s -> s.gitOrigin()!=null).orElse(false);
+    }
     private final SourceWorkspaceRepository workspaces;
     private final SourceRepository sources;
     private final SourceOperationRepository receipts;
@@ -94,6 +97,7 @@ public class SourceImportService {
         Path root=Path.of(configured==null || configured.isBlank()?"./runtime/sources":configured).toAbsolutePath().normalize()
                 .resolve(origin.projectId().toString()).resolve("managed").resolve(UUID.randomUUID().toString());
         Path repository=root.resolve("repository.git"),fixed=root.resolve("revisions").resolve(id.toString());
+        try {
         git.initialize(repository);
         var prepared=origin.revisionType()==SourceRevisionType.GIT?git.importCommit(repository,Path.of(origin.workingCopyPath()),origin.gitCommit(),null)
                 :git.prepare(repository,Path.of(origin.workingCopyPath()),null,"Initial source baseline");
@@ -105,7 +109,7 @@ public class SourceImportService {
             var prior=receipts.replay(origin.projectId(),origin.createdBy(),"IMPORT",importId.toString(),importId.toString());
             if(prior!=null)return revision(origin.projectId(),UUID.fromString(prior.get("sourceRevisionId").toString()));
             if(workspaces.find(origin.projectId()).isPresent() || sources.findActive(origin.projectId()).isPresent())throw SourceWorkspace.conflict("SOURCE_INPUT_SUPERSEDED");
-            var created=sources.createManaged(id,origin,prepared.commit(),fixed.toString(),origin.versionNote(),true,origin.createdBy());
+            var created=sources.createManaged(id,origin.gitOrigin()==null?origin:origin.withGitOrigin(origin.gitOrigin().published(prepared.commit(),prepared.tree())),prepared.commit(),fixed.toString(),origin.versionNote(),true,origin.createdBy());
             var workspace=new SourceWorkspace(origin.projectId(),origin.revisionType().name(),prepared.commit(),prepared.commit(),prepared.commit(),id,id,
                     SourceWorkspace.State.READY,1,1,0,repository.toString());
             workspaces.initialize(workspace,prepared.tree(),origin.createdBy(),"初始源码基线","Initial source baseline");
@@ -115,6 +119,13 @@ public class SourceImportService {
             finishImport(origin.projectId(),origin.createdBy(),importId,created);
             return created;
         }));
+        } finally {
+            // 只有数据库明确未引用该候选才可删除；数据库不可读时保守保留供恢复。
+            try {
+                boolean registered=workspaces.find(origin.projectId()).map(w -> repository.toString().equals(w.repositoryPath())).orElse(false);
+                if(!registered)cn.rvport.backend.source.submodule.ImportFiles.discard(root);
+            } catch(RuntimeException unavailable) { /* 不因清理失败覆盖导入结果。 */ }
+        }
     }
     private SourceRevisionView complete(UUID project,UUID actor,UUID importId,UUID revision,TaskExecutionContext context) {
         return fenced(context,()->transaction.execute(status->{workspaces.lockProject(project);var created=revision(project,revision);

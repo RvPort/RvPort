@@ -15,8 +15,15 @@ public record SourceRevisionResponse(
         String versionNote,
         boolean active,
         UUID createdBy,
-        OffsetDateTime createdAt
+        OffsetDateTime createdAt,
+        cn.rvport.backend.source.submodule.GitOrigin gitOrigin
 ) {
+    public SourceRevisionResponse(UUID id, UUID projectId, SourceRevisionType revisionType, String versionLabel,
+            String sourceUri, String gitUrl, String gitBranch, String gitCommit, String versionNote,
+            boolean active, UUID createdBy, OffsetDateTime createdAt) {
+        this(id, projectId, revisionType, versionLabel, sourceUri, gitUrl, gitBranch, gitCommit,
+                versionNote, active, createdBy, createdAt, null);
+    }
     public static SourceRevisionResponse from(SourceRevisionView view) {
         if (view == null) {
             return null;
@@ -33,7 +40,8 @@ public record SourceRevisionResponse(
                 view.versionNote(),
                 view.active(),
                 view.createdBy(),
-                view.createdAt()
+                view.createdAt(),
+                view.gitOrigin()
         );
     }
 }

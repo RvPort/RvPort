@@ -17,6 +17,12 @@ import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
 
 class SourceRepositoryTests {
+    private org.jooq.Record withOrigin(JooqMockDatabase database, SourceRevisionsRecord source) {
+        var fields=new java.util.ArrayList<org.jooq.Field<?>>(java.util.List.of(SOURCE_REVISIONS.fields()));
+        fields.add(DSL.field("git_origin",org.jooq.JSONB.class));
+        Object[] values=java.util.Arrays.copyOf(source.intoArray(),fields.size());
+        return database.result(fields.toArray(org.jooq.Field<?>[]::new),values).getFirst();
+    }
     @Test void lateFailureDoesNotOverwriteSuccessfulImport() throws Exception {
         try(var database=new JooqMockDatabase()) {
             database.enqueueResult(database.result(SOURCE_IMPORTS.fields()));
@@ -50,7 +56,8 @@ class SourceRepositoryTests {
             SourceRepository repository = new SourceRepository(database.dsl());
             SourceRevisionsRecord git = revision(SourceRevisionType.GIT, true);
             database.enqueueResult(database.result(new Field<?>[]{DSL.count()}, new Object[]{1L}))
-                    .enqueueRecord(git).enqueueRecord(git).enqueueRecord(git).enqueueRecord(git);
+                    .enqueueRecord(withOrigin(database,git)).enqueueRecord(withOrigin(database,git))
+                    .enqueueRecord(withOrigin(database,git)).enqueueRecord(withOrigin(database,git));
 
             assertThat(repository.count(PROJECT_ID, SourceRevisionType.GIT, true)).isEqualTo(1);
             assertThat(repository.list(PROJECT_ID, SourceRevisionType.GIT, true, 2, 10)).hasSize(1);

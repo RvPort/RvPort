@@ -52,6 +52,20 @@ class SourceImportServiceTests {
         }
         verifyNoInteractions(git,publisher,leases);
     }
+    @Test void expandedOriginIsInheritedFromCurrentHeadAndInitialPublicationCarriesManifest()throws Exception {
+        var fact=new cn.rvport.backend.source.submodule.GitOrigin(importId,"flatten-v1","https://example.org/root","dev",A,A,C,null,List.of());
+        var imported=origin(SourceRevisionType.GIT).withGitOrigin(fact);
+        assertThat(service.usesExpandedOrigin(PROJECT)).isFalse();
+        when(workspaces.find(PROJECT)).thenReturn(Optional.of(workspace(SourceWorkspace.State.READY,false)));
+        when(sources.findById(any())).thenReturn(Optional.of(origin(SourceRevisionType.GIT)));
+        assertThat(service.usesExpandedOrigin(PROJECT)).isFalse();
+        when(sources.findById(any())).thenReturn(Optional.of(imported));assertThat(service.usesExpandedOrigin(PROJECT)).isTrue();
+        when(workspaces.find(PROJECT)).thenReturn(Optional.empty());
+        when(git.importCommit(any(),any(),eq(A),isNull())).thenReturn(new ManagedSourceGit.Prepared(A,C,true));
+        when(sources.createManaged(any(),any(),any(),any(),any(),eq(true),eq(actor))).thenAnswer(call->imported);
+        assertThat(service.publish(imported,importId,new SourceImportService.Expected(null,null),null).gitOrigin()).isEqualTo(fact);
+        verify(sources).createManaged(any(),argThat(s->fact.equals(s.gitOrigin())),eq(A),any(),any(),eq(true),eq(actor));
+    }
     @Test void firstArchiveOrGitImportCreatesFixedBaselineEvenWithoutActivateFlag() throws Exception {
         for(var type:SourceRevisionType.values()) {
             var origin=origin(type);var prepared=new ManagedSourceGit.Prepared(A,C,true);
