@@ -3,9 +3,9 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import { renderWithQueryClient } from '@/test/test-utils'
+import type { EnhancementSuggestion } from '@/types/project/assessment-review'
 
 import { EnhancementCard } from './EnhancementCard'
-import type { EnhancementSuggestion } from '@/types/project/assessment-review'
 
 const base: EnhancementSuggestion = {
   itemId: 'item-1',

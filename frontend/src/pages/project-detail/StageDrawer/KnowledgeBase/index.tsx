@@ -1,7 +1,13 @@
 import { lazy, Suspense, useCallback, useState } from 'react'
+import { useMutation } from '@tanstack/react-query'
 import { Form } from 'antd'
 
+import {
+  createEnhancementScan,
+  getEnhancementScan
+} from '@/api/project/enhancement-scan'
 import { WORKFLOW_DRAWER_WIDTHS } from '@/theme'
+import { generateUuid } from '@/utils/uuid'
 
 import { projectQueryKeys } from '../../queryKeys'
 import PreviousAnalysis from '../components/PreviousAnalysis'
@@ -11,13 +17,6 @@ import StageSurface from '../components/StageSurface'
 import StageViewLoading from '../components/StageViewLoading'
 import { isStageActive, presentPrerequisites } from '../stagePresentation'
 import type { StageDrawerProps } from '../types'
-import { useMutation } from '@tanstack/react-query'
-import { generateUuid } from '@/utils/uuid'
-
-import {
-  createEnhancementScan,
-  getEnhancementScan
-} from '@/api/project/enhancement-scan'
 import { KnowledgeBaseFooter, KnowledgeBaseTitle } from './components/drawer-chrome'
 import { ScanResults } from './components/ScanResults'
 import { initialScanConfig } from './types'
