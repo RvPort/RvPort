@@ -45,7 +45,6 @@ class ReportAiReviewRuntimeExecutorReworkTests {
     @Test
     void aiEnhancedRoutesThroughExecutorAndTranslates(@TempDir Path temp) throws Exception {
         var models = mock(cn.rvport.backend.modelprofile.ModelProfileService.class);
-        var registry = mock(cn.rvport.backend.agentruntime.AgentRuntimeAdapterRegistry.class);
         var artifacts = mock(cn.rvport.backend.artifact.StoredArtifactService.class);
         var context = mock(cn.rvport.backend.worker.TaskExecutionContext.class);
         var executorRuntime = mock(AiEnhancementScanRuntime.class);
@@ -72,7 +71,7 @@ class ReportAiReviewRuntimeExecutorReworkTests {
                 any(cn.rvport.backend.worker.TaskExecutionContext.class), any(), anyMap()))
                 .thenReturn(enhancedFile);
 
-        var runtime = new ReportAiReviewRuntime(models, registry, artifacts, new ObjectMapper());
+        var runtime = new ReportAiReviewRuntime(models, artifacts, new ObjectMapper());
         runtime.setExecutorRuntime(executorRuntime, properties);
 
         var manifest = manifest(ReportMode.AI_ENHANCED);
@@ -88,7 +87,6 @@ class ReportAiReviewRuntimeExecutorReworkTests {
     void hostWorkspacePrefixReplacedWhenHostRootDiffers(@TempDir Path temp) throws Exception {
         // hostWorkspace 分支：workspaceRoot ≠ workspaceHostRoot 时，传给执行器的路径已替换前缀
         var models = mock(cn.rvport.backend.modelprofile.ModelProfileService.class);
-        var registry = mock(cn.rvport.backend.agentruntime.AgentRuntimeAdapterRegistry.class);
         var artifacts = mock(cn.rvport.backend.artifact.StoredArtifactService.class);
         var context = mock(cn.rvport.backend.worker.TaskExecutionContext.class);
         var executorRuntime = mock(AiEnhancementScanRuntime.class);
@@ -109,7 +107,7 @@ class ReportAiReviewRuntimeExecutorReworkTests {
         when(executorRuntime.execute(workspaceCaptor.capture(), any(AiEnhancementScanRuntime.UUIDs.class),
                 any(cn.rvport.backend.worker.TaskExecutionContext.class), any(), anyMap()))
                 .thenAnswer(invocation -> enhancedFile);
-        var runtime = new ReportAiReviewRuntime(models, registry, artifacts, new ObjectMapper());
+        var runtime = new ReportAiReviewRuntime(models, artifacts, new ObjectMapper());
         runtime.setExecutorRuntime(executorRuntime, properties);
         runtime.run(manifest(ReportMode.AI_ENHANCED), selection(actor, projectId), context);
         // 报告链 workspace 直接建在 workspaceHostRoot（daemon 可见路径）下——单参入口不再需要
@@ -120,7 +118,6 @@ class ReportAiReviewRuntimeExecutorReworkTests {
     @Test
     void standardModeNeverTouchesExecutor(@TempDir Path temp) throws Exception {
         var models = mock(cn.rvport.backend.modelprofile.ModelProfileService.class);
-        var registry = mock(cn.rvport.backend.agentruntime.AgentRuntimeAdapterRegistry.class);
         var artifacts = mock(cn.rvport.backend.artifact.StoredArtifactService.class);
         var context = mock(cn.rvport.backend.worker.TaskExecutionContext.class);
         when(context.task()).thenReturn(new cn.rvport.backend.task.TaskView(UUID.randomUUID(), projectId,
@@ -130,7 +127,7 @@ class ReportAiReviewRuntimeExecutorReworkTests {
         var properties = new AiMigrationExecutorProperties("container", "img", "vol",
                 java.time.Duration.ofMinutes(10), 1, "url", "master", temp.toString(), null,
                 temp.toString(), temp.toString());
-        var runtime = new ReportAiReviewRuntime(models, registry, artifacts, new ObjectMapper());
+        var runtime = new ReportAiReviewRuntime(models, artifacts, new ObjectMapper());
         runtime.setExecutorRuntime(executorRuntime, properties);
         var manifest = manifest(ReportMode.STANDARD);
         var reviewed = runtime.run(manifest, null, context);
@@ -150,7 +147,6 @@ class ReportAiReviewRuntimeExecutorReworkTests {
         // loadBaseScanResult 分支：DSL 装配时从条目 sourceRunId 解析 KB 原产骨架；
         // 查询无行→跳过；下载 IO 失败→告警继续；全空→null 合成骨架。
         var models = mock(cn.rvport.backend.modelprofile.ModelProfileService.class);
-        var registry = mock(cn.rvport.backend.agentruntime.AgentRuntimeAdapterRegistry.class);
         var artifacts = mock(cn.rvport.backend.artifact.StoredArtifactService.class);
         var context = mock(cn.rvport.backend.worker.TaskExecutionContext.class);
         var executorRuntime = mock(AiEnhancementScanRuntime.class);
@@ -193,8 +189,7 @@ class ReportAiReviewRuntimeExecutorReworkTests {
                     Files.writeString(f, "{\"schemaVersion\":\"2.0\",\"findings\":[],\"diagnostics\":[]}");
                     return f;
                 });
-        var runtime = new ReportAiReviewRuntime(models, registry, artifacts, mapper(), null,
-                cn.rvport.backend.report.review.ReportAiBudget.defaults(), dsl);
+        var runtime = new ReportAiReviewRuntime(models, artifacts, mapper(), dsl);
         runtime.setExecutorRuntime(executorRuntime, properties);
         var manifest = manifest(ReportMode.AI_ENHANCED);
         var reviewed = runtime.run(manifest, selection(actor, projectId), context);
@@ -225,37 +220,27 @@ class ReportAiReviewRuntimeExecutorReworkTests {
     }
 
     @Test
-    void aiEnhancedFallsBackWhenExecutorNotAssembled(@TempDir Path temp) throws Exception {
-        // 未装配 executorRuntime → 回退旧沙箱链（走 resolveExecution/adapter 桩）
+    void aiEnhancedFailsFastWhenExecutorNotAssembled(@TempDir Path temp) throws Exception {
+        // 未装配 executorRuntime → 显式失败（沙箱批处理链已随执行器改道移除，无回退路径）
         var models = mock(cn.rvport.backend.modelprofile.ModelProfileService.class);
-        var registry = mock(cn.rvport.backend.agentruntime.AgentRuntimeAdapterRegistry.class);
         var artifacts = mock(cn.rvport.backend.artifact.StoredArtifactService.class);
         var context = mock(cn.rvport.backend.worker.TaskExecutionContext.class);
         when(context.attemptId()).thenReturn(attemptId);
         when(context.task()).thenReturn(new cn.rvport.backend.task.TaskView(UUID.randomUUID(), projectId,
                 "REPORT_GENERATE", cn.rvport.backend.task.TaskStatus.RUNNING, 0, null, actor,
                 null, null, null, null, 60, null, null, 0));
-        var profileRecord = new cn.rvport.backend.jooq.tables.records.ModelProfilesRecord();
-        profileRecord.setId(UUID.randomUUID()); profileRecord.setOwnerUserId(actor);
-        var runtimeRecord = new cn.rvport.backend.jooq.tables.records.AgentRuntimesRecord();
-        runtimeRecord.setId(UUID.randomUUID()); runtimeRecord.setAgentType("OPENCODE");
-        var resolved = resolvedConfig();
-        when(models.resolveExecution(eq(actor), eq(projectId), any(), any())).thenReturn(resolved);
-        var adapter = mock(cn.rvport.backend.agentruntime.AgentRuntimeAdapter.class);
-        when(registry.get("OPENCODE")).thenReturn(adapter);
-        var runtime = new ReportAiReviewRuntime(models, registry, artifacts, new ObjectMapper());
-        // 不 setExecutorRuntime —— 回退沙箱链
+        var runtime = new ReportAiReviewRuntime(models, artifacts, new ObjectMapper());
         var manifest = manifest(ReportMode.AI_ENHANCED);
         var selection = new cn.rvport.backend.modelprofile.ModelExecutionSelection(actor, UUID.randomUUID(), UUID.randomUUID());
         assertThatThrownBy(() -> runtime.run(manifest, selection, context))
-                .isInstanceOf(Exception.class); // 未装配执行器 → 回退沙箱链（覆盖 62 行分支）
+                .isInstanceOf(java.io.IOException.class)
+                .hasMessageContaining("REPORT_AI_EXECUTOR_UNAVAILABLE");
     }
 
     @Test
-    void aiEnhancedFallsBackWhenPropertiesMissing(@TempDir Path temp) throws Exception {
-        // 只装配 runtime 不装配 properties → 62 行的第二子分支 → 回退沙箱链
+    void aiEnhancedFailsFastWhenPropertiesMissing(@TempDir Path temp) throws Exception {
+        // 只装配 runtime 不装配 properties → 显式失败（无回退路径）
         var models = mock(cn.rvport.backend.modelprofile.ModelProfileService.class);
-        var registry = mock(cn.rvport.backend.agentruntime.AgentRuntimeAdapterRegistry.class);
         var artifacts = mock(cn.rvport.backend.artifact.StoredArtifactService.class);
         var context = mock(cn.rvport.backend.worker.TaskExecutionContext.class);
         when(context.attemptId()).thenReturn(attemptId);
@@ -263,7 +248,7 @@ class ReportAiReviewRuntimeExecutorReworkTests {
                 "REPORT_GENERATE", cn.rvport.backend.task.TaskStatus.RUNNING, 0, null, actor,
                 null, null, null, null, 60, null, null, 0));
         var executorRuntime = mock(AiEnhancementScanRuntime.class);
-        var runtime = new ReportAiReviewRuntime(models, registry, artifacts, new ObjectMapper());
+        var runtime = new ReportAiReviewRuntime(models, artifacts, new ObjectMapper());
         runtime.setExecutorRuntime(executorRuntime, null); // properties 为 null
         var manifest = manifest(ReportMode.AI_ENHANCED);
         var selection = new cn.rvport.backend.modelprofile.ModelExecutionSelection(actor, UUID.randomUUID(), UUID.randomUUID());

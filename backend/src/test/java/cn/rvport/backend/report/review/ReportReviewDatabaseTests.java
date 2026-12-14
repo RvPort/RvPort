@@ -87,20 +87,8 @@ class ReportReviewDatabaseTests {
                 assertThat(stored.path("diagnostics").path("exitCode").isNull()).isTrue();
                 var aiStored=mapper.readTree(db.fetchOne("select ai_summary::text from report_review_runs where report_id=?",report).get(0,String.class));
                 assertThat(aiStored.path("diagnostics")).isEqualTo(stored.path("diagnostics"));
-                var checkpoints=new ReportAiCheckpointRepository(db,mapper);
-                var reservation=checkpoints.reserve(task,failedAttempt,30,60);
-                checkpoints.settle(task,UUID.randomUUID(),reservation,5);
-                assertThat(checkpoints.remaining(task,60)).isEqualTo(30);
-                checkpoints.settle(task,failedAttempt,reservation,5);
-                checkpoints.settle(task,failedAttempt,reservation,1);
-                assertThat(checkpoints.remaining(task,60)).isEqualTo(55);
+                // 检查点仓库（沙箱批处理链）已随执行器改道移除——该表无新写入方，历史行为不再断言
                 var results=List.of(new AiReviewValidator.Result(items.getFirst().id(),AiReviewValidator.Verdict.INSUFFICIENT_EVIDENCE,"不足","Insufficient",null,null,List.of()));
-                String planDigest="a".repeat(64),configDigest="b".repeat(64),changedDigest="c".repeat(64);
-                checkpoints.save(task,planDigest,configDigest,0,results);
-                checkpoints.save(task,planDigest,configDigest,0,results);
-                assertThat(checkpoints.find(task,planDigest,configDigest,0)).contains(results);
-                assertThat(checkpoints.find(task,changedDigest,configDigest,0)).isEmpty();
-                assertThat(checkpoints.find(task,planDigest,changedDigest,0)).isEmpty();
                 assertThat(reviews.matchesExecution(report,actor,null)).isTrue();
                 assertThat(reviews.matchesExecution(report,UUID.randomUUID(),null)).isFalse();
                 assertThat(reviews.manifest(report).items().getFirst().id()).isEqualTo(items.getFirst().id());

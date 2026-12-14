@@ -119,7 +119,7 @@ class PersonalModelBoundaryTests {
     @Test void bothBusinessRuntimesRejectDamagedIdentityBeforeReadingOrExecutingConfiguration() {
         var modelService = mock(ModelProfileService.class);
         var registry = mock(AgentRuntimeAdapterRegistry.class);
-        var kb = new ReportAiReviewRuntime(modelService, registry, null, new ObjectMapper());
+        var kb = new ReportAiReviewRuntime(modelService, null, new ObjectMapper());
         var comparison = new TestComparisonAgentRuntime(modelService, registry, new ObjectMapper());
         UUID actor = UUID.randomUUID(), project = UUID.randomUUID();
         for (ModelExecutionSelection selection : Arrays.asList(null,
