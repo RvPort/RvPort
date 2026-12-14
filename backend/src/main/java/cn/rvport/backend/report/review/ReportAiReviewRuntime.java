@@ -243,16 +243,6 @@ public class ReportAiReviewRuntime {
     }
     private record BatchOutput(List<AiReviewValidator.Result> results,List<ReportEnhancementSuggestion> enhancements) { }
 
-    /** worker 容器内路径 → docker daemon 可见的宿主路径（前缀替换 workspaceRoot → workspaceHostRoot）。 */
-    private Path hostWorkspace(Path workspace) {
-        Path root = Path.of(executorProperties.workspaceRoot()).toAbsolutePath().normalize();
-        Path hostRoot = Path.of(executorProperties.workspaceHostRoot()).toAbsolutePath().normalize();
-        Path normalized = workspace.toAbsolutePath().normalize();
-        if (normalized.startsWith(root) && !hostRoot.equals(root)) {
-            return hostRoot.resolve(root.relativize(normalized));
-        }
-        return normalized;
-    }
     private BatchOutput runBatch(ReportAiWorkspace workspace,List<ReviewItemSnapshot> items,
             AgentModelRuntimeConfig config,Duration timeout,TaskExecutionContext context,java.util.concurrent.atomic.AtomicLong activeMillis) throws IOException,InterruptedException {
         context.throwIfCancellationRequested();
