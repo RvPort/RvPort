@@ -50,18 +50,17 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.springframework.stereotype.Service;
 
 @Service
 public class KbScanRuntimeService {
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(KbScanRuntimeService.class);
     @org.springframework.beans.factory.annotation.Autowired
     private cn.rvport.backend.source.baseline.SourceAnalysisFacts sourceFacts;
 
     private static final String TOOL_NAME = "kb-scanner";
     private static final String DEFAULT_SCHEMA_VERSION = "2.0";
-    private static final int LOG_LIMIT = 100_000;
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {
     };
 
@@ -123,6 +122,7 @@ public class KbScanRuntimeService {
                 .orElseThrow(() -> new TaskExecutionException(TaskErrorCode.HANDLER_FAILED, "源码版本不存在", null));
         UUID toolRunId = null;
         String phase = "PREPARE";
+        ProcessResult observedProcess = null;
         Path outputDir = outputDir(run);
         cn.rvport.backend.report.review.ReportSourceMaterializer.Materialized fixedSource = null;
         try {
@@ -155,7 +155,7 @@ public class KbScanRuntimeService {
             }
             Path sourceRoot = fixedSource == null ? sourceRoot(sourceRevision) : fixedSource.sourceRoot();
             if (!Files.isDirectory(sourceRoot)) {
-                fail(context, run.id(), null, phase, null, "源码工作副本不存在", null);
+                throw diagnosticFailure("KB_SCAN_INPUT_INVALID", phase, context, run, null, null, false);
             }
             var inventoryIdentity = plan == null ? cn.rvport.backend.analysis.AnalysisInputPlan.Identity.of(
                     defaultText(input.language(), defaultLanguage()), defaultText(input.sourceArch(), defaultSourceArch()),
@@ -193,17 +193,14 @@ public class KbScanRuntimeService {
             } finally {
                 deleteQuietly(compileCommands.path());
             }
-            ProcessResult process = sanitize(rawProcess, sourceRoot, outputDir);
-            context.log(TaskLogType.STDOUT, truncate(process.stdout(), LOG_LIMIT));
-            context.log(TaskLogType.STDERR, truncate(process.stderr(), LOG_LIMIT));
-            if (process.exitCode() != 0) {
-                var diagnostic = cn.rvport.backend.analysis.AnalysisFailureDiagnostics.kb(
-                        outputDir.resolve("scan-result.json"), process.exitCode(), memoryLimitMib());
-                diagnostic.put("phase", phase);
-                finishFailed(context, run.id(), toolRunId, TaskStatus.FAILED, diagnostic);
-                throw new TaskExecutionException(diagnostic.get("reasonCode").toString(), diagnostic.get("message").toString(), null);
-            }
+            ProcessResult process = rawProcess;
+            observedProcess = process;
+            safeProcessLog(context, TaskLogType.STDOUT, process.stdout());
+            safeProcessLog(context, TaskLogType.STDERR, process.stderr());
             context.throwIfCancellationRequested();
+            if (process.timedOut() || process.exitCode() == null || process.exitCode() != 0) {
+                throw diagnosticFailure(null, phase, context, run, toolRunId, process, false);
+            }
 
             phase = "IMPORT_RESULT";
             context.progress(75, "导入 KB 扫描结果");
@@ -211,23 +208,23 @@ public class KbScanRuntimeService {
             Path reportFile = outputDir.resolve("scan-report.html");
             Path logFile = outputDir.resolve("scan.log");
             if (!Files.exists(resultFile)) {
-                fail(context, run.id(), toolRunId, phase, process.exitCode(), "KB Scanner 未生成 scan-result.json", process);
+                throw diagnosticFailure("KB_SCAN_RESULT_MISSING", phase, context, run, toolRunId, process, false);
             }
             if (Files.size(resultFile) > maxOutputBytes()) {
-                fail(context, run.id(), toolRunId, phase, process.exitCode(), "KB Scanner JSON 输出超过限制", process);
+                throw diagnosticFailure("KB_SCAN_RESULT_TOO_LARGE", phase, context, run, toolRunId, process, false);
             }
-            KbScannerResult result = objectMapper.readValue(resultFile.toFile(), KbScannerResult.class);
-            if (!DEFAULT_SCHEMA_VERSION.equals(result.schemaVersion())) {
-                fail(context, run.id(), toolRunId, phase, process.exitCode(), "KB Scanner 结果版本不兼容", process);
+            KbScannerResult result;
+            try { result = objectMapper.readValue(resultFile.toFile(), KbScannerResult.class); }
+            catch (IOException | RuntimeException invalid) {
+                throw diagnosticFailure("KB_SCAN_RESULT_INVALID", phase, context, run, toolRunId, process, false);
+            }
+            if (result == null || !DEFAULT_SCHEMA_VERSION.equals(result.schemaVersion())) {
+                throw diagnosticFailure("KB_SCAN_RESULT_INVALID", phase, context, run, toolRunId, process, false);
             }
             sanitizeResultArtifact(sourceRoot, outputRoot(), resultFile);
             sanitizeTextArtifact(sourceRoot, outputRoot(), reportFile);
             sanitizeTextArtifact(sourceRoot, outputRoot(), logFile);
             List<KbFindingInput> findings = mapFindings(run, sourceRoot, result);
-            context.publish(() -> {
-                kbScanRepository.replaceFindings(run.id(), findings);
-                return null;
-            });
             Map<String, Object> summary = sanitizeMap(
                     safeSummary(result, findings.size(), compileCommands.summary()), sourceRoot, outputRoot());
             if (effectivePlan != null) summary.putAll(cn.rvport.backend.analysis.AnalysisEvidenceSummary.from(effectivePlan));
@@ -249,10 +246,12 @@ public class KbScanRuntimeService {
                 throw ex;
             } catch (Exception ex) {
                 summary.put("archiveCandidate", Map.of("registered", false, "warning", "ARCHIVE_CANDIDATE_REGISTRATION_FAILED"));
-                context.log(TaskLogType.STDERR, "KB 扫描结果已导入，但归档候选登记失败");
+                safeProcessLog(context, TaskLogType.STDERR, "KB 归档候选登记失败，继续发布扫描结果");
             }
+            phase = "PUBLISH";
             UUID completedToolId = toolRunId;
             context.publish(() -> {
+            kbScanRepository.replaceFindings(run.id(), findings);
             if(sourceFacts!=null)sourceFacts.record(context,run.sourceRevisionId(),summary);
             kbScanRepository.markSucceeded(run.id(), summary);
             toolRunRepository.finish(completedToolId, TaskStatus.SUCCEEDED, process.exitCode(), sanitizeMap(Map.of(
@@ -261,7 +260,12 @@ public class KbScanRuntimeService {
             ), sourceRoot, outputDir));
             return null;
             });
-            context.progress(95, "KB 扫描结果已导入");
+            // 已提交的成功结果不得因为辅助进度/日志失败而反转为导入失败。
+            try { context.progress(95, "KB 扫描结果已导入"); }
+            catch (cn.rvport.backend.worker.TaskAttemptLostException lost) { throw lost; }
+            catch (RuntimeException unavailable) {
+                LOG.warn("KB_SUCCESS_PROGRESS_UNAVAILABLE taskId={} attemptId={}", context.task().id(), context.attemptId());
+            }
         } catch (cn.rvport.backend.worker.TaskAttemptLostException ex) {
             throw ex;
         } catch (TaskCancelledException ex) {
@@ -270,8 +274,11 @@ public class KbScanRuntimeService {
         } catch (TaskExecutionException ex) {
             throw ex;
         } catch (Exception ex) {
-            finishFailed(context, run.id(), toolRunId, TaskStatus.FAILED, phaseSummary(phase, "KB 扫描失败"));
-            throw new TaskExecutionException(TaskErrorCode.HANDLER_FAILED, "KB 扫描失败", ex);
+            context.throwIfCancellationRequested();
+            String code = "SCAN".equals(phase) ? "KB_SCAN_START_FAILED" : ("IMPORT_RESULT".equals(phase) || "PUBLISH".equals(phase))
+                    ? "KB_SCAN_RESULT_IMPORT_FAILED" : "KB_SCAN_INPUT_INVALID";
+            throw diagnosticFailure(code, "SCAN".equals(phase) ? "START" : phase, context, run, toolRunId, observedProcess,
+                    ex instanceof org.springframework.dao.TransientDataAccessException);
         } finally {
             if (fixedSource != null) {
                 try { fixedSource.close(); } catch (IOException ignored) { /* 不改变已发布结果。 */ }
@@ -286,20 +293,35 @@ public class KbScanRuntimeService {
             throw new IOException("ANALYSIS_SCOPE_ARGUMENT_LIMIT_EXCEEDED");
         ProcessBuilder builder = new ProcessBuilder(command);
         builder.directory(scannerRoot().toFile());
-        // kb-scanner 进程级内存硬闸门：扫描器入口据此 setrlimit(RLIMIT_AS)，超限转
-        // FATAL 诊断而非换页抖动；也避免 OOM killer 连带 worker 容器（JVM）。
+        // 工具尝试应用地址空间限制；这不是 RSS 或容器 OOM 的保证。
         builder.environment().put("KB_SCANNER_MEMORY_LIMIT_MIB", String.valueOf(memoryLimitMib()));
+        builder.environment().put("KB_SCANNER_DIAGNOSTIC_ATTEMPT_ID", context.attemptId().toString());
         long started = System.nanoTime();
         Process process = builder.start();
         context.registerLocalProcess(process, Duration.ofSeconds(5));
-        CompletableFuture<String> stdout = CompletableFuture.supplyAsync(() -> read(process.getInputStream()));
-        CompletableFuture<String> stderr = CompletableFuture.supplyAsync(() -> read(process.getErrorStream()));
-        boolean finished = process.waitFor(timeoutSeconds(), TimeUnit.SECONDS);
-        if (!finished) {
-            process.destroyForcibly();
-            return new ProcessResult(124, stdout.join(), append(stderr.join(), "KB Scanner timeout"), Duration.ofNanos(System.nanoTime() - started));
+        var stdout = new KbDiagnosticOutput(process.getInputStream(), context.attemptId(), false, process::isAlive);
+        var stderr = new KbDiagnosticOutput(process.getErrorStream(), context.attemptId(), true, process::isAlive);
+        Thread out = Thread.ofVirtual().start(stdout);
+        Thread err = Thread.ofVirtual().start(stderr);
+        boolean finished;
+        try {
+            finished = process.waitFor(timeoutSeconds(), TimeUnit.SECONDS);
+        } finally {
+            if (process.isAlive()) {
+                process.descendants().forEach(ProcessHandle::destroyForcibly);
+                process.destroyForcibly();
+            }
         }
-        return new ProcessResult(process.exitValue(), stdout.join(), stderr.join(), Duration.ofNanos(System.nanoTime() - started));
+        long drainDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        for (Thread thread : List.of(out, err)) {
+            long remaining = drainDeadline - System.nanoTime();
+            if (remaining > 0) thread.join(Duration.ofNanos(remaining));
+        }
+        if (out.isAlive()) { stdout.abandon(); out.interrupt(); }
+        if (err.isAlive()) { stderr.abandon(); err.interrupt(); }
+        return new ProcessResult(process.isAlive() ? null : process.exitValue(), stdout.safeLog(), stderr.safeLog(),
+                Duration.ofNanos(System.nanoTime() - started), !finished, stderr.records(), stderr.status(),
+                stdout.truncated() || stderr.truncated(), stdout.incomplete() || stderr.incomplete());
     }
 
     private List<String> command(KbScanInput input, Path sourceRoot, Path outputDir, Path compileCommandsPath, List<String> excludedPaths) {
@@ -641,15 +663,6 @@ public class KbScanRuntimeService {
         return ServerPathGuard.redactPathText(sanitized, outputRoot, "<kb-output-root>");
     }
 
-    private ProcessResult sanitize(ProcessResult process, Path sourceRoot, Path outputDir) {
-        return new ProcessResult(
-                process.exitCode(),
-                sanitizePathText(process.stdout(), sourceRoot, outputDir),
-                sanitizePathText(process.stderr(), sourceRoot, outputDir),
-                process.duration()
-        );
-    }
-
     private Map<String, Object> sanitizeMap(Map<String, Object> value, Path sourceRoot, Path outputRoot) {
         @SuppressWarnings("unchecked")
         Map<String, Object> sanitized = (Map<String, Object>) sanitizeValue(value, null, sourceRoot, outputRoot);
@@ -757,22 +770,6 @@ public class KbScanRuntimeService {
         };
     }
 
-    private void fail(TaskExecutionContext context, UUID runId, UUID toolRunId, String phase, Integer exitCode, String message, ProcessResult process) {
-        Map<String, Object> summary = phaseSummary(phase, message);
-        context.publish(() -> {
-        kbScanRepository.markFailed(runId, summary);
-        if (toolRunId != null) {
-            Map<String, Object> toolSummary = new LinkedHashMap<>(summary);
-            if (process != null) {
-                toolSummary.put("durationMs", process.duration().toMillis());
-            }
-            toolRunRepository.finish(toolRunId, TaskStatus.FAILED, exitCode, toolSummary);
-        }
-        return null;
-        });
-        throw new TaskExecutionException(TaskErrorCode.HANDLER_FAILED, message, null);
-    }
-
     private void finishFailed(TaskExecutionContext context, UUID runId, UUID toolId, TaskStatus status, Map<String, Object> summary) {
         context.publish(() -> {
             if (status == TaskStatus.CANCELLED) kbScanRepository.markCancelled(runId, summary);
@@ -781,6 +778,42 @@ public class KbScanRuntimeService {
                     summary.get("exitCode") instanceof Number value ? value.intValue() : null, summary);
             return null;
         });
+    }
+
+    private void safeProcessLog(TaskExecutionContext context, TaskLogType type, String message) {
+        try { context.log(type, message); }
+        catch (cn.rvport.backend.worker.TaskAttemptLostException lost) { throw lost; }
+        catch (RuntimeException unavailable) {
+            LOG.warn("KB_PROCESS_LOG_UNAVAILABLE taskId={} attemptId={}", context.task().id(), context.attemptId());
+        }
+    }
+
+    private KbScanFailure diagnosticFailure(String code, String phase, TaskExecutionContext context, KbScanView run,
+            UUID tool, ProcessResult process, boolean retryable) {
+        KbScanFailure failure = KbScanFailure.create(code, phase, context, run, tool,
+                process == null ? null : process.exitCode(), process != null && process.timedOut(),
+                process == null ? 0 : process.duration().toMillis(), memoryLimitMib(), timeoutSeconds(),
+                process == null ? List.of() : process.diagnostics(), process == null ? "UNAVAILABLE" : process.diagnosticStatus(),
+                process != null && process.truncated(), process == null || process.incomplete(), retryable);
+        var details = failure.diagnostics();
+        var summary = new LinkedHashMap<String, Object>(details);
+        summary.put("failureDiagnostics", details);
+        try {
+            finishFailed(context, run.id(), tool, TaskStatus.FAILED, summary);
+        } catch (cn.rvport.backend.worker.TaskAttemptLostException lost) { throw lost; }
+        catch (RuntimeException unavailable) {
+            failure.persistenceIncomplete();
+            details.put("diagnosticPersistence", "PARTIAL");
+            LOG.warn("KB_DIAGNOSTIC_PERSISTENCE_FAILED taskId={} attemptId={} reasonCode={}",
+                    context.task().id(), context.attemptId(), failure.errorCode());
+        }
+        try { context.log(TaskLogType.STDERR, "KB_SCAN_DIAGNOSTIC " + objectMapper.writeValueAsString(details) + "\n"); }
+        catch (cn.rvport.backend.worker.TaskAttemptLostException lost) { throw lost; }
+        catch (IOException | RuntimeException unavailable) {
+            LOG.warn("KB_DIAGNOSTIC_LOG_UNAVAILABLE taskId={} attemptId={} reasonCode={}",
+                    context.task().id(), context.attemptId(), failure.errorCode());
+        }
+        return failure;
     }
 
     private void validate(KbScanInput input, TaskExecutionContext context) {
@@ -888,25 +921,6 @@ public class KbScanRuntimeService {
         return List.of(command.trim().split("\\s+"));
     }
 
-    private String read(java.io.InputStream inputStream) {
-        try (inputStream) {
-            return new String(inputStream.readAllBytes(), StandardCharsets.UTF_8);
-        } catch (IOException ex) {
-            return "";
-        }
-    }
-
-    private String append(String left, String right) {
-        return (left == null || left.isBlank()) ? right : left + System.lineSeparator() + right;
-    }
-
-    private String truncate(String value, int maxLength) {
-        if (value == null || value.length() <= maxLength) {
-            return value == null ? "" : value;
-        }
-        return value.substring(0, maxLength) + "\n...日志已截断...";
-    }
-
     private Map<String, Object> phaseSummary(String phase, String message) {
         return Map.of("phase", phase, "error", message);
     }
@@ -980,7 +994,8 @@ public class KbScanRuntimeService {
         return value == null || value.isBlank() ? null : value.trim();
     }
 
-    private record ProcessResult(int exitCode, String stdout, String stderr, Duration duration) {
+    private record ProcessResult(Integer exitCode, String stdout, String stderr, Duration duration, boolean timedOut,
+            List<JsonNode> diagnostics, String diagnosticStatus, boolean truncated, boolean incomplete) {
     }
 
     private record CompileCommandsContext(Path path, Map<String, Object> summary) {

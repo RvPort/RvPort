@@ -76,11 +76,11 @@ public class TaskService {
     public TaskResponse get(UUID taskId, UUID actorUserId, boolean superAdmin) {
         var task=projectAccessService.requireTaskAccess(taskId,actorUserId,superAdmin);
         var response=TaskResponse.from(task);
-        if(!RvPortTaskTypes.REPORT_GENERATE.equals(task.type()))return response;
-        var diagnostics=taskRepository.reportDiagnostics(taskId).orElse(null);
+        if(!RvPortTaskTypes.REPORT_GENERATE.equals(task.type()) && !RvPortTaskTypes.KB_SCAN.equals(task.type()))return response;
+        var diagnostics=(RvPortTaskTypes.KB_SCAN.equals(task.type()) ? taskRepository.kbDiagnostics(taskId) : taskRepository.reportDiagnostics(taskId)).orElse(null);
         if(diagnostics==null)return response;
         try {return response.withDiagnostics(objectMapper.readValue(diagnostics.data(),new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>(){}));}
-        catch(java.io.IOException invalid){throw new IllegalStateException("REPORT_DIAGNOSTICS_INVALID");}
+        catch(java.io.IOException invalid){throw new IllegalStateException(RvPortTaskTypes.KB_SCAN.equals(task.type()) ? "KB_DIAGNOSTICS_INVALID" : "REPORT_DIAGNOSTICS_INVALID");}
     }
 
     @Transactional(readOnly = true)

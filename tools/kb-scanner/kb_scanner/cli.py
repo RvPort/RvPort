@@ -17,6 +17,7 @@ from .core import ScanRequest
 from .knowledge import GeneratedFactsKnowledgeProvider
 from .pipeline.default import create_default_application
 from .projection import DEFAULT_PROJECTION_POLICY
+from .failure_diagnostics import ACTIVE, DiagnosticSession, observe, classify
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -77,48 +78,64 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _apply_memory_budget() -> tuple[str, ...]:
-    """按 KB_SCANNER_MEMORY_LIMIT_MIB 设置进程地址空间硬上限（RLIMIT_AS）。
+    """沿用配置设置 RLIMIT_AS soft limit，记录实际应用事实。
 
-    环境变量未设置时默认 2048 MiB；设为 0 关闭（本机调试）。超限的分配抛
-    MemoryError，由 orchestrator 转成 pipeline.memory-budget-exceeded FATAL——
-    把"内存跑满后换页抖动卡死数小时"变成"分钟级失败 + 明确诊断"。
-    返回应用说明（诊断记录用）。
+    默认 2048 MiB；0 关闭。不改变父进程 hard limit。地址空间限制不是 RSS，
+    MemoryError 也不是容器 OOM 的证明。本次只补充诊断，不调整既有限额策略。
     """
-    import resource
-
     limit_mib = int(os.environ.get("KB_SCANNER_MEMORY_LIMIT_MIB", "2048"))
+    if limit_mib < 0:
+        raise ValueError("negative memory budget")
+    session = ACTIVE.get()
+    if session is not None:
+        session.memory["configuredLimitMib"] = limit_mib
+    try:
+        import resource
+    except ImportError:
+        if session is not None:
+            session.memory["applied"] = False
+        return ("memory-budget-unapplied",)
     if limit_mib <= 0:
+        if session is not None:
+            session.memory["applied"] = False
         return ("memory-budget-disabled",)
     limit_bytes = limit_mib * 1024 * 1024
     try:
         soft, hard = resource.getrlimit(resource.RLIMIT_AS)
-        # 只降 soft、保留原 hard：后续（如测试）仍可恢复到原有上限。
-        resource.setrlimit(resource.RLIMIT_AS, (min(limit_bytes, hard if hard != resource.RLIM_INFINITY else limit_bytes), hard))
+        # 保留既有策略：配置值受父进程 hard limit 约束。
+        effective = min(limit_bytes, hard if hard != resource.RLIM_INFINITY else limit_bytes)
+        resource.setrlimit(resource.RLIMIT_AS, (effective, hard))
+        if session is not None:
+            session.memory.update(applied=True, effectiveAddressSpaceLimitBytes=effective)
     except (ValueError, OSError):
         # 容器环境可能禁止调低（比如父进程限制更小）——尽力而为，不阻断扫描。
+        if session is not None:
+            session.memory["applied"] = False
         return ("memory-budget-unapplied",)
     return ("memory-budget-applied", str(limit_mib))
 
 
 def run_scan(args: argparse.Namespace) -> int:
     """执行 scan 子命令：组装默认应用并运行扫描，返回退出码。"""
-    budget_notes = _apply_memory_budget()
-    result = create_default_application().run(scan_request_from_namespace(args))
-    if budget_notes[0] != "memory-budget-applied":
-        # 未应用时以 WARNING 诊断附加到结果（可见但不变更退出码）。
-        import dataclasses
-
-        from .core import Diagnostic, DiagnosticSeverity
-
-        note = Diagnostic(
-            code=budget_notes[0],
-            stage="cli",
-            severity=DiagnosticSeverity.WARNING,
-            message=f"Scanner memory budget was not applied: {budget_notes[0]}",
-            producer="kb-scanner-cli",
-        )
-        result = dataclasses.replace(result, diagnostics=(*result.diagnostics, note))
-    return result.exit_code
+    session = DiagnosticSession()
+    token = ACTIVE.set(session)
+    try:
+        budget_notes = _apply_memory_budget()
+        session.emit("scan-started")
+        if budget_notes[0] != "memory-budget-applied":
+            session.emit(budget_notes[0])
+        observe("context")
+        result = create_default_application().run(scan_request_from_namespace(args))
+        session.result(result)
+        return result.exit_code
+    except MemoryError:
+        session.emit("pipeline.memory-budget-exceeded", fatal=True, exception_type="MemoryError")
+        return 2
+    except Exception as exc:  # noqa: BLE001 - CLI 失败仅输出安全模板
+        session.emit(classify("", session.stage), fatal=True, exception_type=type(exc).__name__)
+        return 2
+    finally:
+        ACTIVE.reset(token)
 
 
 def validate_rules(rule_dir: Path) -> int:

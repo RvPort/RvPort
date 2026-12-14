@@ -32,6 +32,20 @@ public class TaskRepository {
                 .map(row->row.get("diagnostics",JSONB.class));
     }
 
+    /** KB 失败摘要独立于 findings，不读取大型扫描制品。调用者先完成项目权限检查。 */
+    public Optional<JSONB> kbDiagnostics(UUID task) {
+        return dsl.fetchOptional("select summary->'failureDiagnostics' as diagnostics from kb_scan_runs where task_id=? and jsonb_typeof(summary->'failureDiagnostics')='object'", task)
+                .map(row -> row.get("diagnostics", JSONB.class));
+    }
+
+    /** 在 worker 的 current(claim) 事务内执行；避免旧 attempt 覆盖后来结果。 */
+    public void kbRetryDecision(UUID task, UUID attempt, JSONB details) {
+        dsl.execute("update kb_scan_runs set summary=jsonb_set(summary || ?::jsonb, '{failureDiagnostics}', ?::jsonb) where task_id=? and summary->'failureDiagnostics'->>'attemptId'=?",
+                details.data(), details.data(), task, attempt.toString());
+        dsl.execute("update tool_runs set summary=jsonb_set(summary || ?::jsonb, '{failureDiagnostics}', ?::jsonb) where task_id=? and summary->'failureDiagnostics'->>'attemptId'=?",
+                details.data(), details.data(), task, attempt.toString());
+    }
+
     public TaskView create(TaskCreateCommand command, String inputSnapshotJson) {
         TasksRecord record = dsl.insertInto(TASKS)
                 .set(TASKS.PROJECT_ID, command.projectId())

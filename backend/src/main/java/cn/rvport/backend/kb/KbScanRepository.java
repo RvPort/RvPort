@@ -199,6 +199,9 @@ public class KbScanRepository {
     public void markRunning(UUID runId) {
         dsl.update(KB_SCAN_RUNS)
                 .set(KB_SCAN_RUNS.STATUS, TaskStatus.RUNNING.name())
+                // 新 attempt 不能冒用上一 attempt 的失败摘要；历史仍保存在 tool run 与任务日志。
+                .set(KB_SCAN_RUNS.SUMMARY, JSONB.valueOf("{\"resultAvailable\":false}"))
+                .set(KB_SCAN_RUNS.FINISHED_AT, (OffsetDateTime) null)
                 .set(KB_SCAN_RUNS.STARTED_AT, OffsetDateTime.now())
                 .where(KB_SCAN_RUNS.ID.eq(runId))
                 .execute();

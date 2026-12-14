@@ -37,6 +37,19 @@ class TaskAttemptServiceTests {
     }
 
     @Test
+    void diagnosticSavepointPropagatesFailureAndDoesNotAcquireANewAttempt() throws Exception {
+        Runnable operation = mock(Runnable.class);
+        service.isolatedDiagnostic(operation);
+        verify(operation).run();
+        doThrow(new IllegalStateException("write rejected")).when(operation).run();
+        assertThatThrownBy(() -> service.isolatedDiagnostic(operation)).hasMessage("write rejected");
+        verifyNoInteractions(tasks, handles, workers);
+        assertThat(TaskAttemptService.class.getMethod("isolatedDiagnostic", Runnable.class)
+                .getAnnotation(org.springframework.transaction.annotation.Transactional.class).propagation())
+                .isEqualTo(org.springframework.transaction.annotation.Propagation.NESTED);
+    }
+
+    @Test
     void publicationRejectsMissingTerminalAndDifferentAttemptWithoutExecutingOperation() {
         Supplier<String> write = mock(Supplier.class);
         assertThatThrownBy(() -> service.publish(id, handleId, write)).isInstanceOf(TaskAttemptLostException.class);

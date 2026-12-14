@@ -54,5 +54,11 @@ public class TaskAttemptService {
         return operation.get();
     }
 
+    /** 在已有 attempt 围栏事务内使用保存点，诊断失败不能毒化任务终态事务。 */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NESTED)
+    public void isolatedDiagnostic(Runnable operation) {
+        operation.run();
+    }
+
     public record Claim(TaskView task, TaskRuntimeHandleView handle) { }
 }

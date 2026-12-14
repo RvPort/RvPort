@@ -12,6 +12,10 @@
     "contract": "schema 1.0, immutable facts, import and no-side-effect boundaries"
   },
   "modules": {
+    "failure_diagnostics.py": {
+      "unit": "tests/unit/test_failure_diagnostics.py",
+      "higherLayers": []
+    },
     "bundle.py": {
       "unit": "tests/unit/compatible_cutover/test_bundle_cli.py",
       "higherLayers": [
@@ -102,6 +106,7 @@
     },
     "cli.py": {
       "unit": "tests/unit/compatible_cutover/test_default_pipeline.py",
+      "supportingUnits": ["tests/unit/test_failure_diagnostics.py"],
       "higherLayers": [
         "tests/test_compatible_cutover_component.py"
       ]

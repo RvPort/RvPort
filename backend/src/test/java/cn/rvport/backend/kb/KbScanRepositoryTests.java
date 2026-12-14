@@ -161,6 +161,8 @@ class KbScanRepositoryTests {
             KbScanRepository repository = new KbScanRepository(database.dsl(), mapper);
             database.enqueueRows(1).enqueueRows(1).enqueueRows(1).enqueueRows(1);
             repository.markRunning(RUN_ID);
+            assertThat(database.lastExecution().normalizedSql()).contains("summary =", "finished_at =");
+            assertThat(database.lastExecution().bindings()).contains("{\"resultAvailable\":false}");
             repository.markSucceeded(RUN_ID, Map.of("count", 2));
             repository.markFailed(RUN_ID, null);
             repository.markCancelled(RUN_ID, Map.of());

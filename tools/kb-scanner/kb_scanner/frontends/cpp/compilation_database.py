@@ -54,6 +54,8 @@ class CompilationDatabaseReader:
             return StageResult(value=None, status=CompletionStatus.UNAVAILABLE, diagnostics=(diagnostic,))
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
+        except MemoryError:
+            raise
         except Exception as exc:  # noqa: BLE001 - invalid external input is a supported path
             return _unavailable("compilation-database.invalid-json", f"Compilation database is invalid: {type(exc).__name__}")
         if not isinstance(payload, list):

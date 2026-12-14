@@ -50,6 +50,8 @@ class SchemaV2ReportProjector:
                 "scan.log": render_log(report),
             }
             return StageResult(self._publisher.publish(context.output_dir, rendered))
+        except MemoryError:
+            raise
         except Exception as exc:  # noqa: BLE001 - projection is the artifact boundary
             diagnostic = Diagnostic(
                 "projection.invalid-candidate-admission" if isinstance(exc, CandidateAdmissionError) else "projection.v2-failed", "projector", DiagnosticSeverity.ERROR,

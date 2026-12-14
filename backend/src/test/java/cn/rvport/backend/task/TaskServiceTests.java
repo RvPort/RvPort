@@ -27,6 +27,23 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 @ExtendWith(MockitoExtension.class)
 class TaskServiceTests {
+    @Test void kbDiagnosticsAreOptionalAndOnlyReadAfterProjectAuthorization() {
+        UUID id=UUID.randomUUID(), project=UUID.randomUUID(), actor=UUID.randomUUID();
+        var task=new TaskView(id,project,RvPortTaskTypes.KB_SCAN,TaskStatus.FAILED,15,null,actor,null,null,null,null,1800,null,null,0);
+        when(projectAccessService.requireTaskAccess(id,actor,false)).thenReturn(task);
+        when(taskRepository.kbDiagnostics(id)).thenReturn(Optional.of(org.jooq.JSONB.valueOf("{\"schemaVersion\":\"kb-failure-v1\",\"retryScheduled\":false}")));
+        assertThat(service().get(id,actor,false).diagnostics()).containsEntry("retryScheduled",false);
+        var order=org.mockito.Mockito.inOrder(projectAccessService,taskRepository);
+        order.verify(projectAccessService).requireTaskAccess(id,actor,false);order.verify(taskRepository).kbDiagnostics(id);
+        when(taskRepository.kbDiagnostics(id)).thenReturn(Optional.empty());
+        assertThat(service().get(id,actor,false).diagnostics()).isNull();
+        when(taskRepository.kbDiagnostics(id)).thenReturn(Optional.of(org.jooq.JSONB.valueOf("{")));
+        assertThatThrownBy(()->service().get(id,actor,false)).hasMessage("KB_DIAGNOSTICS_INVALID");
+        org.mockito.Mockito.clearInvocations(taskRepository);
+        when(projectAccessService.requireTaskAccess(id,actor,false)).thenThrow(new IllegalArgumentException("forbidden"));
+        assertThatThrownBy(()->service().get(id,actor,false)).hasMessage("forbidden");
+        org.mockito.Mockito.verifyNoInteractions(taskRepository);
+    }
     @Test void reportTaskDetailsExposeSafeDiagnosticsAfterAccessCheck() {
         UUID id=UUID.randomUUID(),project=UUID.randomUUID(),actor=UUID.randomUUID();
         var report=new TaskView(id,project,RvPortTaskTypes.REPORT_GENERATE,TaskStatus.FAILED,0,null,actor,null,null,null,null,60,null,null,0);

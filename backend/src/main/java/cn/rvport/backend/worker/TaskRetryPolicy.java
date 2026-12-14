@@ -56,6 +56,7 @@ public class TaskRetryPolicy {
         return errorCode == null || !NON_RETRYABLE_CODES.contains(errorCode);
     }
     public boolean shouldRetry(String errorCode, Throwable failure) {
+        if (failure instanceof cn.rvport.backend.kb.runtime.KbScanFailure kb) return kb.retryable();
         if (failure instanceof cn.rvport.backend.source.submodule.SubmoduleFailure submodule) return shouldRetry(errorCode) && submodule.retryable();
         var execution=reportFailure(failure);
         return shouldRetry(errorCode) && (execution==null || execution.retryable() && execution.budgetAvailable());

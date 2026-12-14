@@ -80,6 +80,7 @@
       ]
     },
     "projection/v2/projector.py": {
+      "supportingUnits": ["tests/unit/test_failure_diagnostics.py"],
       "unit": "tests/unit/schema_v2_projection/test_projector.py"
     },
     "adapters/cli.py": {

@@ -57,6 +57,40 @@ import org.springframework.test.util.ReflectionTestUtils;
 @ExtendWith(OutputCaptureExtension.class)
 class TaskWorkerServiceTests {
     @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"permanent","retry","exhausted","deleted","log-failed","lost","message-ahead"})
+    void kbFailureRecordsActualAttemptAndBoundedRetryWithoutAffectingOtherTasks(String scenario) throws Exception {
+        var service=service(); UUID id=UUID.randomUUID();
+        var logs=org.mockito.Mockito.mock(TaskLogService.class); ReflectionTestUtils.setField(service,"taskLogService",logs);
+        var running=task(id,TaskStatus.RUNNING);
+        when(taskRepository.findRecordById(id)).thenReturn(Optional.of(taskRecord(id,TaskStatus.QUEUED)));
+        when(taskRepository.claim(id,"任务开始执行")).thenReturn(running);
+        when(taskHandlerRegistry.find("KB_SCAN")).thenReturn(Optional.of(taskHandler));
+        var constructor=cn.rvport.backend.kb.runtime.KbScanFailure.class.getDeclaredConstructor(String.class,java.util.Map.class,boolean.class);
+        constructor.setAccessible(true);
+        var failure=constructor.newInstance("KB_SCAN_TIMEOUT",new java.util.LinkedHashMap<>(java.util.Map.of("reasonCode","KB_SCAN_TIMEOUT")),!scenario.equals("permanent"));
+        when(taskHandler.handle(any())).thenThrow(failure);
+        boolean scheduled=java.util.Set.of("retry","log-failed","lost","message-ahead").contains(scenario);
+        if(scheduled)when(taskRepository.markRetry(eq(id),anyInt(),any(),any(),any())).thenReturn(task(id,TaskStatus.QUEUED));
+        if(scenario.equals("log-failed"))org.mockito.Mockito.doThrow(new IllegalStateException("SECRET")).when(taskLogEventService).append(any(),any(),any(),any());
+        if(scenario.equals("lost"))org.mockito.Mockito.doThrow(new TaskAttemptLostException()).when(taskRepository).kbRetryDecision(any(),any(),any());
+        if(scheduled && !scenario.equals("lost"))assertThrows(TaskRetryableException.class,()->service.process(id,scenario.equals("message-ahead")?99:1,3));
+        else service.process(id,1,scenario.equals("exhausted")?1:3);
+        var json=org.mockito.ArgumentCaptor.forClass(JSONB.class);
+        verify(taskRepository).kbRetryDecision(eq(id),any(),json.capture());
+        var data=new ObjectMapper().readTree(json.getValue().data());
+        assertThat(data.path("attemptNumber").asInt()).isEqualTo(1);
+        assertThat(data.path("retryScheduled").asBoolean()).isEqualTo(scheduled);
+        assertThat(data.path("retryDecisionReason").asText()).isEqualTo(scenario.equals("permanent")?"NON_RETRYABLE":scenario.equals("exhausted")?"ATTEMPTS_EXHAUSTED":scenario.equals("deleted")?"TASK_NOT_ACTIVE":"RETRY_ALLOWED");
+        if(scenario.equals("permanent"))verify(taskRepository,never()).markRetry(any(),anyInt(),any(),any(),any());
+        if(!scenario.equals("lost")) {
+            var notice=org.mockito.ArgumentCaptor.forClass(String.class);
+            verify(taskEventService).append(eq(running.projectId()),eq(id),eq(TaskEventType.LOG),any(),anyInt(),any(),eq("WARN"),notice.capture());
+            assertThat(new ObjectMapper().readTree(notice.getValue()).path("attemptId").asText()).isNotBlank();
+            assertThat(notice.getValue()).doesNotContain("SECRET");
+        }
+        verify(taskHandler).handle(any());
+    }
+    @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings={"CANCELLED","ATTEMPT_LOST","LOST_CANCELLED","LOST_SUCCEEDED","RECONCILE_FAILED"})
     void reportControlFlowNeverRetriesOrWritesLostAttemptDiagnostics(String reason,CapturedOutput output) {
         var service=service();UUID taskId=UUID.randomUUID();
@@ -344,7 +378,9 @@ class TaskWorkerServiceTests {
     void skipsFailureEventWhenTaskWasDeletedDuringFailureHandling() {
         TaskWorkerService service = service();
         UUID taskId = UUID.randomUUID();
-        TaskView running = task(taskId, TaskStatus.RUNNING);
+        TasksRecord claimedRecord = taskRecord(taskId, TaskStatus.RUNNING);
+        claimedRecord.setRetryCount(2);
+        TaskView running = TaskView.from(claimedRecord);
         TasksRecord record = taskRecord(taskId, TaskStatus.QUEUED);
         when(taskRepository.findRecordById(taskId)).thenReturn(Optional.of(record));
         when(taskRepository.claim(taskId, "任务开始执行")).thenReturn(running);
@@ -534,6 +570,8 @@ class TaskWorkerServiceTests {
     }
 
     private TaskWorkerService service() {
+        org.mockito.Mockito.lenient().doAnswer(invocation -> { ((Runnable) invocation.getArgument(0)).run(); return null; })
+                .when(attempts).isolatedDiagnostic(any());
         lenient().when(attempts.claim(any(), any())).thenAnswer(invocation -> {
             TaskView task = taskRepository.claim(invocation.getArgument(0), "任务开始执行");
             if (task == null) return null;

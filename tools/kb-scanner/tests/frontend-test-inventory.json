@@ -55,14 +55,17 @@
       "higherLayers": ["tests/test_clang_argument_policy.py"]
     },
     "clang_adapter.py": {
+      "supportingUnits": ["tests/unit/test_failure_diagnostics.py"],
       "unit": "tests/unit/frontends/cpp/test_clang_adapter.py",
       "higherLayers": ["tests/test_formal_clang_frontend.py", "tests/test_frontend_staged_integration.py"]
     },
     "compilation_database.py": {
+      "supportingUnits": ["tests/unit/test_failure_diagnostics.py"],
       "unit": "tests/unit/frontends/cpp/test_compilation_database.py",
       "higherLayers": ["tests/test_compilation_database_frontend.py"]
     },
     "frontend.py": {
+      "supportingUnits": ["tests/unit/test_failure_diagnostics.py"],
       "unit": "tests/unit/frontends/cpp/test_frontend.py",
       "higherLayers": ["tests/test_frontend_staged_integration.py"]
     },
@@ -71,6 +74,7 @@
       "higherLayers": ["tests/test_tree_sitter_source_span_regression.py"]
     },
     "tree_sitter_adapter.py": {
+      "supportingUnits": ["tests/unit/test_failure_diagnostics.py"],
       "unit": "tests/unit/frontends/cpp/test_tree_sitter_adapter.py",
       "higherLayers": ["tests/test_formal_cpp_frontend.py", "tests/test_tree_sitter_source_span_regression.py", "tests/test_frontend_staged_integration.py"]
     },

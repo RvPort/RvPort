@@ -11,6 +11,7 @@
 | [构建与打包支持](build-support.zh-CN.md) | 构建与打包支持 |
 | [分类与静态 readiness](classification-assessment-design.zh-CN.md) | 分类与静态 readiness |
 | [结果协议与消费者兼容](schema-v2-design.zh-CN.md) | 结果协议与消费者兼容 |
+| [扫描失败诊断](failure-diagnostics.zh-CN.md) | 安全诊断协议、预算事实及失败边界 |
 | [知识来源与刷新](knowledge.zh-CN.md) | 知识来源与刷新 |
 | [Docker 开发与验证](development.zh-CN.md) | Docker 开发与验证 |
 | [依赖及许可证](dependency-inventory.zh-CN.md) | 依赖及许可证 |

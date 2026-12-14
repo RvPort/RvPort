@@ -131,6 +131,8 @@ class TreeSitterCppAdapter:
                         **({"test_record_limit": test_record_limit} if test_record_limit < 10000 else {}),
                     )
                 )
+        except MemoryError:
+            raise
         except Exception as exc:  # noqa: BLE001 - adapter initialization failure is isolated
             diagnostic = Diagnostic(
                 code="tree-sitter.initialization-failed",

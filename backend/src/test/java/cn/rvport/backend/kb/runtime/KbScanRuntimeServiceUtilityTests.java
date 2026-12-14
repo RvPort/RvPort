@@ -155,16 +155,6 @@ class KbScanRuntimeServiceUtilityTests {
         assertThat(this.<List<String>>invoke(service, "splitCommand", " ")).containsExactly("python");
         assertThat(this.<List<String>>invoke(service, "splitCommand", "python  -m scanner"))
                 .containsExactly("python", "-m", "scanner");
-        assertThat((String) invoke(service, "append", null, "right")).isEqualTo("right");
-        assertThat((String) invoke(service, "append", " ", "right")).isEqualTo("right");
-        assertThat((String) invoke(service, "append", "left", "right"))
-                .isEqualTo("left" + System.lineSeparator() + "right");
-        assertThat((String) invoke(service, "truncate", null, 3)).isEmpty();
-        assertThat((String) invoke(service, "truncate", "abc", 3)).isEqualTo("abc");
-        assertThat((String) invoke(service, "truncate", "abcdef", 3)).startsWith("abc\n");
-        assertThat((String) invoke(service, "read", new ByteArrayInputStream("中文".getBytes(StandardCharsets.UTF_8))))
-                .isEqualTo("中文");
-        assertThat((String) invoke(service, "read", new FailingInputStream())).isEmpty();
     }
 
     @Test
