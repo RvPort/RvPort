@@ -7,12 +7,14 @@ import java.util.Map;
 /** 服务端可信失败分类；不携带原始源码、模型输出或服务器路径。 */
 public final class ReportAiFailure extends IOException {
     private Map<String,Object> diagnostics;
+    /** 存活调用面只剩两种（沙箱批处理链的 TIME/SIZE/OUTPUT/RECORD 形态已随该链移除）。 */
+    private static final Map<String,String> PHASE=Map.of("VALIDATION","VALIDATE_OUTPUT","CREATE","PLAN");
+    private static final Map<String,String> KIND=Map.of("INPUT_INVALID","INPUT_INVALID","COUNT","ITEM_COUNT");
     public ReportAiFailure(String code,String phase,String kind,long actual,long limit,String unit,boolean atLeast) {
         super(code);
         var values=new LinkedHashMap<String,Object>();
-        values.put("phase",switch(phase){case "EXECUTION"->"EXECUTE";case "OUTPUT","VALIDATION"->"VALIDATE_OUTPUT";case "CREATE"->"PLAN";default->phase;});
-        values.put("limitKind",switch(kind){case "COUNT"->"ITEM_COUNT";case "SIZE"->"WORKSPACE_BYTES";case "TIME"->"ACTIVE_SECONDS";
-            case "OUTPUT"->"OUTPUT_BYTES";case "RECORD"->"OUTPUT_RECORD_CHARACTERS";default->kind;});
+        values.put("phase",PHASE.getOrDefault(phase,phase));
+        values.put("limitKind",KIND.getOrDefault(kind,kind));
         values.put("actual",actual);values.put("limit",limit);
         values.put("unit",unit.toUpperCase(java.util.Locale.ROOT));values.put("actualRelation",atLeast?"AT_LEAST":"EXACT");values.put("retryable",false);
         values.put("recoveryAction","ADJUST_INPUT_OR_CONFIGURATION");
