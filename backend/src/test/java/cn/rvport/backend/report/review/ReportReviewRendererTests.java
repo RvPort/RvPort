@@ -91,4 +91,32 @@ class ReportReviewRendererTests {
         assertThat(renderer.summary(manifest(List.of(plain),List.of())).get("migratedCount")).isEqualTo(0L);
         assertThat(renderer.summary(manifest(List.of(plain),List.of())).get("migrationStateApplied")).isEqualTo(false);
     }
+    @Test @SuppressWarnings("unchecked") void documentCarriesEnhancementSummaryWithRemovedItems() {
+        var kept=item("SCANNER","KB_FINDING","src/k.c",Map.of("riskLevel","LOW"));
+        var removed=item("SCANNER","KB_FINDING","src/r.c",Map.of("riskLevel","HIGH"));
+        var adjustment=new ReportEnhancementSuggestion.Adjustment("low",null,null,"降级","Downgrade");
+        var enhancements=List.of(
+                new ReportEnhancementSuggestion(kept.id(),EnhancementVerdict.KEEP,new java.math.BigDecimal("0.9"),"成立","holds",List.of(),null,"PROPOSED"),
+                new ReportEnhancementSuggestion(removed.id(),EnhancementVerdict.REMOVE,new java.math.BigDecimal("0.8"),"误报","false positive",List.of("source:key:hash:1-1"),null,"PROPOSED"),
+                new ReportEnhancementSuggestion(UUID.randomUUID(),EnhancementVerdict.ADJUST,new java.math.BigDecimal("0.85"),"降级","Downgrade",List.of("source:key:hash:2-2"),adjustment,"PROPOSED"));
+        var doc=renderer.document(UUID.randomUUID(),manifest(List.of(kept,removed),List.of()),
+                new ReportAiReviewRuntime.Reviewed(List.of(),Map.of("execution","COMPLETED"),enhancements));
+        var summary=(Map<String,Object>)doc.get("enhancementSummary");
+        assertThat(summary).isNotNull();
+        var counts=(Map<String,Object>)summary.get("counts");
+        assertThat(counts).containsEntry("KEEP",1L).containsEntry("REMOVE",1L).containsEntry("ADJUST",1L);
+        var removedList=(List<Map<String,Object>>)summary.get("removed");
+        assertThat(removedList).hasSize(1);
+        assertThat(removedList.getFirst()).containsEntry("itemId",removed.id()).containsEntry("title","标题").containsEntry("reason","误报");
+        assertThat(renderer.json(doc)).isNotEmpty();
+        assertThat(renderer.html(doc)).contains("AI 增强");
+    }
+    @Test void emptyEnhancementsStillRenderStableSummarySection() {
+        var doc=renderer.document(UUID.randomUUID(),manifest(List.of(),List.of()),
+                new ReportAiReviewRuntime.Reviewed(List.of(),Map.of()));
+        var summary=(Map<String,Object>)doc.get("enhancementSummary");
+        assertThat(summary).isNotNull();
+        assertThat((Map<String,Object>)summary.get("counts")).containsEntry("KEEP",0L).containsEntry("REMOVE",0L).containsEntry("ADJUST",0L);
+        assertThat((List<?>)summary.get("removed")).isEmpty();
+    }
 }

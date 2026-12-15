@@ -63,4 +63,18 @@ class ReviewQueryTests {
         assertThat(counts.forNode(false,"unrelated","a")).containsEntry("findingCount",5L);
         assertThat(counts.forNode(false,"src/zero.c","zero")).containsEntry("findingCount",0L);
     }
+
+    @Test void sqlBindsEnhancementPredicateVariants() {
+        var proposed=ReviewQuerySql.from(report,new ReviewItemQuery(null,null,null,null,null,null,null,null,null,null,null,null,"PROPOSED"));
+        assertThat(proposed.where()).contains("exists(select 1 from report_enhancement_suggestions","state='PROPOSED'");
+        assertThat(proposed.bindings()).doesNotContain("PROPOSED");
+        var verdict=ReviewQuerySql.from(report,new ReviewItemQuery(null,null,null,null,null,null,null,null,null,null,null,null,"REMOVE"));
+        assertThat(verdict.where()).contains("e.verdict=?");
+        assertThat(verdict.bindings()).contains("REMOVE");
+        var none=ReviewQuerySql.from(report,new ReviewItemQuery(null,null,null,null,null,null,null,null,null,null,null,null,null));
+        assertThat(none.where()).doesNotContain("report_enhancement_suggestions");
+        // 非法枚举被 validate 拒绝
+        assertThatThrownBy(()->ReviewQuerySql.from(report,new ReviewItemQuery(null,null,null,null,null,null,null,null,null,null,null,null,"KEEP")))
+                .isInstanceOf(cn.rvport.backend.common.error.ApiException.class);
+    }
 }

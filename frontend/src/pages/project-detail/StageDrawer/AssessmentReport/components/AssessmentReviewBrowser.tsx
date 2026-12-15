@@ -299,6 +299,14 @@ export default function AssessmentReviewBrowser({
                       <Tag color={reviewStateColors[item.reviewState]}>
                         {reviewStateLabels[item.reviewState]}
                       </Tag>
+                      {item.enhancement && item.enhancement.state === 'PROPOSED' && item.enhancement.verdict !== 'KEEP' ? (
+                        <Tag
+                          color={item.enhancement.verdict === 'REMOVE' ? 'gold' : 'blue'}
+                          aria-label={`AI 建议${item.enhancement.verdict === 'REMOVE' ? '剔除' : '优化'}`}
+                        >
+                          ⚡AI{item.enhancement.verdict === 'REMOVE' ? '剔除' : '优化'}
+                        </Tag>
+                      ) : null}
                       {migration ? (
                         <Tag color={migration.color}>
                           {projectId && runId ? (
@@ -396,6 +404,10 @@ export default function AssessmentReviewBrowser({
               browser.selectEvidenceLocation(location)
               showSourcePane()
             }}
+            onAcceptEnhancement={(itemId) =>
+              actions.submit([itemId],
+                browser.detail.data?.enhancement?.verdict === 'INSERT' ? 'CONFIRM_INSERT' : 'ACCEPT_ENHANCEMENT')}
+            onOverturnEnhancement={(itemId) => actions.submit([itemId], 'OVERTURN_ENHANCEMENT')}
             actions={
               !readOnly && browser.detail.data ? (
                 <ReviewDecisionControls

@@ -66,6 +66,7 @@ public class ReportReviewRenderer {
             value.put("startLine",item.startLine()); value.put("endLine",item.endLine()); return value;
         }).toList());
         result.put("aiSummary",reviewed.summary()); result.put("aiReviews",reviewed.results());
+        result.put("enhancementSummary",enhancementSummary(manifest,reviewed));
         // 迁移结果段（loop change）：第五来源的运行摘要（无迁移时 unavailable，段仍存在供前端稳定消费）
         manifest.selection().sources().stream().filter(src->"AI_MIGRATION_RESULT".equals(src.type())).findFirst()
                 .ifPresent(src->{
@@ -114,6 +115,25 @@ public class ReportReviewRenderer {
                 +"<title>"+title+"</title><style>body{font-family:sans-serif;margin:2rem}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style>"
                 +"<h1>"+title+"</h1><p>原始扫描与 AI 复核结果保持固定；人工确认清单独立版本化。 / Original findings and AI review are immutable; confirmed fix lists are versioned separately.</p><pre>"
                 +escape(new String(json(document),java.nio.charset.StandardCharsets.UTF_8))+"</pre></html>";
+    }
+    /** AI 增强节（发布时点内存推导，Ruling Task 7）：verdict 计数 + 被建议剔除的条目清单（透明可审计）。 */
+    private Map<String,Object> enhancementSummary(ReportReviewManifest manifest,ReportAiReviewRuntime.Reviewed reviewed) {
+        Map<String,Object> counts=new LinkedHashMap<>();
+        for(EnhancementVerdict verdict:EnhancementVerdict.values())
+            counts.put(verdict.name(),reviewed.enhancements().stream().filter(e->e.verdict()==verdict).count());
+        Map<UUID,String> titles=new LinkedHashMap<>();
+        for(var item:manifest.items()) titles.put(item.id(),item.title());
+        List<Map<String,Object>> removed=reviewed.enhancements().stream()
+                .filter(e->e.verdict()==EnhancementVerdict.REMOVE)
+                .map(e->{
+                    Map<String,Object> value=new LinkedHashMap<String,Object>();
+                    value.put("itemId",e.itemId()); value.put("title",titles.getOrDefault(e.itemId(),""));
+                    value.put("reason",e.reason()); value.put("reasonEn",e.reasonEn());
+                    return value;
+                }).toList();
+        Map<String,Object> summary=new LinkedHashMap<>();
+        summary.put("section","AI 增强"); summary.put("counts",counts); summary.put("removed",removed);
+        return summary;
     }
     /** 条目已由迁移处置（MIGRATED / MIGRATION_NO_WORK，已决事项 1）——退出风险计数。 */
     private boolean disposed(ReviewItemSnapshot item) {

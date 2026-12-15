@@ -462,6 +462,47 @@ public class ReviewWorkspaceRepository {
                 "REPORT_QUERY_PROJECTION_UNAVAILABLE","报告查询索引尚未就绪",Map.of("messageEn","The report query index is not ready"));
     }
 
+    /** ADJUST 建议生效：把 adjustment 快照存入条目展示层列（不动 original_snapshot；字段可空）。 */
+    public void mergeAdjustmentDisplay(UUID reportId,UUID itemId,ReportEnhancementSuggestion.Adjustment adjustment) {
+        Map<String,Object> snapshot=new LinkedHashMap<>();
+        if(adjustment.severity()!=null) snapshot.put("severity",adjustment.severity());
+        if(adjustment.actionable()!=null) snapshot.put("actionable",adjustment.actionable());
+        if(adjustment.blocking()!=null) snapshot.put("blocking",adjustment.blocking());
+        if(adjustment.suggestion()!=null) snapshot.put("suggestion",adjustment.suggestion());
+        if(adjustment.suggestionEn()!=null) snapshot.put("suggestionEn",adjustment.suggestionEn());
+        dsl.execute("update report_review_items set ai_enhancement=?::jsonb where report_id=? and id=?",
+                json(snapshot),reportId,itemId);
+        // 0143 失效触发器会把 projection 置 stale；与 updateDecision 同路径补刷新，否则后续 item() 直接 503。
+        refreshProjection(reportId,itemId);
+    }
+    /** INSERT 建议确认：技能新增 finding（完整 v2 JSON）→ 新报告条目（ai_enhancement 存来源）。 */
+    public void insertEnhancementFinding(UUID reportId, UUID itemId, String findingJson) {
+        try {
+            var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+            var finding = mapper.readTree(findingJson);
+            var fact = finding.path("fact");
+            var conclusion = finding.path("conclusion");
+            var loc = fact.path("primaryLocation").path("path").asText("");
+            int start = fact.path("primaryLocation").path("span").path("start").path("line").asInt(1);
+            int end = fact.path("primaryLocation").path("span").path("end").path("line").asInt(start);
+            UUID actor = dsl.fetchOne("select created_by from report_review_items where report_id=? limit 1", reportId).get("created_by", UUID.class);
+            dsl.execute("""
+                insert into report_review_items(id,report_id,origin,source_type,source_run_id,source_ref_id,identity_hash,evidence_hash,
+                    original_snapshot,review_state,title,title_en,relative_path,start_line,end_line,inheritance,created_by)
+                values (?,?,?,?,?,?,?,?,?::jsonb,'PENDING_REVIEW',?,?,'ai-enhanced-insert',?,?,?,?::jsonb,?)
+                """,
+                itemId, reportId, "SCANNER", "KB_FINDING", itemId, itemId,
+                "enh-" + itemId, "enh-ev-" + itemId,
+                finding.toString(), conclusion.path("title").asText("AI 新发现"),
+                conclusion.path("title").asText("AI finding"), loc, start, end, actor);
+            // 展示层合并留痕（来源 = AI 增强插入）
+            dsl.execute("update report_review_items set ai_enhancement=?::jsonb where report_id=? and id=?",
+                    json(Map.of("insertedFrom","AI_ENHANCE_SCAN","findingId",finding.path("id").asText())), reportId, itemId);
+        } catch (java.io.IOException ex) {
+            throw new IllegalStateException("REPORT_ENHANCEMENT_INSERT_INVALID", ex);
+        }
+    }
+
     private void decorate(Map<String,Object> result) {
         if(result.containsKey("originalSnapshot")) {
             boolean fixed=result.get("displayEvidence")!=null;

@@ -1,5 +1,6 @@
 package cn.rvport.backend.report.review;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import cn.rvport.backend.common.error.ApiException;
 import cn.rvport.backend.report.*;
 import java.util.*;
@@ -16,10 +17,16 @@ public class ReportReviewPublication {
     private final DSLContext dsl;
     private final ReportInputSelectionPolicy policy;
     private final cn.rvport.backend.source.baseline.SourceReportPublicationGuard sourceGuard;
+    private final ReportEnhancementRepository enhancements;
     public ReportReviewPublication(ReviewWorkspaceRepository reviews,ReportRepository reports,ReportOrganizationRepository files,DSLContext dsl,ReportInputSelectionPolicy policy,
             cn.rvport.backend.source.baseline.SourceReportPublicationGuard sourceGuard) {
+        this(reviews,reports,files,dsl,policy,sourceGuard,null);
+    }
+    @Autowired
+    public ReportReviewPublication(ReviewWorkspaceRepository reviews,ReportRepository reports,ReportOrganizationRepository files,DSLContext dsl,ReportInputSelectionPolicy policy,
+            cn.rvport.backend.source.baseline.SourceReportPublicationGuard sourceGuard,ReportEnhancementRepository enhancements) {
         this.reviews=reviews; this.reports=reports; this.files=files; this.dsl=dsl; this.policy=policy;
-        this.sourceGuard=sourceGuard;
+        this.sourceGuard=sourceGuard; this.enhancements=enhancements;
     }
     @Transactional
     public ReportView publish(UUID report,ReportReviewManifest manifest,ReportAiReviewRuntime.Reviewed reviewed,
@@ -59,6 +66,9 @@ public class ReportReviewPublication {
         }
         for(var result:reviewed.results()) dsl.execute("insert into report_ai_review_results(report_id,attempt_id,input_id,verdict,result) values(?,?,?,?,?::jsonb)",
                 report,attempt,result.inputId(),result.verdict().name(),reviews.json(result));
+        // AI 增强建议落库：仅 PROPOSED，人工处置走 ReviewWorkspaceService.patch 新动作。
+        // 检查点续跑的批次不重放增强结论（I3）：残缺建议集静默入库比跳过更危险——保留上一次完整运行的 PROPOSED。
+        if(enhancements!=null && !reviewed.enhancementsIncomplete()) enhancements.replaceProposals(report,reviewed.enhancements());
         reviews.finish(report,current?"CURRENT":"HISTORICAL_CONTEXT_CHANGED",reviewed.summary());
         var saved=new LinkedHashMap<>(summary); saved.put("aiSummary",reviewed.summary()); saved.put("organizationAvailable",true);
         if(manifest.sourceMetadata()!=null) saved.put("sourceMetadata",manifest.sourceMetadata());

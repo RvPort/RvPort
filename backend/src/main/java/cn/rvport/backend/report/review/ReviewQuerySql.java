@@ -16,6 +16,14 @@ record ReviewQuerySql(String where, String order, List<Object> bindings, int pag
         for(int n=0;n<columns.length;n++) if(values[n]!=null && !values[n].isEmpty()) {
             where.append(" and ").append(columns[n]).append("=?");args.add(values[n]);
         }
+        if(query.enhancement()!=null && !query.enhancement().isEmpty()) {
+            if(query.enhancement().equals("PROPOSED")) {
+                where.append(" and exists(select 1 from report_enhancement_suggestions e where e.report_id=i.report_id and e.item_id=i.id and e.state='PROPOSED')");
+            } else {
+                where.append(" and exists(select 1 from report_enhancement_suggestions e where e.report_id=i.report_id and e.item_id=i.id and e.state='PROPOSED' and e.verdict=?)");
+                args.add(query.enhancement());
+            }
+        }
         if(query.keyword()!=null && !query.keyword().isBlank()) {
             where.append(" and exists(select 1 from unnest(p.search_segments) segment where strpos(segment,?)>0)");
             args.add(query.keyword().trim().toLowerCase(Locale.ROOT));

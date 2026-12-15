@@ -52,7 +52,8 @@ public class TaskMetadataResolver {
             return "dependency-analysis";
         }
         if (RvPortTaskTypes.KB_SCAN.equals(taskType) || RvPortTaskTypes.AI_MIGRATION.equals(taskType)
-                || RvPortTaskTypes.AI_MIGRATION_VERIFY.equals(taskType)) {
+                || RvPortTaskTypes.AI_MIGRATION_VERIFY.equals(taskType)
+                || RvPortTaskTypes.AI_ENHANCE_SCAN.equals(taskType)) {
             return "kb-scan";
         }
         if (RvPortTaskTypes.FLOATING_POINT_ANALYSIS.equals(taskType)) {
@@ -87,6 +88,7 @@ public class TaskMetadataResolver {
             case RvPortTaskTypes.KB_SCAN -> "kb_scan_run";
             case RvPortTaskTypes.AI_MIGRATION -> "ai_migration_run";
             case RvPortTaskTypes.AI_MIGRATION_VERIFY -> "ai_migration_verify_run";
+            case RvPortTaskTypes.AI_ENHANCE_SCAN -> "ai_enhancement_scan_run";
             case RvPortTaskTypes.FLOATING_POINT_ANALYSIS, RvPortTaskTypes.MEMORY_ORDER_ANALYSIS -> "specialized_analysis_run";
             case RvPortTaskTypes.REPORT_GENERATE -> "report";
             case RvPortTaskTypes.REPORT_COMPARE -> "report_comparison_run";
@@ -110,6 +112,7 @@ public class TaskMetadataResolver {
             case RvPortTaskTypes.KB_SCAN -> uuid(input.get("scanRunId"));
             case RvPortTaskTypes.AI_MIGRATION -> uuid(input.get("migrationRunId"));
             case RvPortTaskTypes.AI_MIGRATION_VERIFY -> uuid(input.get("verifyRunId"));
+            case RvPortTaskTypes.AI_ENHANCE_SCAN -> uuid(input.get("scanRunId"));
             case RvPortTaskTypes.FLOATING_POINT_ANALYSIS, RvPortTaskTypes.MEMORY_ORDER_ANALYSIS -> uuid(input.get("runId"));
             case RvPortTaskTypes.REPORT_GENERATE -> uuid(input.get("reportId"));
             case RvPortTaskTypes.REPORT_COMPARE -> uuid(input.get("comparisonRunId"));
@@ -132,6 +135,9 @@ public class TaskMetadataResolver {
         }
         if (RvPortTaskTypes.AI_MIGRATION_VERIFY.equals(taskType)) {
             return "migration-verify";
+        }
+        if (RvPortTaskTypes.AI_ENHANCE_SCAN.equals(taskType)) {
+            return "enhancement-scan";
         }
         return null;
     }

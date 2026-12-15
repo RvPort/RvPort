@@ -22,6 +22,8 @@ public record ReviewDecision(ReviewState state, ReviewState restoreState, String
             case RESTORE -> state != ReviewState.EXCLUDED ? this
                     : new ReviewDecision(restoreState == null || restoreState == ReviewState.EXCLUDED
                             ? ReviewState.PENDING_REVIEW : restoreState, null, null);
+            // 增强处置走 ReviewWorkspaceService.patch 的专用分支（不构造普通 decision），此处防御拒绝
+            case ACCEPT_ENHANCEMENT, OVERTURN_ENHANCEMENT, CONFIRM_INSERT -> throw invalid();
         };
     }
 

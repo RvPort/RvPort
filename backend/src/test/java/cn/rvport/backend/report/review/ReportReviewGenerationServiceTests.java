@@ -335,4 +335,22 @@ class ReportReviewGenerationServiceTests {
     }
     ReportGenerateRequest request(ReportMode mode) { return new ReportGenerateRequest(source,mode,"ctx",null,null); }
     void code(String code,Runnable action) { assertThatThrownBy(action::run).isInstanceOfSatisfying(ApiException.class,e->assertThat(e.code()).isEqualTo(code)); }
+
+    @Test void executorChainRuntimeBypassesWorkerSandboxBlock() {
+        // AI_ENHANCED 走执行器链（OPENCODE）时 worker 沙箱 UNAVAILABLE 不阻塞 AI 生成
+        var opencodeConfig=config(); // agentType=CODEX 时被沙箱链阻塞，改用 OPENCODE 构造
+        var openRuntime=new AgentRuntimesRecord(); openRuntime.setId(UUID.randomUUID()); openRuntime.setExecutablePath("agent"); openRuntime.setEnabled(true); openRuntime.setAgentType("OPENCODE");
+        var profile=new ModelProfilesRecord(); profile.setId(UUID.randomUUID()); profile.setOwnerUserId(actor); profile.setEnabled(true);
+        var openConfig=new AgentModelRuntimeConfig(openRuntime,profile,new CodexProviderResolvedConfig(true,"opencode",CodexProviderType.OPENAI_COMPATIBLE,
+                "http://fake.invalid","test",CodexProviderWireApi.CHAT,"fake",60,60));
+        when(models.resolveAgentForStage(ModelProfileStage.REPORT_AI_REVIEW,actor)).thenReturn(openConfig);
+        var ownFinding=Map.<String,Object>of("sourceType","KB_FINDING","sourceRunId",UUID.randomUUID(),"sourceRefId",UUID.randomUUID(),"title","问题");
+        var selected=new ReportInputSelectionPolicy.Selection(project,source,"ctx",List.of(new ReportInputSelectionPolicy.Source(
+                "KB_FINDING",UUID.randomUUID(),"SUCCEEDED",null,null,Map.of(),List.of(ownFinding),List.of(ownFinding))));
+        when(policy.current(project)).thenReturn(selected);
+        when(capabilities.current(openConfig.runtime(),true)).thenReturn(Map.of("status","UNAVAILABLE","executionRequired",true));
+        var blocked=service.readiness(project,source,actor,false);
+        assertThat(blocked).containsEntry("canGenerateAi",true).containsEntry("recommendedMode","AI_ENHANCED");
+        assertThat((List<?>)blocked.get("aiBlockers")).isNullOrEmpty();
+    }
 }

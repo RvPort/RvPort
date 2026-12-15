@@ -481,6 +481,12 @@ export default function AssessmentGenerationPanel({
         </span>
         <div className={setupStyles.reportActions}>
           <span>{currentRun.mode === 'AI_ENHANCED' ? 'AI 增强已完成' : '普通报告已生成'}</span>
+          {currentRun.mode === 'AI_ENHANCED' && currentRun.enhancementSummary ? (
+            <span>
+              AI 增强：剔除 {currentRun.enhancementSummary.counts.REMOVE ?? 0} · 优化{' '}
+              {currentRun.enhancementSummary.counts.ADJUST ?? 0}
+            </span>
+          ) : null}
           {report ? (
             <>
               <Button

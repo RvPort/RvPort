@@ -65,6 +65,29 @@ class BatchedTaskLogSinkTests {
     }
 
     @Test
+    void hugeLinesAreTruncatedToTaskLogCap() {
+        // 真机 OOM 教训：pi 巨型 ndjson 事件（GLM thinking_delta / 工具全文 107KB+）
+        // 原样攒进无界行缓冲 → StringBuilder 涨破 2^31 → worker OOM → 任务卡死。
+        // 合同：任务日志单行截断到 MAX_LOG_LINE_CHARS，附截断标记；全量原文仍落 executor.log。
+        var context = mock(TaskExecutionContext.class);
+        var sink = new BatchedTaskLogSink(context);
+        String huge = "[STDOUT] {\"type\":\"message_update\",\"delta\":\"" + "x".repeat(107_000) + "\"}";
+        sink.accept(huge);
+        sink.flush();
+        var logged = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(context).log(org.mockito.ArgumentMatchers.eq(TaskLogType.STDOUT), logged.capture());
+        String line = logged.getValue();
+        assertThat(line.length()).isLessThan(BatchedTaskLogSink.MAX_LOG_LINE_CHARS + 200);
+        assertThat(line).contains("…[truncated " + (huge.length() - BatchedTaskLogSink.MAX_LOG_LINE_CHARS) + " chars]");
+        // 正常行不受影响
+        sink.accept("[STDOUT] normal line");
+        sink.flush();
+        var logged2 = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(context, org.mockito.Mockito.times(2)).log(org.mockito.ArgumentMatchers.eq(TaskLogType.STDOUT), logged2.capture());
+        assertThat(logged2.getAllValues().get(1)).isEqualTo("[STDOUT] normal line\n");
+    }
+
+    @Test
     void executorOutcomeSkippedWhenBothStreamsBlank() {
         var context = mock(TaskExecutionContext.class);
         AiMigrationAgentRuntime.logExecutorOutcomeToTask(context,
