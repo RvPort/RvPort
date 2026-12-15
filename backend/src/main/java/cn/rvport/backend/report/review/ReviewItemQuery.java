@@ -9,7 +9,12 @@ import java.util.Map;
 import org.springframework.http.HttpStatus;
 
 public record ReviewItemQuery(Integer page,Integer pageSize,Long draftVersion,String reviewState,String origin,
-        String sourceType,String findingKind,String riskLevel,String fileKey,String keyword,String sortBy,String sortOrder) {
+        String sourceType,String findingKind,String riskLevel,String fileKey,String keyword,String sortBy,String sortOrder,
+        String enhancement) {
+    public ReviewItemQuery(Integer page,Integer pageSize,Long draftVersion,String reviewState,String origin,
+            String sourceType,String findingKind,String riskLevel,String fileKey,String keyword,String sortBy,String sortOrder) {
+        this(page,pageSize,draftVersion,reviewState,origin,sourceType,findingKind,riskLevel,fileKey,keyword,sortBy,sortOrder,null);
+    }
     public PageResponse<Map<String,Object>> apply(List<Map<String,Object>> values) {
         return filteredPage(values).page();
     }
@@ -19,6 +24,7 @@ public record ReviewItemQuery(Integer page,Integer pageSize,Long draftVersion,St
     public void validate() {
         int number=page==null?1:page, size=pageSize==null?50:pageSize;
         if(number<1 || size<1 || size>200 || keyword!=null && keyword.trim().length()>256
+                || enhancement!=null && !List.of("PROPOSED","REMOVE","ADJUST","INSERT").contains(enhancement)
                 || sortOrder!=null && !List.of("asc","desc").contains(sortOrder)
                 || sortBy!=null && !List.of("createdAt","path","line","riskLevel","reviewState","title").contains(sortBy)) throw invalid();
     }
@@ -47,19 +53,26 @@ public record ReviewItemQuery(Integer page,Integer pageSize,Long draftVersion,St
                 "findingKind",text(findingKind),"riskLevel",text(riskLevel),"fileKey",text(fileKey)).entrySet()) {
             if(!entry.getValue().isEmpty() && !entry.getValue().equals(text(value(item,entry.getKey())))) return false;
         }
+        if(enhancement!=null && !enhancement.isEmpty()) {
+            Object suggestion=value(item,"enhancement");
+            if(!(suggestion instanceof Map<?,?> s)) return false; // 无建议的条目不命中任何增强过滤
+            String verdict=String.valueOf(s.get("verdict")), state=String.valueOf(s.get("state"));
+            if(enhancement.equals("PROPOSED") && !"PROPOSED".equals(state)) return false;
+            if(!enhancement.equals("PROPOSED") && (!enhancement.equals(verdict) || !"PROPOSED".equals(state))) return false;
+        }
         if(keyword==null || keyword.isBlank()) return true;
         String search=keyword.trim().toLowerCase(Locale.ROOT);
         return ReviewDisplayTextExtractor.text(item).anyMatch(value->value.toLowerCase(Locale.ROOT).contains(search));
     }
     private Comparator<Map<String,Object>> comparator(String field) {
         if(field.equals("line")) return Comparator.comparingLong(v->v.get("startLine") instanceof Number n?n.longValue():Long.MAX_VALUE);
-        if(field.equals("riskLevel")) return Comparator.comparingInt(v->{
-            String risk=text(value(v,"riskLevel"));
-            return switch(risk) { case "CRITICAL"->0; case "HIGH"->1; case "MEDIUM"->2; case "LOW"->3; case "INFO"->4; case "COMMENT"->5; default->6; };
-        });
+        if(field.equals("riskLevel")) return Comparator.comparingInt(v->RISK_RANK.getOrDefault(text(value(v,"riskLevel")),6));
         String key=field.equals("path")?"relativePath":field;
         return Comparator.comparing(v->text(v.get(key)));
     }
+    /** riskLevel → 排序权重（静态映射替代 String-switch：避免编译器 hashCode 分支拉低覆盖率，行为一致）。 */
+    private static final Map<String,Integer> RISK_RANK=Map.of(
+            "CRITICAL",0,"HIGH",1,"MEDIUM",2,"LOW",3,"INFO",4,"COMMENT",5);
     private Object value(Map<String,Object> item,String key) {
         if(item.containsKey(key)) return item.get(key);
         if(item.get("originalSnapshot") instanceof Map<?,?> original) return original.get(key);

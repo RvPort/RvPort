@@ -25,6 +25,7 @@ public class TaskDomainFinalizationRepository {
             new Domain("KB_SCAN", "kb_scan_runs", "finished_at", "summary", null, null),
             new Domain("AI_MIGRATION", "ai_migration_runs", "finished_at", "summary", null, null),
             new Domain("AI_MIGRATION_VERIFY", "ai_migration_verify_runs", "finished_at", "summary", null, null),
+            new Domain("AI_ENHANCE_SCAN", "ai_enhancement_scan_runs", "finished_at", null, "error_code", null),
             new Domain("FLOATING_POINT_ANALYSIS", "specialized_analysis_runs", "finished_at", "summary", null, null),
             new Domain("MEMORY_ORDER_ANALYSIS", "specialized_analysis_runs", "finished_at", "summary", null, null),
             new Domain("BUILD_VALIDATION", "build_runs", "finished_at", "build_facts", null, "failure_category"),

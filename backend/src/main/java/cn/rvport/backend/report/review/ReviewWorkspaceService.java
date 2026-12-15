@@ -1,5 +1,6 @@
 package cn.rvport.backend.report.review;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import cn.rvport.backend.artifact.StoredArtifactService;
 import cn.rvport.backend.common.error.ApiException;
 import cn.rvport.backend.project.ProjectAccessService;
@@ -25,11 +26,32 @@ public class ReviewWorkspaceService {
     private final ReportOrganizationRepository files;
     private final StoredArtifactService artifacts;
     private final ObjectMapper mapper;
+    private final ReportEnhancementRepository enhancements;
     public ReviewWorkspaceService(ReviewWorkspaceRepository repository,ProjectAccessService access,
             ReportInputSelectionPolicy selection,ReportOrganizationRepository files,StoredArtifactService artifacts,ObjectMapper mapper) {
+        this(repository,access,selection,files,artifacts,mapper,null);
+    }
+    @Autowired
+    public ReviewWorkspaceService(ReviewWorkspaceRepository repository,ProjectAccessService access,
+            ReportInputSelectionPolicy selection,ReportOrganizationRepository files,StoredArtifactService artifacts,ObjectMapper mapper,
+            ReportEnhancementRepository enhancements) {
         this.repository=repository; this.access=access; this.selection=selection; this.files=files; this.artifacts=artifacts; this.mapper=mapper;
+        this.enhancements=enhancements;
     }
 
+    private static ReviewState decisionStateOf(Map<String,Object> old) {
+        try { return ReviewState.valueOf(String.valueOf(old.get("reviewState"))); }
+        catch (RuntimeException ex) { return ReviewState.PENDING_REVIEW; }
+    }
+    private static ReviewState decisionRestoreStateOf(Map<String,Object> old) {
+        try { return ReviewState.valueOf(String.valueOf(old.get("restoreState"))); }
+        catch (RuntimeException ex) { return ReviewState.PENDING_REVIEW; }
+    }
+    private static String text(Object value) { return value==null?"":String.valueOf(value); }
+    /** 工作台条目装配：PROPOSED/ACCEPTED 建议随条目返回（OVERTURNED 由 repository 决定可见性）。 */
+    public java.util.Optional<ReportEnhancementSuggestion> enhancementOf(UUID report,UUID itemId) {
+        return enhancements.suggestionOf(report,itemId);
+    }
     @Transactional
     public Map<String,Object> patch(UUID report,ReviewPatchRequest body,String key,UUID actor,boolean admin) {
         var draft=lock(report,actor,admin);
@@ -41,9 +63,40 @@ public class ReviewWorkspaceService {
         var ids=new java.util.HashSet<UUID>();
         List<Map<String,Object>> previous=new ArrayList<>();
         List<ReviewDecision> decisions=new ArrayList<>();
+        Map<UUID,ReviewAction> enhancementActions=new LinkedHashMap<>();
         for(var item:body.items()) {
             if(item==null || item.id()==null || !ids.add(item.id())) throw bad("REPORT_REVIEW_ACTION_INVALID");
             Map<String,Object> old=repository.item(report,item.id()).orElseThrow(()->missing("REPORT_REVIEW_ITEM_NOT_FOUND"));
+            if(item.action()==ReviewAction.CONFIRM_INSERT) {
+                var suggestion=enhancements.suggestionOf(report,item.id()).orElseThrow(()->missing("REPORT_ENHANCEMENT_NOT_PROPOSED"));
+                if(suggestion.verdict()!=EnhancementVerdict.INSERT) throw bad("REPORT_ENHANCEMENT_NOT_INSERT");
+                enhancements.decide(report,item.id(),true,actor);
+                repository.insertEnhancementFinding(report,item.id(),suggestion.adjustment().severity());
+                repository.event(report,item.id(),actor,item.action().name(),draft.version()+1,old,
+                        repository.item(report,item.id()).orElseThrow());
+                previous.add(old); decisions.add(null);
+                enhancementActions.put(item.id(),item.action());
+                continue;
+            }
+            if(item.action()==ReviewAction.ACCEPT_ENHANCEMENT || item.action()==ReviewAction.OVERTURN_ENHANCEMENT) {
+                boolean accept=item.action()==ReviewAction.ACCEPT_ENHANCEMENT;
+                var suggestion=enhancements.suggestionOf(report,item.id()).orElseThrow(()->missing("REPORT_ENHANCEMENT_NOT_PROPOSED"));
+                enhancements.decide(report,item.id(),accept,actor);
+                if(accept && suggestion.verdict()==EnhancementVerdict.REMOVE) {
+                    // 人工接受 REMOVE：条目 EXCLUDED，exclusion_reason 记 AI 理由（人决策、AI 建议，审计可溯）。
+                    // 已 EXCLUDED 条目保持既有 restore_state（0134 CHECK 要求 EXCLUDED 的 restore_state 非空）。
+                    var current=decisionStateOf(old);
+                    var decision=new ReviewDecision(ReviewState.EXCLUDED,
+                            current==ReviewState.EXCLUDED?decisionRestoreStateOf(old):current,suggestion.reason());
+                    repository.updateDecision(report,item.id(),decision,suggestion.reasonEn());
+                } else if(accept && suggestion.verdict()==EnhancementVerdict.ADJUST && suggestion.adjustment()!=null) {
+                    // 人工接受 ADJUST：仅展示层合并，original_snapshot 不动
+                    repository.mergeAdjustmentDisplay(report,item.id(),suggestion.adjustment());
+                }
+                previous.add(old); decisions.add(null); // 处置建议不计入普通 decision 链
+                enhancementActions.put(item.id(),item.action()); // 第二循环统一发 event/changedItems
+                continue;
+            }
             ReviewDecision decision=decision(old).apply(item.action(),item.reason());
             optionalText(item.reasonEn(),4000);
             previous.add(old); decisions.add(decision);
@@ -52,6 +105,14 @@ public class ReviewWorkspaceService {
         List<Map<String,Object>> changedItems=new ArrayList<>();
         for(int i=0;i<body.items().size();i++) {
             var item=body.items().get(i); var old=previous.get(i); var decision=decisions.get(i);
+            if(decision==null) {
+                changed=true;
+                var action=enhancementActions.get(item.id());
+                repository.event(report,item.id(),actor,action.name(),draft.version()+1,old,
+                        repository.item(report,item.id()).orElseThrow());
+                changedItems.add(repository.item(report,item.id()).orElseThrow());
+                continue;
+            }
             String reasonEn=decision.state()==ReviewState.EXCLUDED?item.reasonEn():null;
             boolean explicitInclude = item.action() == ReviewAction.INCLUDE && !Boolean.TRUE.equals(old.get("hasManualDecision"));
             if(!explicitInclude && decision.equals(decision(old)) && Objects.equals(reasonEn,old.get("exclusionReasonEn"))) continue;
@@ -126,6 +187,7 @@ public class ReviewWorkspaceService {
         var draft=authorized(report,actor,admin);
         var response=new LinkedHashMap<>(repository.item(report,item).orElseThrow(()->missing("REPORT_REVIEW_ITEM_NOT_FOUND")));
         response.putAll(displayFields(response));
+        enhancements.suggestionOf(report,item).ifPresent(value->response.put("enhancement",value));
         response.put("draftVersion",draft.version()); response.putAll(availability(draft)); return response;
     }
 
@@ -135,9 +197,13 @@ public class ReviewWorkspaceService {
         if(query.draftVersion()!=null && query.draftVersion()!=draft.version()) throw conflict("REPORT_DRAFT_CONFLICT");
         var filtered=repository.page(report,query);
         var page=filtered.page();
+        Map<UUID,ReportEnhancementSuggestion> suggestions=enhancements.listByReport(report);
         Map<String,Object> response=summary(draft);
         response.put("filteredSummary",filtered.summary());
-        response.put("items",page.items().stream().map(row->{var result=new LinkedHashMap<>(row); result.putAll(displayFields(row)); return result;}).toList()); response.put("total",page.total()); response.put("page",page.page());
+        response.put("items",page.items().stream().map(row->{var result=new LinkedHashMap<>(row); result.putAll(displayFields(row));
+            var suggestion=suggestions.get(row.get("id"));
+            if(suggestion!=null) result.put("enhancement",suggestion);
+            return result;}).toList()); response.put("total",page.total()); response.put("page",page.page());
         response.put("pageSize",page.pageSize()); response.put("hasMore",page.hasMore()); response.put("draftVersion",draft.version());
         return response;
     }

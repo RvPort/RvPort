@@ -127,6 +127,27 @@ class LiquibaseMigrationTests {
         assertCheckConstraintContains(jdbcTemplate, "source_commit_records", "source_commit_records_origin_check", "VERIFY_REPAIR");
         // 真值表行为断言：claimVerifyRepair 行形态可插入；task/attempt 双空与 task 空 attempt 非空的 VERIFY_REPAIR 被拒
         assertVerifyRepairTruthTable(jdbcTemplate);
+        // 0146：增强建议表——verdict/state CHECK、(report_id,item_id) 唯一、决策完整性 CHECK
+        assertTablesExist(jdbcTemplate, List.of("report_enhancement_suggestions"));
+        assertCheckConstraintContains(jdbcTemplate, "report_enhancement_suggestions",
+                "report_enhancement_suggestions_verdict_check", "REMOVE");
+        assertCheckConstraintContains(jdbcTemplate, "report_enhancement_suggestions",
+                "report_enhancement_suggestions_state_check", "OVERTURNED");
+        assertUniqueIndexExists(jdbcTemplate, "report_enhancement_suggestions_report_item_key");
+        assertEnhancementDecisionTruthTable(jdbcTemplate);
+        // ai_enhancement 展示层列存在且可写（ADJUST 接受路径的真实 UPDATE，防止缺列回归）
+        assertEnhancementDisplayColumnUpdatable(jdbcTemplate);
+        // 0147：独立增强扫描任务运行表 + INSERT verdict 扩展
+        assertTablesExist(jdbcTemplate, List.of("ai_enhancement_scan_runs"));
+        assertCheckConstraintContains(jdbcTemplate, "report_enhancement_suggestions",
+                "report_enhancement_suggestions_verdict_check", "INSERT");
+        assertCheckConstraintContains(jdbcTemplate, "ai_enhancement_scan_runs",
+                "ai_enhancement_scan_runs_status_check", "RUNNING");
+        assertCheckConstraintContains(jdbcTemplate, "tasks", "tasks_type_chk", "AI_ENHANCE_SCAN");
+        assertUniqueIndexExists(jdbcTemplate, "ai_enhancement_scan_runs_task_id_key");
+        // 0148：stored_artifacts owner_type 扩 AI_ENHANCE_SCAN（独立链产物通道）
+        assertCheckConstraintContains(jdbcTemplate, "stored_artifacts",
+                "stored_artifacts_owner_type_chk", "AI_ENHANCE_SCAN");
 
         Integer adminCount = jdbcTemplate.queryForObject(
                 "select count(*) from users where username = 'admin'",
@@ -229,6 +250,111 @@ class LiquibaseMigrationTests {
             } catch (org.springframework.dao.DataIntegrityViolationException expected) {
                 jdbcTemplate.execute("rollback to savepoint counterexample2");
             }
+            status.setRollbackOnly();
+        });
+    }
+
+    /**
+     * 0146 决策完整性 CHECK 真值表：PROPOSED 双空可插；ACCEPTED 带 decided_by/decided_at 可插；
+     * ACCEPTED 缺 decided_by 被拒（SAVEPOINT 局部回滚）。全在单事务内构造最小外键链
+     * (project → revision → report → report_review_items) 后回滚，不污染迁移库。
+     */
+    private static void assertEnhancementDecisionTruthTable(JdbcTemplate jdbcTemplate) {
+        var manager = new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbcTemplate.getDataSource());
+        var transaction = new org.springframework.transaction.support.TransactionTemplate(manager);
+        transaction.executeWithoutResult(status -> {
+            UUID actor = jdbcTemplate.queryForObject(
+                    "select id from users where username='admin'", UUID.class);
+            UUID project = UUID.randomUUID();
+            jdbcTemplate.update(
+                    "insert into projects(id,name,stage,status,created_by) values(?,'enhancement-truth','PROJECT_CREATED','ACTIVE',?)",
+                    project, actor);
+            UUID report = UUID.randomUUID();
+            // 外键链：reports.project_source_id_uk (project_id, source_revision_id, id) ← report_review_runs
+            // ← report_review_drafts ← report_review_items。revision 行先建，报告行带 source_revision_id。
+            UUID revision = UUID.randomUUID();
+            jdbcTemplate.update(
+                    "insert into source_revisions(id,project_id,revision_type,is_active,created_by) values (?,?, 'ARCHIVE', true, ?)",
+                    revision, project, actor);
+            UUID reportTask = UUID.randomUUID();
+            jdbcTemplate.update(
+                    "insert into tasks(id,project_id,type,status,input_snapshot,created_by) values (?,?, 'REPORT_GENERATE', 'SUCCEEDED', '{}'::jsonb, ?)",
+                    reportTask, project, actor);
+            jdbcTemplate.update(
+                    "insert into reports(id,project_id,task_id,report_type,status,title,generated_by,source_revision_id) values (?,?,?,?,?,?,?,?)",
+                    report, project, reportTask, "EVALUATION", "SUCCEEDED", "真值表", actor, revision);
+            // review_runs 最小可插形态（ai_summary 默认 '{}'，publish_state 默认 NOT_PUBLISHED）
+            jdbcTemplate.update(
+                    "insert into report_review_runs(report_id,project_id,source_revision_id,mode,context_hash,manifest,configuration_user_id,generation_sequence) "
+                            + "values (?,?,?,?,?,?::jsonb,?,1)",
+                    report, project, revision, "STANDARD", "truth-hash", "{}", actor);
+            // review_items 的 report_id FK 指向 report_review_drafts（draft 先行）
+            jdbcTemplate.update("insert into report_review_drafts(report_id,writable) values (?,true)", report);
+            String insertItem = """
+                    insert into report_review_items(id,report_id,origin,source_type,source_run_id,source_ref_id,identity_hash,evidence_hash,
+                            original_snapshot,review_state,title,title_en,inheritance,created_by)
+                    values (?,?,?,?,?,?,?,?,?::jsonb,'PENDING_REVIEW','条目','Item','{}'::jsonb,?)
+                    """;
+            java.util.function.Consumer<UUID> insertItemFor = itemId -> jdbcTemplate.update(insertItem,
+                    itemId, report, "SCANNER", "KB_FINDING", report, itemId, "identity-" + itemId, "evidence-" + itemId,
+                    "{\"evidence\":{}}", actor);
+            String insertSuggestion = """
+                    insert into report_enhancement_suggestions(id,report_id,item_id,verdict,confidence,reason,reason_en,
+                        source_refs,adjustment,state,decided_by,decided_at)
+                    values (?,?,?,?,?,?,'English',?::jsonb,?::jsonb,?,?,?)
+                    """;
+            // 行形态 1：PROPOSED + decided_by/decided_at 双空 → 可插（每条目恰一条建议：unique (report_id,item_id)）
+            UUID item1 = UUID.randomUUID();
+            insertItemFor.accept(item1);
+            jdbcTemplate.update(insertSuggestion, UUID.randomUUID(), report, item1, "KEEP",
+                    new java.math.BigDecimal("0.90"), "结论成立", "[\"source/a.c:1\"]", null,
+                    "PROPOSED", null, null);
+            // 行形态 2：ACCEPTED + decided_by/decided_at 双非空 → 可插（独立条目）
+            UUID item2 = UUID.randomUUID();
+            insertItemFor.accept(item2);
+            jdbcTemplate.update(insertSuggestion, UUID.randomUUID(), report, item2, "ADJUST",
+                    new java.math.BigDecimal("0.85"), "需优化", "[\"source/a.c:2-6\"]",
+                    "{\"severity\":\"low\",\"suggestion\":\"降级\",\"suggestionEn\":\"Downgrade\"}",
+                    "ACCEPTED", actor, java.time.OffsetDateTime.now());
+            // 反例：ACCEPTED + decided_by NULL → decision_complete_check 拒绝（SAVEPOINT 局部回滚）
+            UUID item3 = UUID.randomUUID();
+            insertItemFor.accept(item3);
+            try {
+                jdbcTemplate.execute("savepoint enh_counterexample");
+                jdbcTemplate.update(insertSuggestion, UUID.randomUUID(), report, item3, "REMOVE",
+                        new java.math.BigDecimal("0.80"), "误报", "[\"source/a.c:3\"]", null,
+                        "ACCEPTED", null, null);
+                throw new IllegalStateException("ACCEPTED without decided_by must violate decision_complete_check");
+            } catch (org.springframework.dao.DataIntegrityViolationException expected) {
+                jdbcTemplate.execute("rollback to savepoint enh_counterexample");
+            }
+            status.setRollbackOnly();
+        });
+    }
+
+
+    /** 0146 补充：report_review_items.ai_enhancement 列存在；最小外键链内真实 UPDATE 一条 JSONB 后回滚。 */
+    private static void assertEnhancementDisplayColumnUpdatable(JdbcTemplate jdbcTemplate) {
+        var manager = new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbcTemplate.getDataSource());
+        var transaction = new org.springframework.transaction.support.TransactionTemplate(manager);
+        transaction.executeWithoutResult(status -> {
+            UUID actor = jdbcTemplate.queryForObject("select id from users where username='admin'", UUID.class);
+            UUID project = UUID.randomUUID();
+            jdbcTemplate.update("insert into projects(id,name,stage,status,created_by) values(?,'enh-col','PROJECT_CREATED','ACTIVE',?)", project, actor);
+            UUID revision = UUID.randomUUID();
+            jdbcTemplate.update("insert into source_revisions(id,project_id,revision_type,is_active,created_by) values (?,?, 'ARCHIVE', true, ?)", revision, project, actor);
+            UUID report = UUID.randomUUID();
+            UUID reportTask = UUID.randomUUID();
+            jdbcTemplate.update("insert into tasks(id,project_id,type,status,input_snapshot,created_by) values (?,?, 'REPORT_GENERATE', 'SUCCEEDED', '{}'::jsonb, ?)", reportTask, project, actor);
+            jdbcTemplate.update("insert into reports(id,project_id,task_id,report_type,status,title,generated_by,source_revision_id) values (?,?,?,?,?,?,?,?)", report, project, reportTask, "EVALUATION", "SUCCEEDED", "列断言", actor, revision);
+            jdbcTemplate.update("insert into report_review_runs(report_id,project_id,source_revision_id,mode,context_hash,manifest,configuration_user_id,generation_sequence) values (?,?,?,?,?,?::jsonb,?,1)", report, project, revision, "STANDARD", "col-hash", "{}", actor);
+            jdbcTemplate.update("insert into report_review_drafts(report_id,writable) values (?,true)", report);
+            UUID item = UUID.randomUUID();
+            jdbcTemplate.update("insert into report_review_items(id,report_id,origin,source_type,source_run_id,source_ref_id,identity_hash,evidence_hash,original_snapshot,review_state,title,title_en,inheritance,created_by) values (?,?,?,?,?,?,?,?,?::jsonb,'PENDING_REVIEW','条目','Item','{}'::jsonb,?)", item, report, "SCANNER", "KB_FINDING", report, item, "i", "e", "{}", actor);
+            jdbcTemplate.update("update report_review_items set ai_enhancement=?::jsonb where report_id=? and id=?",
+                    "{\"severity\":\"low\"}", report, item);
+            String written = jdbcTemplate.queryForObject("select ai_enhancement::text from report_review_items where id=?", String.class, item);
+            org.assertj.core.api.Assertions.assertThat(written).contains("low");
             status.setRollbackOnly();
         });
     }

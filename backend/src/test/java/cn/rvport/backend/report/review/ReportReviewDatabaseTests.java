@@ -87,20 +87,8 @@ class ReportReviewDatabaseTests {
                 assertThat(stored.path("diagnostics").path("exitCode").isNull()).isTrue();
                 var aiStored=mapper.readTree(db.fetchOne("select ai_summary::text from report_review_runs where report_id=?",report).get(0,String.class));
                 assertThat(aiStored.path("diagnostics")).isEqualTo(stored.path("diagnostics"));
-                var checkpoints=new ReportAiCheckpointRepository(db,mapper);
-                var reservation=checkpoints.reserve(task,failedAttempt,30,60);
-                checkpoints.settle(task,UUID.randomUUID(),reservation,5);
-                assertThat(checkpoints.remaining(task,60)).isEqualTo(30);
-                checkpoints.settle(task,failedAttempt,reservation,5);
-                checkpoints.settle(task,failedAttempt,reservation,1);
-                assertThat(checkpoints.remaining(task,60)).isEqualTo(55);
+                // 检查点仓库（沙箱批处理链）已随执行器改道移除——该表无新写入方，历史行为不再断言
                 var results=List.of(new AiReviewValidator.Result(items.getFirst().id(),AiReviewValidator.Verdict.INSUFFICIENT_EVIDENCE,"不足","Insufficient",null,null,List.of()));
-                String planDigest="a".repeat(64),configDigest="b".repeat(64),changedDigest="c".repeat(64);
-                checkpoints.save(task,planDigest,configDigest,0,results);
-                checkpoints.save(task,planDigest,configDigest,0,results);
-                assertThat(checkpoints.find(task,planDigest,configDigest,0)).contains(results);
-                assertThat(checkpoints.find(task,changedDigest,configDigest,0)).isEmpty();
-                assertThat(checkpoints.find(task,planDigest,changedDigest,0)).isEmpty();
                 assertThat(reviews.matchesExecution(report,actor,null)).isTrue();
                 assertThat(reviews.matchesExecution(report,UUID.randomUUID(),null)).isFalse();
                 assertThat(reviews.manifest(report).items().getFirst().id()).isEqualTo(items.getFirst().id());
@@ -174,6 +162,67 @@ class ReportReviewDatabaseTests {
                 assertThat(sources.dependency(project,source,targetEnv,5,build,targetSnapshot,sourceSnapshot)).isEmpty();
                 conn.rollback();
             } finally { conn.rollback(); }
+        }
+    }
+
+    @Test void enhancementAcceptRemoveExcludesWithAiReasonAndAdjustMergesDisplay() throws Exception {
+        try(var conn=DriverManager.getConnection(System.getenv("RVPORT_MIGRATION_TEST_JDBC_URL"),
+                System.getenv("RVPORT_MIGRATION_TEST_USERNAME"),System.getenv("RVPORT_MIGRATION_TEST_PASSWORD"))) {
+            conn.setAutoCommit(false);
+            try {
+                var db=DSL.using(conn,SQLDialect.POSTGRES);
+                var mapper=new ObjectMapper().findAndRegisterModules();
+                var reviews=new ReviewWorkspaceRepository(db,mapper);
+                var enhancements=new ReportEnhancementRepository(db,mapper);
+                UUID actor=db.fetchOne("select id from users where username='admin'").get(0,UUID.class);
+                UUID project=UUID.randomUUID(),source=UUID.randomUUID(),task=UUID.randomUUID(),report=UUID.randomUUID();
+                db.execute("insert into projects(id,name,stage,status,created_by) values (?,'enhancement db fixture','PROJECT_CREATED','ACTIVE',?)",project,actor);
+                db.execute("insert into source_revisions(id,project_id,revision_type,is_active,created_by) values (?,?,'ARCHIVE',true,?)",source,project,actor);
+                db.execute("insert into tasks(id,project_id,type,status,input_snapshot,created_by) values (?,?,'REPORT_GENERATE','SUCCEEDED','{}',?)",task,project,actor);
+                var reports=new ReportRepository(db,mapper);
+                reports.createEvaluation(report,project,source,task,"enhancement fixture",actor);
+                UUID removeItem=UUID.randomUUID(),adjustItem=UUID.randomUUID();
+                java.util.function.BiFunction<UUID,String,ReviewItemSnapshot> item=(id,path)->new ReviewItemSnapshot(id,"SCANNER","KB_FINDING",
+                        source,UUID.randomUUID(),"i"+id,"e"+id,Map.of("riskLevel","HIGH"),"标题","Title","key",path,2,1,4,null,"hash",null,null,
+                        new ReviewDecision(ReviewState.PENDING_REVIEW,null,null),null,Map.of(),actor);
+                db.execute("insert into report_review_runs(report_id,project_id,source_revision_id,mode,context_hash,manifest,configuration_user_id,generation_sequence,publish_state,active) values (?,?,?,?,?,?::jsonb,?,1,'CURRENT',true)",
+                        report,project,source,"STANDARD","db-fixture-hash","{}",actor);
+                var manifest=new ReportReviewManifest(project,source,"db-fixture-hash",ReportMode.STANDARD,
+                        new ReportInputSelectionPolicy.Selection(project,source,"db-fixture-hash",List.of()),
+                        new ReportSourceSnapshotService.Manifest(source,"digest",List.of(),null),
+                        List.of(item.apply(removeItem,"src/r.c"),item.apply(adjustItem,"src/a.c")),null,null);
+                reviews.initializeDraft(report,true,manifest.items(),List.of());
+                reviews.rebuildProjection(report,manifest);
+                // 两条 PROPOSED 建议：REMOVE + 部分字段 ADJUST
+                enhancements.replaceProposals(report,List.of(
+                    new ReportEnhancementSuggestion(removeItem,EnhancementVerdict.REMOVE,new java.math.BigDecimal("0.8"),
+                        "源码核实：条件编译分支内不参与编译","Guarded by preprocessor branch",
+                        List.of("source:key:hash:1-2"),null,"PROPOSED"),
+                    new ReportEnhancementSuggestion(adjustItem,EnhancementVerdict.ADJUST,new java.math.BigDecimal("0.85"),
+                        "降级理由","Downgrade reason",List.of("source:key:hash:3"),
+                        new ReportEnhancementSuggestion.Adjustment("low",null,null,null,null),"PROPOSED")));
+                var policy=mock(ReportInputSelectionPolicy.class);
+                when(policy.current(project)).thenReturn(new ReportInputSelectionPolicy.Selection(project,source,"db-fixture-hash",List.of()));
+                var service=new ReviewWorkspaceService(reviews,mock(cn.rvport.backend.project.ProjectAccessService.class),
+                        policy,new ReportOrganizationRepository(db,mapper),
+                        mock(cn.rvport.backend.artifact.StoredArtifactService.class),mapper,enhancements);
+                // 接受 REMOVE：条目 EXCLUDED 且 exclusion_reason=AI 理由（真库 UPDATE 路径）
+                service.patch(report,new ReviewPatchRequest(0L,List.of(new ReviewPatchRequest.Item(removeItem,ReviewAction.ACCEPT_ENHANCEMENT,null,null))),"k1",actor,false);
+                var afterRemove=reviews.item(report,removeItem).orElseThrow();
+                assertThat(afterRemove.get("reviewState")).isEqualTo("EXCLUDED");
+                assertThat(String.valueOf(afterRemove.get("exclusionReason"))).contains("条件编译分支");
+                // 接受部分字段 ADJUST：ai_enhancement 列真实合并，无 NPE 无缺列错误
+                var draft2=reviews.draft(report).orElseThrow();
+                service.patch(report,new ReviewPatchRequest(draft2.version(),List.of(new ReviewPatchRequest.Item(adjustItem,ReviewAction.ACCEPT_ENHANCEMENT,null,null))),"k2",actor,false);
+                var merged=db.fetchOne("select ai_enhancement::text as v from report_review_items where id=?",adjustItem).get("v",String.class);
+                assertThat(merged).contains("low").doesNotContain("actionable");
+                // 已处置行不被重跑改写（I4）：重放同 id KEEP 建议 → 原行保留
+                enhancements.replaceProposals(report,List.of(new ReportEnhancementSuggestion(removeItem,EnhancementVerdict.KEEP,
+                        new java.math.BigDecimal("0.9"),"推翻前建议","Overwritten proposal",List.of(),null,"PROPOSED")));
+                var kept=db.fetchOne("select verdict::text as v,state::text as s from report_enhancement_suggestions where report_id=? and item_id=?",report,removeItem);
+                assertThat(kept.get("s",String.class)).isEqualTo("ACCEPTED");
+                assertThat(kept.get("v",String.class)).isEqualTo("REMOVE");
+            } finally {conn.rollback();}
         }
     }
 }

@@ -35,6 +35,9 @@ public class ReportReviewGenerationService {
     private final cn.rvport.backend.source.baseline.SourceBaselineEligibility sourceBaseline;
     private final cn.rvport.backend.source.baseline.SourceWorkspaceQueryService sourceWorkspaces;
     private final ReportAiBudget aiBudget;
+    private ReportEnhancementRepository enhancements; // 可选装配：增强摘要进 latest 端点
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    public void setEnhancements(ReportEnhancementRepository enhancements) { this.enhancements=enhancements; }
     public ReportReviewGenerationService(ProjectAccessService access,ReportInputSelectionPolicy policy,ReviewWorkspaceRepository reviews,
             SourceRepository sources,ReportSourceSnapshotService sourceSnapshots,ReviewSnapshotFactory snapshots,ModelProfileService models,
             TaskService tasks,ReportRepository reports,ObjectMapper mapper,PlatformTransactionManager transactionManager,
@@ -103,7 +106,8 @@ public class ReportReviewGenerationService {
             var items=snapshots.create(current,source,actor,base,previous);
             if(configured!=null)requireAiCount(items.stream().filter(i->"SCANNER".equals(i.origin()) && i.decision().state()!=ReviewState.EXCLUDED).count());
             boolean executionRequired=items.stream().anyMatch(item->"SCANNER".equals(item.origin()) && item.decision().state()!=ReviewState.EXCLUDED);
-            if(configured!=null && "UNAVAILABLE".equals(capabilities.current(configured.runtime(),executionRequired).get("status")))
+            // AI_ENHANCED 走执行器容器（无 Landlock 依赖），worker 沙箱 UNAVAILABLE 不阻塞执行器链
+            if(configured!=null && !"OPENCODE".equals(configured.runtime().getAgentType()) && "UNAVAILABLE".equals(capabilities.current(configured.runtime(),executionRequired).get("status")))
                 throw new ApiException(HttpStatus.CONFLICT,"REPORT_AI_SANDBOX_UNAVAILABLE","报告 AI 执行沙箱不可用",
                         Map.of("messageEn","The report AI execution sandbox is unavailable","recoveryAction","CHECK_WORKER_ENVIRONMENT"));
             var manifest=new ReportReviewManifest(project,current.sourceRevisionId(),current.contextHash(),request.mode(),current,source,
@@ -146,7 +150,9 @@ public class ReportReviewGenerationService {
                 "message","待复核条目数超过任务上限","messageEn","The number of review items exceeds the task limit",
                 "recoveryAction","ADJUST_INPUT_OR_CONFIGURATION","actual",aiCount,"limit",aiBudget.maxTotalItems()));
         var capability=capabilities.current(configured==null?null:configured.runtime(),executionRequired);
-        boolean executionBlocked="UNAVAILABLE".equals(capability.get("status"));
+        // AI_ENHANCED 走执行器链时 worker 沙箱探针不适用（执行器容器无 Landlock 依赖）
+        boolean sandboxChain=configured==null || !"OPENCODE".equals(configured.runtime().getAgentType());
+        boolean executionBlocked="UNAVAILABLE".equals(capability.get("status")) && sandboxChain;
         if(executionBlocked) blockers.add(Map.of("category","EXECUTION","code","REPORT_AI_SANDBOX_UNAVAILABLE",
                 "message","报告 AI 执行沙箱不可用","messageEn","The report AI execution sandbox is unavailable","recoveryAction","CHECK_WORKER_ENVIRONMENT"));
         Map<String,Object> result=new LinkedHashMap<>();
@@ -206,9 +212,28 @@ public class ReportReviewGenerationService {
         result.put("regenerationBaseDraftVersion",base==null?null:base.version());
         var latest=reviews.latestGeneration(project);
         result.put("currentReportId",current); result.put("latestGenerationId",latest.orElse(null));
-        result.put("latestGeneration",latest.flatMap(reviews::runSummary).orElse(null));
-        result.put("currentReport",current==null?null:reviews.runSummary(current).orElse(null));
+        result.put("latestGeneration",latest.flatMap(reviews::runSummary).map(s->withEnhancementSummary(s,latest.orElse(null))).orElse(null));
+        result.put("currentReport",current==null?null:reviews.runSummary(current).map(s->withEnhancementSummary(s,current)).orElse(null));
         return result;
+    }
+    /** 面板增强计数（C3 接线）：读建议表实时汇总，无建议时不出键（前端 null 安全）。 */
+    private Map<String,Object> withEnhancementSummary(Map<String,Object> summary,UUID reportId) {
+        if(enhancements==null || reportId==null) return summary;
+        var counts=enhancements.summary(reportId);
+        if(counts.isEmpty()) return summary;
+        var value=new LinkedHashMap<String,Object>();
+        long keep=0,remove=0,adjust=0;
+        for(var entry:counts.entrySet()) {
+            String key=entry.getKey();
+            if(key.startsWith("keep")) keep+=((Number)entry.getValue()).longValue();
+            else if(key.startsWith("remove")) remove+=((Number)entry.getValue()).longValue();
+            else if(key.startsWith("adjust")) adjust+=((Number)entry.getValue()).longValue();
+        }
+        value.put("section","AI 增强");
+        value.put("counts",Map.of("KEEP",keep,"REMOVE",remove,"ADJUST",adjust));
+        value.put("removed",List.of()); // 清单在报告制品 enhancementSummary.removed，面板只消费计数
+        summary.put("enhancementSummary",value);
+        return summary;
     }
     private ReviewWorkspaceRepository.Draft regenerationBase(UUID project, ReportInputSelectionPolicy.Selection selected) {
         return reviews.currentReport(project).flatMap(reviews::draft)
