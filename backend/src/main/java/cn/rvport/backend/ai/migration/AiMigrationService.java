@@ -337,7 +337,6 @@ public class AiMigrationService {
         return task;
     }
 
-    @Transactional(readOnly = true)
     /**
      * 发起性能优化（迁移抽屉第三步）：资格链 = 迁移 SUCCEEDED + 最新构建验证 SUCCEEDED
      * （正确性收口是优化前置）+ 单飞行互斥（同 verify 的 hasActive 语义）。

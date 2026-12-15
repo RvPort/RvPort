@@ -141,8 +141,8 @@ public class AiMigrationOptimizeRuntime {
                 throw new TaskExecutionException(TaskErrorCode.AI_MIGRATION_OPTIMIZE_OUTPUT_MISSING,
                         "性能优化未产出结果文件 / Optimization produced no result file", null);
             }
-            JsonNode result = mapper.readTree(Files.readString(resultFile, StandardCharsets.UTF_8));
-            Map<String, Object> summary = summaryOf(result, input.verifiedHead());
+            JsonNode resultJson = mapper.readTree(Files.readString(resultFile, StandardCharsets.UTF_8));
+            Map<String, Object> summary = summaryOf(resultJson, input.verifiedHead());
             storeResultArtifact(run, resultFile, context, summary);
             context.publish(() -> {
                 optimizeRepository.finish(run.id(), "SUCCEEDED", summary);
