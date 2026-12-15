@@ -62,7 +62,7 @@ class AiMigrationVerificationServiceTests {
         // 既有构造参数表尾部追加 verifyRepository、workspaceGateway；其余为既有依赖的 null 占位
         service = new AiMigrationService(migrationRepository, null, sourceRepository, projectAccessService,
                 taskService, models, auditLogService, storedArtifactRepository, null, null,
-                verifyRepository, workspaceGateway);
+                verifyRepository, null, workspaceGateway);
         succeededRun = new AiMigrationRunView(migrationRunId, projectId, UUID.randomUUID(), null,
                 UUID.randomUUID(), "SUCCEEDED", Map.of(), 0, 0, 0, 0, null, null,
                 OffsetDateTime.now(), null, null);
