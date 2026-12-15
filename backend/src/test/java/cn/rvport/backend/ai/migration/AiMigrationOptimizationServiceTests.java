@@ -121,6 +121,25 @@ class AiMigrationOptimizationServiceTests {
     }
 
     @Test
+    void createOptimizationRejectsUnboundModelStageBeforeTaskCreation() {
+        when(migrationRepository.findRun(migrationRunId)).thenReturn(java.util.Optional.of(succeededRun));
+        when(optimizeRepository.latestSucceededVerifyRunIdByMigrationRun(migrationRunId))
+                .thenReturn(java.util.Optional.of(verifyRunId));
+        when(optimizeRepository.hasActiveByMigrationRun(migrationRunId)).thenReturn(false);
+        // 模型未绑定：发起即快速失败（同 createMigration 的 resolveStageBinding 语义），
+        // 不允许落成 PENDING 任务 + PENDING run 后在执行端死锁单飞行守卫。
+        when(models.resolveAgentForStage(cn.rvport.backend.modelprofile.ModelProfileStage.AI_MIGRATION, actorId))
+                .thenThrow(new ApiException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                        "MODEL_ASSIGNMENT_MISSING", "AI 迁移阶段未绑定模型 profile"));
+        assertThatThrownBy(() -> service.createOptimization(projectId, migrationRunId, actorId, true, null))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> assertThat(((ApiException) ex).code())
+                        .isEqualTo("AI_MIGRATION_MODEL_NOT_CONFIGURED"));
+        verify(taskService, Mockito.never()).create(any(TaskCreateCommand.class));
+        verify(optimizeRepository, Mockito.never()).createRun(any(), any(), any(), any(), any());
+    }
+
+    @Test
     void createOptimizationSuccessCreatesTaskAndRunRow() {
         when(migrationRepository.findRun(migrationRunId)).thenReturn(java.util.Optional.of(succeededRun));
         when(optimizeRepository.latestSucceededVerifyRunIdByMigrationRun(migrationRunId))

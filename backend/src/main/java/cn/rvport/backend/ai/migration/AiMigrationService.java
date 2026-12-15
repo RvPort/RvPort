@@ -365,6 +365,10 @@ public class AiMigrationService {
             throw new ApiException(HttpStatus.CONFLICT, "AI_MIGRATION_OPTIMIZE_ALREADY_RUNNING",
                     "该迁移运行已有进行中的性能优化 / Optimization already in progress");
         }
+        // 模型快速失败（同 createMigration 的 resolveStageBinding 语义）：发起即拒绝未绑定阶段，
+        // 否则任务落成 PENDING 后 worker 端 resolveModel 在 markRunning 前失败，run 永久 PENDING
+        // 被 hasActiveByMigrationRun 判活跃 → 该迁移永久无法再次发起。
+        resolveStageBinding(actorUserId);
         UUID optimizeRunId = UUID.randomUUID();
         Map<String, Object> inputSnapshot = new LinkedHashMap<>();
         inputSnapshot.put("projectId", projectId);
