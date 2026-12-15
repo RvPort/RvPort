@@ -98,6 +98,34 @@ public class AiMigrationOptimizeRuntime {
         AiMigrationOptimizeRunView run = optimizeRepository.findByTaskId(context.task().id())
                 .orElseThrow(() -> new TaskExecutionException(TaskErrorCode.RESOURCE_NOT_FOUND,
                         "性能优化运行不存在", null));
+        // 终态收口：markRunning 前的任何失败都必须把 PENDING run 落 FAILED——否则 run 永挂
+        // PENDING，被 hasActiveByMigrationRun 判活跃，该迁移永久无法再次发起优化。
+        // markRunning 之后 run 已 RUNNING，主流程自带 finishFailed 路径，这里跳过避免双写。
+        try {
+            optimizeAfterLookup(run, input, context);
+        } catch (IOException | InterruptedException lateFailure) {
+            // markRunning 前的受检失败（workspace 读取等）同样需要终态收口；与主流程
+            // catch 分支语义一致——这里 run 尚未 RUNNING，finishFailed 落 FAILED 后包装传播。
+            finishFailed(run.id(), context, String.valueOf(lateFailure.getMessage()), input.verifiedHead());
+            if (lateFailure instanceof InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+            throw new TaskExecutionException(TaskErrorCode.HANDLER_FAILED,
+                    "性能优化执行失败 / Optimization execution failed: " + lateFailure.getMessage(), lateFailure);
+        } catch (RuntimeException failure) {
+            if (!"RUNNING".equals(run.status())) {
+                finishFailed(run.id(), context,
+                        failure instanceof TaskExecutionException tex ? tex.errorCode()
+                                : String.valueOf(failure.getMessage()),
+                        input.verifiedHead());
+            }
+            throw failure;
+        }
+    }
+
+    /** 资格复检 + 模型解析 + 容器执行 + 终态回写（run 已与任务同源校验过）。 */
+    private void optimizeAfterLookup(AiMigrationOptimizeRunView run, AiMigrationOptimizeInput input,
+            TaskExecutionContext context) throws IOException, InterruptedException {
         if (!Objects.equals(run.migrationRunId(), input.migrationRunId())) {
             throw new TaskExecutionException(TaskErrorCode.PROJECT_MISMATCH, "性能优化运行与任务不匹配", null);
         }
