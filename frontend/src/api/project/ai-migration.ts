@@ -12,6 +12,7 @@ import type {
   AiMigrationRollbackResponse,
   AiMigrationRun,
   AiMigrationSavedCommit,
+  AiMigrationOptimization,
   AiMigrationVerification
 } from '@/types/project/ai-migration'
 import type { ProjectTask } from '@/types/project/task'
@@ -176,4 +177,36 @@ export function getAiMigrationManualCommits(runId: string, signal?: AbortSignal)
 
 export function getAiMigrationManualPatchUrl(runId: string, commit: string) {
   return `/api/ai-migrations/${runId}/editor/commits/${commit}/patch?download=true`
+}
+
+/** 性能优化第三步（AI_MIGRATION_OPTIMIZE）API。 */
+export function createMigrationOptimization(projectId: string, migrationRunId: string) {
+  return request.post<ProjectTask>(
+    `/projects/${projectId}/ai-migrations/${migrationRunId}/optimization`,
+    {},
+    { suppressErrorToast: true }
+  )
+}
+
+export function getMigrationOptimizations(
+  projectId: string,
+  migrationRunId: string,
+  signal?: AbortSignal
+) {
+  return request.get<AiMigrationOptimization[]>(
+    `/projects/${projectId}/ai-migrations/${migrationRunId}/optimizations`,
+    { signal, suppressErrorToast: true }
+  )
+}
+
+export function getMigrationOptimization(optimizeRunId: string, signal?: AbortSignal) {
+  return request.get<AiMigrationOptimization>(`/ai-migrations/optimizations/${optimizeRunId}`, {
+    signal,
+    suppressErrorToast: true
+  })
+}
+
+/** 性能优化产物下载地址（OPTIMIZE_RESULT：optimize_result.json）。 */
+export function getMigrationOptimizationArtifactDownloadUrl(optimizeRunId: string) {
+  return `/api/ai-migrations/optimizations/${optimizeRunId}/optimize-result`
 }
