@@ -134,6 +134,16 @@ public class StoredArtifactService {
     public StoredArtifactView storeFile(UUID projectId, UUID taskId, StoredArtifactOwnerType ownerType,
             UUID ownerId, String artifactType, Path file, String contentType, Map<String, ?> summary,
             String extension, TaskExecutionContext context) throws IOException {
+        if (ownerType == StoredArtifactOwnerType.KB_SCAN && "SCAN_RESULT_JSON".equals(artifactType)) {
+            Path packed = Files.createTempFile("rvport-kb-", ".gz");
+            try {
+                var metadata = KbJsonArchive.encode(file, packed, summary);
+                return KbJsonArchive.logical(storeLargeFile(projectId, taskId, ownerType, ownerId, artifactType,
+                        packed, "application/gzip", metadata, "json.gz", context));
+            } finally {
+                Files.deleteIfExists(packed);
+            }
+        }
         return storeLargeFile(projectId, taskId, ownerType, ownerId, artifactType, file, contentType, summary, extension, context);
     }
 
@@ -271,6 +281,18 @@ public class StoredArtifactService {
         StoredArtifactView artifact = repository.findById(artifactId)
                 .orElseThrow(() -> notFound("ARTIFACT_NOT_FOUND", "制品不存在"));
         try {
+            if (KbJsonArchive.encoded(artifact)) {
+                try (var input = objectStorageService.open(artifact.bucket(), artifact.objectKey())) {
+                    return KbJsonArchive.download(artifact, input);
+                } catch (IOException invalid) {
+                    throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "KB_ARTIFACT_INVALID",
+                            "扫描制品校验失败 / Scan artifact integrity check failed");
+                }
+            }
+            if (artifact.sizeBytes()>262144 && artifact.ownerType()==StoredArtifactOwnerType.MIGRATION_REPORT) {
+                return new StoredArtifactResource(artifact,new org.springframework.core.io.InputStreamResource(
+                        ()->objectStorageService.open(artifact.bucket(),artifact.objectKey())));
+            }
             ObjectStorageObject object = objectStorageService.get(artifact.bucket(), artifact.objectKey());
             return new StoredArtifactResource(artifact, new ByteArrayResource(object.content()));
         } catch (ObjectStorageException ex) {

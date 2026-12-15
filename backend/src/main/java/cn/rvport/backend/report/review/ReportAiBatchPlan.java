@@ -28,7 +28,8 @@ public record ReportAiBatchPlan(String digest,List<List<ReviewItemSnapshot>> bat
                 manifest.baseReportId(),manifest.baseReviewRevision(),manifest.sourceMetadata(),manifest.displayEvidence(),
                 manifest.baseMigrationProjectionVersion(),manifest.policyVersion());
         return new ReportAiBatchPlan(hash(canonical,Map.of("protocol",ReportAiBudget.PROTOCOL,"reader",ReportAiBudget.READER,
-                "readerDigest",readerDigest(),"budget",budget,"manifest",ordered,"ids",expected.stream().map(ReviewItemSnapshot::id).toList())),List.copyOf(batches),expected.size());
+                "readerDigest",readerDigest(),"evidenceFormat","fixed-kb-v2","budget",budget,"manifest",ordered,
+                "ids",expected.stream().map(ReviewItemSnapshot::id).toList())),List.copyOf(batches),expected.size());
     }
     private static String readerDigest() throws IOException {
         try(var input=ReportEvidenceReader.class.getResourceAsStream("ReportEvidenceReader.class")) {

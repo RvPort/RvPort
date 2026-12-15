@@ -251,7 +251,7 @@ class KbScanRuntimeServiceUtilityTests {
         assertThat((String) invoke(defaults, "defaultSourceArch")).isEqualTo("x86");
         assertThat((String) invoke(defaults, "defaultTargetArch")).isEqualTo("riscv64");
         assertThat((int) invoke(defaults, "timeoutSeconds")).isEqualTo(1800);
-        assertThat((long) invoke(defaults, "maxOutputBytes")).isEqualTo(10_485_760L);
+        assertThat((long) invoke(defaults, "maxOutputBytes")).isZero();
 
         Path scanner = Files.createDirectories(tempDir.resolve("scanner"));
         Path output = Files.createDirectories(tempDir.resolve("scanner-output"));
@@ -278,8 +278,18 @@ class KbScanRuntimeServiceUtilityTests {
         assertThat((String) invoke(blankService, "defaultSourceArch")).isEqualTo("x86");
         assertThat((String) invoke(blankService, "defaultTargetArch")).isEqualTo("riscv64");
         assertThat((int) invoke(blankService, "timeoutSeconds")).isEqualTo(1800);
-        assertThat((long) invoke(blankService, "maxOutputBytes")).isEqualTo(10_485_760L);
+        assertThat((long) invoke(blankService, "maxOutputBytes")).isZero();
         assertThat((int) invoke(blankService, "memoryLimitMib")).isEqualTo(2048);
+    }
+
+    @Test
+    void zeroDisablesOnlyTheFileLimitAndNegativeValuesFailConfiguration() {
+        var config = new RvPortProperties.KbScan(null,null,null,null,null,0L,null,null,null,null,null);
+        assertThat(config.maxOutputBytes()).isZero();
+        assertThat(config.memoryLimitMib()).isEqualTo(2048);
+        org.assertj.core.api.Assertions.assertThatIllegalArgumentException()
+                .isThrownBy(() -> new RvPortProperties.KbScan(null,null,null,null,null,-1L,null,null,null,null,null))
+                .withMessageContaining("RVPORT_KB_SCAN_MAX_OUTPUT_BYTES");
     }
 
     @Test

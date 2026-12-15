@@ -23,6 +23,7 @@ public final class KbScanFailure extends TaskExecutionException {
         this.retryable = retryable;
     }
     public Map<String, Object> diagnostics() { return new LinkedHashMap<>(diagnostic); }
+    void addFacts(Map<String,Object> facts) { diagnostic.putAll(facts); }
     public boolean retryable() { return retryable; }
 
     static KbScanFailure create(String code, String phase, TaskExecutionContext context, KbScanView run,

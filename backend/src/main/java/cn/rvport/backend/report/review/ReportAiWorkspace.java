@@ -34,6 +34,10 @@ final class ReportAiWorkspace implements AutoCloseable {
         Map<UUID,Set<String>> result=new LinkedHashMap<>();for(var item:items)result.put(item.id(),allowed.get(item.id()));return result;
     }
     void prepare(ReportReviewManifest manifest,ReportAiBatchPlan plan,StoredArtifactService artifacts) throws IOException {
+        prepare(manifest,plan,artifacts,null);
+    }
+    void prepare(ReportReviewManifest manifest,ReportAiBatchPlan plan,StoredArtifactService artifacts,
+            cn.rvport.backend.kb.KbEvidenceReader reader) throws IOException {
         Files.createDirectories(root.resolve("input/objects"));Files.createDirectories(root.resolve("source"));Files.createDirectories(root.resolve("output"));
         for(var file:manifest.source().files()) {
             context.throwIfCancellationRequested();if(!file.contextAvailable() || file.artifactId()==null)continue;
@@ -71,7 +75,7 @@ final class ReportAiWorkspace implements AutoCloseable {
         for(var batch:plan.batches())for(var item:batch) {
             context.throwIfCancellationRequested();String ref="detail:"+item.id(),path="input/objects/item-"+item.id()+".json";
             // 导航摘要可缩略，完整事实（含标题与人工说明）按原结构流式保存，读分页可无损重组。
-            try {writeJson(path,item);register(ref,path,"EVIDENCE");}
+            try {writeJson(path,materialize(item,reader));register(ref,path,"EVIDENCE");}
             catch(ReportAiFailure failure) {
                 var identity=new LinkedHashMap<String,Object>();identity.put("itemId",item.id());
                 if(item.sourceRunId()!=null)identity.put("sourceRunId",item.sourceRunId());throw failure.context(identity);
@@ -160,6 +164,16 @@ final class ReportAiWorkspace implements AutoCloseable {
             throw ReportAiFailure.invalid("REPORT_AI_REVIEW_INPUT_INVALID");
     }
     private void remember(String path) throws IOException {hashes.put(path,ReportSourceMaterializer.hashFile(root.resolve(path)));}
+    @SuppressWarnings("unchecked")
+    Object materialize(ReviewItemSnapshot item,cn.rvport.backend.kb.KbEvidenceReader reader) {
+        var version=ReportSnapshotStore.reference(item.originalSnapshot());
+        if(version==null) return item;
+        var row=mapper.convertValue(item,LinkedHashMap.class);
+        var original=(Map<String,Object>)row.get("originalSnapshot");
+        var evidence=(Map<String,Object>)original.get("evidence");
+        evidence.put("finding",reader.full(version,item.sourceRefId()));
+        return row;
+    }
     private void writeJson(String path,Object value) throws IOException {
         try(var output=output(path)){mapper.writeValue(output,value);}
         catch(IOException failure) {

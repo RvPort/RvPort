@@ -17,7 +17,7 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class ReportOrganizationRepository {
 
-    private static final Table<?> INPUTS = DSL.table(DSL.name("report_inputs"));
+    private static final Table<?> INPUTS = DSL.table(DSL.name("report_input_summaries"));
     private static final Table<?> CONTEXTS = DSL.table(DSL.name("report_file_contexts"));
     private static final Field<UUID> INPUT_ID = field("id", UUID.class);
     private static final Field<UUID> SOURCE_INPUT_ID = field("input_id", UUID.class);

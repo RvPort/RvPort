@@ -26,6 +26,8 @@ public class ReportAiReviewRuntime {
     private final ObjectMapper mapper;
     private final ReportAiCheckpointRepository checkpoints;
     private final ReportAiBudget budget;
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.jooq.DSLContext storage;
     public ReportAiReviewRuntime(ModelProfileService models,AgentRuntimeAdapterRegistry adapters,StoredArtifactService artifacts,ObjectMapper mapper) {
         this(models,adapters,artifacts,mapper,null,ReportAiBudget.defaults());
     }
@@ -63,7 +65,7 @@ public class ReportAiReviewRuntime {
         }
         List<AiReviewValidator.Result> results=new ArrayList<>();long localSeconds=0;int validatedBatches=0;
         try(var workspace=new ReportAiWorkspace(mapper,budget,context)) {
-            workspace.prepare(manifest,plan,artifacts);
+            workspace.prepare(manifest,plan,artifacts,new cn.rvport.backend.kb.KbEvidenceReader(storage,mapper));
             for(int index=0;index<plan.batches().size();index++) {
                 context.throwIfCancellationRequested();requireConfiguration(manifest,selection,context,configurationDigest);
                 var items=plan.batches().get(index);List<AiReviewValidator.Result> batch;

@@ -11,6 +11,8 @@ import cn.rvport.backend.buildvalidation.BuildValidationRunView;
 import cn.rvport.backend.config.RvPortProperties;
 import cn.rvport.backend.common.path.ServerPathGuard;
 import cn.rvport.backend.kb.KbFindingInput;
+import cn.rvport.backend.kb.KbEvidenceRows;
+import cn.rvport.backend.kb.KbWriteBatch;
 import cn.rvport.backend.kb.KbScanArtifact;
 import cn.rvport.backend.kb.KbScanArtifactType;
 import cn.rvport.backend.kb.KbScanInput;
@@ -118,6 +120,7 @@ public class KbScanRuntimeService {
         validate(input, context);
         KbScanView run = kbScanRepository.findByTaskId(context.task().id())
                 .orElseThrow(() -> new TaskExecutionException(TaskErrorCode.HANDLER_FAILED, "KB 扫描运行记录不存在", null));
+        if (run.status() == TaskStatus.SUCCEEDED) return;
         SourceRevisionView sourceRevision = sourceRepository.findById(run.sourceRevisionId())
                 .orElseThrow(() -> new TaskExecutionException(TaskErrorCode.HANDLER_FAILED, "源码版本不存在", null));
         UUID toolRunId = null;
@@ -214,35 +217,65 @@ public class KbScanRuntimeService {
             if (!Files.exists(resultFile)) {
                 throw diagnosticFailure("KB_SCAN_RESULT_MISSING", phase, context, run, toolRunId, process, false);
             }
-            if (Files.size(resultFile) > maxOutputBytes()) {
-                throw diagnosticFailure("KB_SCAN_RESULT_TOO_LARGE", phase, context, run, toolRunId, process, false);
+            UUID version=UUID.randomUUID();
+            UUID attempt=context.attemptId();
+            context.publish(() -> { kbScanRepository.stage(run,version,attempt); return null; });
+            var batch=new KbWriteBatch(rows -> {
+                context.throwIfCancellationRequested();
+                context.publish(() -> { kbScanRepository.append(version,attempt,rows); return null; });
+            });
+            var output=outputRoot();
+            var stream=new KbResultStream(objectMapper,
+                    (key,text) -> (String)sanitizeValue(text,key,sourceRoot,output),batch,version);
+            KbResultStream.Result imported;
+            try {
+                imported=stream.read(resultFile,maxOutputBytes(),finding ->
+                    mapFindings(run,sourceRoot,new KbScannerResult(DEFAULT_SCHEMA_VERSION,null,null,null,List.of(finding),null)).getFirst(),
+                    item -> new KbEvidenceRows(version,item.id(),batch).index(item.ordinal(),item.input(),item.count(),item.hash()));
+                kbScanRepository.validateStorage(version);
+            } catch (KbResultStream.Limit ex) {
+                throw diagnosticFailure("KB_SCAN_RESULT_TOO_LARGE",phase,context,run,toolRunId,process,false,
+                        Map.of("actual",ex.actual,"limit",ex.maximum,"dimension",ex.dimension,
+                               "unit","DEPTH".equals(ex.dimension)?"levels":"bytes","batch",batch.batches()+1));
+            } catch (IOException | IllegalArgumentException invalid) {
+                throw diagnosticFailure("KB_SCAN_RESULT_INVALID",phase,context,run,toolRunId,process,false,
+                        Map.of("batch",batch.batches()+1));
             }
-            KbScannerResult result;
-            try { result = objectMapper.readValue(resultFile.toFile(), KbScannerResult.class); }
-            catch (IOException | RuntimeException invalid) {
-                throw diagnosticFailure("KB_SCAN_RESULT_INVALID", phase, context, run, toolRunId, process, false);
-            }
-            if (result == null || !DEFAULT_SCHEMA_VERSION.equals(result.schemaVersion())) {
-                throw diagnosticFailure("KB_SCAN_RESULT_INVALID", phase, context, run, toolRunId, process, false);
-            }
-            sanitizeResultArtifact(sourceRoot, outputRoot(), resultFile);
-            sanitizeTextArtifact(sourceRoot, outputRoot(), reportFile);
-            sanitizeTextArtifact(sourceRoot, outputRoot(), logFile);
-            List<KbFindingInput> findings = mapFindings(run, sourceRoot, result);
+            var result=imported.header();
+            sanitizeTextArtifact(sourceRoot, output, reportFile);
+            sanitizeTextArtifact(sourceRoot, output, logFile);
             Map<String, Object> summary = sanitizeMap(
-                    safeSummary(result, findings.size(), compileCommands.summary()), sourceRoot, outputRoot());
+                    safeSummary(result, imported.findings(), compileCommands.summary()), sourceRoot, output);
+            summary.put("diagnosticCount",imported.diagnostics());
+            summary.put("diagnosticsTruncated",imported.diagnostics()>safeList(result.diagnostics()).size());
+            summary.put("importBatches",imported.batches());
+            summary.put("occurrenceCount",imported.occurrences());
             if (effectivePlan != null) summary.putAll(cn.rvport.backend.analysis.AnalysisEvidenceSummary.from(effectivePlan));
             if (inventory != null) summary.put("coverage", inventory.coverage());
 
+            List<KbScanArtifact> pending = new ArrayList<>();
             List<StoredArtifactView> artifacts = new ArrayList<>();
-            artifacts.add(saveArtifact(context, run, KbScanArtifactType.SCAN_RESULT_JSON, resultFile, Map.of("findingCount", findings.size(), "schemaVersion", result.schemaVersion())));
+            artifacts.add(saveArtifact(context, pending, run, KbScanArtifactType.SCAN_RESULT_JSON, resultFile, Map.of("findingCount", imported.findings(), "schemaVersion", result.schemaVersion())));
             if (Files.exists(reportFile)) {
-                artifacts.add(saveArtifact(context, run, KbScanArtifactType.SCAN_REPORT_HTML, reportFile, Map.of("format", "html")));
+                artifacts.add(saveArtifact(context, pending, run, KbScanArtifactType.SCAN_REPORT_HTML, reportFile, Map.of("format", "html")));
             }
             if (Files.exists(logFile)) {
-                artifacts.add(saveArtifact(context, run, KbScanArtifactType.SCAN_LOG, logFile, Map.of("format", "text")));
+                artifacts.add(saveArtifact(context, pending, run, KbScanArtifactType.SCAN_LOG, logFile, Map.of("format", "text")));
             }
 
+            phase = "PUBLISH";
+            UUID completedToolId = toolRunId;
+            context.publish(() -> {
+            kbScanRepository.publishStorage(version,attempt,imported.findings(),imported.occurrences(),artifacts.getFirst().sha256());
+            pending.forEach(kbScanRepository::upsertArtifact);
+            if(sourceFacts!=null)sourceFacts.record(context,run.sourceRevisionId(),summary);
+            kbScanRepository.markSucceeded(run.id(), summary);
+            toolRunRepository.finish(completedToolId, TaskStatus.SUCCEEDED, process.exitCode(), sanitizeMap(Map.of(
+                    "durationMs", process.duration().toMillis(),
+                    "summary", summary
+            ), sourceRoot, outputDir));
+            return null;
+            });
             try {
                 context.publish(() -> { archiveCandidateRegistrar.registerKbScan(run, summary, artifacts); return null; });
                 summary.put("archiveCandidate", Map.of("registered", true));
@@ -252,18 +285,6 @@ public class KbScanRuntimeService {
                 summary.put("archiveCandidate", Map.of("registered", false, "warning", "ARCHIVE_CANDIDATE_REGISTRATION_FAILED"));
                 safeProcessLog(context, TaskLogType.STDERR, "KB 归档候选登记失败，继续发布扫描结果");
             }
-            phase = "PUBLISH";
-            UUID completedToolId = toolRunId;
-            context.publish(() -> {
-            kbScanRepository.replaceFindings(run.id(), findings);
-            if(sourceFacts!=null)sourceFacts.record(context,run.sourceRevisionId(),summary);
-            kbScanRepository.markSucceeded(run.id(), summary);
-            toolRunRepository.finish(completedToolId, TaskStatus.SUCCEEDED, process.exitCode(), sanitizeMap(Map.of(
-                    "durationMs", process.duration().toMillis(),
-                    "summary", summary
-            ), sourceRoot, outputDir));
-            return null;
-            });
             // 已提交的成功结果不得因为辅助进度/日志失败而反转为导入失败。
             try { context.progress(95, "KB 扫描结果已导入"); }
             catch (cn.rvport.backend.worker.TaskAttemptLostException lost) { throw lost; }
@@ -384,7 +405,7 @@ public class KbScanRuntimeService {
                 return withBuild(CompileCommandsContext.fallback("ARTIFACT_OWNER_MISMATCH"), buildRun);
             }
             byte[] content;
-            int budget = (int) Math.min(maxOutputBytes(), 50L * 1024 * 1024);
+            int budget = 50 * 1024 * 1024;
             try (var stream = resource.resource().getInputStream()) { content = stream.readNBytes(budget + 1); }
             if (content.length > budget) return withBuild(CompileCommandsContext.fallback("ARTIFACT_SIZE_LIMIT_EXCEEDED"), buildRun);
             if (bound != null && (!bound.sha256().equals(resource.artifact().sha256()) || !bound.sha256().equals(sha256(content))))
@@ -673,15 +694,6 @@ public class KbScanRuntimeService {
         return sanitized;
     }
 
-    private void sanitizeResultArtifact(Path sourceRoot, Path outputDir, Path resultFile) throws IOException {
-        JsonNode root = objectMapper.readTree(resultFile.toFile());
-        JsonNode sanitized = sanitizeJsonNode(root, null, sourceRoot, outputDir);
-        objectMapper.writerWithDefaultPrettyPrinter().writeValue(resultFile.toFile(), sanitized);
-        if (objectMapper.readTree(resultFile.toFile()) == null) {
-            throw new IOException("脱敏后的 KB Scanner JSON 为空");
-        }
-    }
-
     private JsonNode sanitizeJsonNode(JsonNode node, String fieldName, Path sourceRoot, Path outputDir) {
         if (node == null || node.isNull()) {
             return node;
@@ -730,7 +742,7 @@ public class KbScanRuntimeService {
         return summary;
     }
 
-    private StoredArtifactView saveArtifact(TaskExecutionContext context, KbScanView run, KbScanArtifactType type, Path path, Map<String, Object> summary) throws IOException {
+    private StoredArtifactView saveArtifact(TaskExecutionContext context, List<KbScanArtifact> pending, KbScanView run, KbScanArtifactType type, Path path, Map<String, Object> summary) throws IOException {
         StoredArtifactView storedArtifact = storedArtifactService.storeFile(
                 run.projectId(),
                 run.taskId(),
@@ -748,13 +760,13 @@ public class KbScanRuntimeService {
                 run.id(),
                 type,
                 DEFAULT_SCHEMA_VERSION,
-                sha256(Files.readAllBytes(path)),
+                storedArtifact.sha256(),
                 Files.size(path),
                 path.toAbsolutePath().normalize().toString(),
                 storedArtifact.id(),
                 summary
         );
-        context.publish(() -> { kbScanRepository.upsertArtifact(artifact); return null; });
+        pending.add(artifact);
         return storedArtifact;
     }
 
@@ -794,11 +806,17 @@ public class KbScanRuntimeService {
 
     private KbScanFailure diagnosticFailure(String code, String phase, TaskExecutionContext context, KbScanView run,
             UUID tool, ProcessResult process, boolean retryable) {
+        return diagnosticFailure(code,phase,context,run,tool,process,retryable,Map.of());
+    }
+
+    private KbScanFailure diagnosticFailure(String code, String phase, TaskExecutionContext context, KbScanView run,
+            UUID tool, ProcessResult process, boolean retryable, Map<String,Object> facts) {
         KbScanFailure failure = KbScanFailure.create(code, phase, context, run, tool,
                 process == null ? null : process.exitCode(), process != null && process.timedOut(),
                 process == null ? 0 : process.duration().toMillis(), memoryLimitMib(), timeoutSeconds(),
                 process == null ? List.of() : process.diagnostics(), process == null ? "UNAVAILABLE" : process.diagnosticStatus(),
                 process != null && process.truncated(), process == null || process.incomplete(), retryable);
+        failure.addFacts(facts);
         var details = failure.diagnostics();
         var summary = new LinkedHashMap<String, Object>(details);
         summary.put("failureDiagnostics", details);
@@ -899,7 +917,7 @@ public class KbScanRuntimeService {
 
     private long maxOutputBytes() {
         Long configured = properties.kbScan() == null ? null : properties.kbScan().maxOutputBytes();
-        return configured == null ? 10_485_760L : configured;
+        return configured == null ? 0L : configured;
     }
 
     private String relativePath(Path sourceRoot, String file) {

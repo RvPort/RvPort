@@ -56,6 +56,16 @@ class MigrationStatusWriterDbTests {
                 // 条目由工作台草稿流程落库（report_review_items 的实际生产来源）
                 reviews.initializeDraft(report,true,items,List.of());
                 var writer=new MigrationStatusWriter(db,mapper);
+                UUID profile=UUID.randomUUID(), failedRun=UUID.randomUUID(), anotherRun=UUID.randomUUID();
+                db.execute("insert into model_profiles(id,name,model_provider_type,wire_api,owner_user_id) values (?,?,'OPENAI_COMPATIBLE','CHAT',?)",
+                        profile,"fixture-"+profile,actor);
+                int order=0;
+                for(UUID run:List.of(migrationRun,failedRun,anotherRun)) {
+                    assertThat(db.execute("""
+                            insert into ai_migration_runs(id,project_id,status,model_profile_id,agent_runtime_id,report_id,created_at)
+                            select ?,?,'SUCCEEDED',?,id,?,now()+?*interval '1 second' from agent_runtimes limit 1
+                            """,run,project,profile,report,order++)).isOne();
+                }
                 // 条目级回写：未知条目（报告已重生成等）不报错也不计数
                 int updated=writer.writeStatuses(report,migrationRun,List.of(
                         new MigrationStatusWriter.StatusEntry(fid1.toString(),"MIGRATED"),
@@ -64,30 +74,35 @@ class MigrationStatusWriterDbTests {
                 assertThat(updated).isEqualTo(2);
                 var states=db.fetch("select original_snapshot->>'migrationState' state, original_snapshot->>'migrationRunId' run, "
                         +"review_state, original_snapshot->'evidence'->>'scannerFindingId' fid, original_snapshot->>'fingerprint' fp "
-                        +"from report_review_items where report_id=?",report);
+                        +"from report_review_items_current where report_id=?",report);
                 assertThat(states).extracting(r->r.get("state")).containsExactlyInAnyOrder("MIGRATED","MIGRATION_NO_WORK");
                 assertThat(states).extracting(r->r.get("run")).containsOnly(migrationRun.toString());
                 assertThat(states).extracting(r->r.get("review_state")).containsOnly("PENDING_REVIEW");
                 assertThat(states).extracting(r->r.get("fid")).containsExactlyInAnyOrder(fid1.toString(),fid2.toString());
                 assertThat(states).extracting(r->r.get("fp")).containsOnly(fid1.toString(),fid2.toString());
                 // 失败/取消整批回写
-                UUID failedRun=UUID.randomUUID();
+
                 assertThat(writer.writeFailed(report,failedRun,List.of(fid1.toString(),fid2.toString()))).isEqualTo(2);
-                assertThat(db.fetch("select original_snapshot->>'migrationState' state from report_review_items where report_id=?",report))
+                assertThat(db.fetch("select original_snapshot->>'migrationState' state from report_review_items_current where report_id=?",report))
                         .extracting(r->r.get("state")).containsOnly("MIGRATION_FAILED");
                 // 回滚重算：状态回 NOT_MIGRATED，migrationRunId 保留（追溯最后一次迁移尝试）
                 assertThat(writer.resetToBaseline(report,List.of(fid1.toString()))).isEqualTo(1);
                 var reset=db.fetch("select original_snapshot->>'migrationState' state, original_snapshot->>'migrationRunId' run "
-                        +"from report_review_items where report_id=? and original_snapshot->'evidence'->>'scannerFindingId'=?",report,fid1.toString()).get(0);
+                        +"from report_review_items_current where report_id=? and original_snapshot->'evidence'->>'scannerFindingId'=?",report,fid1.toString()).get(0);
                 assertThat(reset.get("state")).isEqualTo("NOT_MIGRATED");
                 assertThat(reset.get("run")).isEqualTo(failedRun.toString());
                 // id::text 通道：按条目主键（覆写后的投影身份）回写同样命中
-                UUID itemId=db.fetchOne("select id from report_review_items where report_id=? "
+                UUID itemId=db.fetchOne("select id from report_review_items_current where report_id=? "
                         +"and original_snapshot->'evidence'->>'scannerFindingId'=?",report,fid2.toString()).get("id",UUID.class);
-                UUID anotherRun=UUID.randomUUID();
+
                 assertThat(writer.writeStatuses(report,anotherRun,List.of(
                         new MigrationStatusWriter.StatusEntry(itemId.toString(),"MIGRATED")))).isEqualTo(1);
 
+                assertThat(writer.writeFailed(report,migrationRun,List.of(fid2.toString()))).isZero();
+                assertThat(db.fetchSingle("select state from report_item_migration_state where item_id=?",itemId)
+                        .get(0,String.class)).isEqualTo("MIGRATED");
+                assertThat(db.fetchSingle("select original_snapshot->>'migrationState' from report_review_items where id=?",itemId)
+                        .get(0,String.class)).isNull();
         // 运行报告绑定反查与条目读取的真实 SQL（未知运行 → 空）
         var repository=new AiMigrationRepository(db,mapper);
         assertThat(repository.reportIdOf(UUID.randomUUID())).isEmpty();

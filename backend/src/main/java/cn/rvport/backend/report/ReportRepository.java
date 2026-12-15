@@ -1,6 +1,6 @@
 package cn.rvport.backend.report;
 
-import static cn.rvport.backend.jooq.tables.ReportInputs.REPORT_INPUTS;
+import cn.rvport.backend.jooq.tables.ReportInputs;
 import static cn.rvport.backend.jooq.tables.Reports.REPORTS;
 import static cn.rvport.backend.workflow.DomainLatestOrdering.activeFirst;
 
@@ -27,6 +27,8 @@ public class ReportRepository {
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {
     };
 
+    private static final ReportInputs REPORT_INPUTS=ReportInputs.REPORT_INPUTS.as("report_inputs");
+    private static final org.jooq.Table<?> SNAPSHOTS=DSL.table(DSL.name("report_input_summaries")).as("report_inputs");
     private final DSLContext dsl;
     private final ObjectMapper objectMapper;
 
@@ -159,7 +161,7 @@ public class ReportRepository {
 
     public long countInputs(UUID reportId, ReportInputListRequest request) {
         return dsl.selectCount()
-                .from(REPORT_INPUTS)
+                .from(SNAPSHOTS)
                 .where(inputFilter(reportId, request))
                 .fetchOne(0, long.class);
     }
@@ -167,19 +169,19 @@ public class ReportRepository {
     public List<ReportInputView> listInputs(UUID reportId, ReportInputListRequest request) {
         int page = request.normalizedPage();
         int pageSize = request.normalizedPageSize();
-        return dsl.selectFrom(REPORT_INPUTS)
+        return dsl.select(REPORT_INPUTS.fields()).from(SNAPSHOTS)
                 .where(inputFilter(reportId, request))
                 .orderBy(inputSort(request))
                 .limit(pageSize)
                 .offset((page - 1) * pageSize)
-                .fetch(record -> ReportInputView.from(record, jsonbToMap(record.getInputSnapshot())));
+                .fetch(record -> ReportInputView.from(record.into(REPORT_INPUTS), jsonbToMap(record.get(REPORT_INPUTS.INPUT_SNAPSHOT))));
     }
 
     public List<ReportInputView> listAllInputs(UUID reportId) {
-        return dsl.selectFrom(REPORT_INPUTS)
+        return dsl.select(REPORT_INPUTS.fields()).from(SNAPSHOTS)
                 .where(REPORT_INPUTS.REPORT_ID.eq(reportId))
                 .orderBy(REPORT_INPUTS.CREATED_AT.asc(), REPORT_INPUTS.ID.asc())
-                .fetch(record -> ReportInputView.from(record, jsonbToMap(record.getInputSnapshot())));
+                .fetch(record -> ReportInputView.from(record.into(REPORT_INPUTS), jsonbToMap(record.get(REPORT_INPUTS.INPUT_SNAPSHOT))));
     }
 
     private Condition filter(UUID projectId, ReportListRequest request) {

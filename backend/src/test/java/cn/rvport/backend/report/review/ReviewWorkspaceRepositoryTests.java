@@ -167,12 +167,11 @@ class ReviewWorkspaceRepositoryTests {
             assertThat(repo.summary(report)).containsEntry("toFixCount",1L).containsEntry("excludedCount",1L).containsEntry("total",2L);
             var draft=new ReviewWorkspaceRepository.Draft(report,project,source,"hash","CURRENT",2,3,true,null,null);
             db.enqueueRows(1);
-            enqueue(db,Map.of("id",item,"display_evidence",JSONB.valueOf("[]"),"original_snapshot",JSONB.valueOf("{}")));
             db.enqueueRows(2).enqueueRows(1);
             UUID id=repo.confirm(draft,actor,2,1);
             assertThat(db.executions().get(1).bindings()).containsExactly(id,report,2L,1L,2L,actor);
-            assertThat(db.executions().get(3).sql()).contains("to_jsonb(report_review_items)").doesNotContain("review_state='TO_FIX'");
-            assertThat(db.executions().get(3).bindings()[1].toString()).contains("displayEvidence","SNAPSHOT");
+            assertThat(db.executions().get(2).sql()).contains("to_jsonb(i)","report_item_query_projections","displayEvidence").doesNotContain("review_state='TO_FIX'");
+            assertThat(db.executions().get(2).bindings()).containsExactly(id,report);
             assertThat(db.lastExecution().sql()).contains("review_revision=review_revision+1");
             db.verifyComplete();
         }

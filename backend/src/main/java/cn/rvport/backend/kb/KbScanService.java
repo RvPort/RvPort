@@ -259,7 +259,7 @@ public class KbScanService {
             );
             Map<UUID, NodeReportInclusionState> inclusionStates = states == null ? Map.of() : states;
             List<FindingResponse> items = rawViews.stream()
-                    .map(view -> FindingResponse.from(view, inclusionStates.get(view.id())))
+                    .map(view -> FindingResponse.summary(view, inclusionStates.get(view.id())))
                     .toList();
             return PageResponse.of(items, page, pageSize, total);
         } catch (IllegalArgumentException ex) {
@@ -269,6 +269,11 @@ public class KbScanService {
 
     @Transactional(readOnly = true)
     public FindingResponse finding(UUID findingId, UUID actorUserId, boolean superAdmin) {
+        return finding(findingId,actorUserId,superAdmin,null);
+    }
+
+    @Transactional(readOnly = true)
+    public FindingResponse finding(UUID findingId, UUID actorUserId, boolean superAdmin,String detail) {
         FindingView finding = requireAccessibleFinding(findingId, actorUserId, superAdmin);
         NodeReportInclusionState state = nodeReportInclusionService.state(
                 finding.projectId(),
@@ -276,7 +281,30 @@ public class KbScanService {
                 MigrationInputSourceType.KB_FINDING,
                 finding.id()
         );
-        return FindingResponse.from(finding, state);
+        boolean summary="SUMMARY".equals(detail);
+        if (detail!=null && !summary) throw badRequest("FINDING_QUERY_INVALID","详情类型无效 / Invalid detail");
+        if (finding.evidence().get("storageVersion") instanceof String version) {
+            var ev=new java.util.LinkedHashMap<>(finding.evidence());
+            var root=kbScanRepository.evidenceReader().reconstruct(UUID.fromString(version),findingId,summary);
+            ev.put("finding",root);
+            if (root.get("fact") instanceof Map<?,?> fact && fact.get("matchedText") instanceof String text)
+                ev.put("matchedText",text);
+            finding=new FindingView(finding.id(),finding.projectId(),finding.scanRunId(),finding.sourceRevisionId(),
+                    finding.ruleId(),finding.category(),finding.severity(),finding.title(),finding.description(),finding.filePath(),
+                    finding.lineStart(),finding.lineEnd(),finding.symbol(),ev,finding.suggestion(),finding.fingerprint(),finding.status(),finding.createdAt());
+        }
+        return summary?FindingResponse.detailSummary(finding,state):FindingResponse.from(finding, state);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<Map<String,Object>> evidence(UUID id,UUID actor,boolean admin,String section,String owner,
+            String key,int page,int size) {
+        var finding=requireAccessibleFinding(id,actor,admin);
+        if (!KbEvidenceReader.PARTS.contains(section) || page<1 || size<1 || size>200 ||
+                (owner==null)!=(key==null) || (owner!=null && (owner.isBlank()||key.isBlank()))) {
+            throw badRequest("FINDING_QUERY_INVALID","分页、证据分区或归属参数无效 / Invalid page, evidence section or owner");
+        }
+        return kbScanRepository.evidenceReader().page(finding,section,owner,key,page,size);
     }
 
     @Transactional(readOnly = true)

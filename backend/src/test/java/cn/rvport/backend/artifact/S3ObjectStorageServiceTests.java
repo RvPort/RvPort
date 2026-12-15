@@ -53,6 +53,17 @@ class S3ObjectStorageServiceTests {
     }
 
     @Test
+    void openStreamsWithoutByteArrayAndWrapsFailure() {
+        S3Client client=mock(S3Client.class);
+        var service=new S3ObjectStorageService(properties(true,true),client);
+        var stream=new software.amazon.awssdk.core.ResponseInputStream<>(GetObjectResponse.builder().build(),
+            new java.io.ByteArrayInputStream(new byte[]{1}));
+        when(client.getObject(any(GetObjectRequest.class))).thenReturn(stream).thenThrow(new IllegalStateException());
+        assertThat(service.open("bucket","k")).isSameAs(stream);
+        assertThatThrownBy(()->service.open("bucket","k")).isInstanceOf(ObjectStorageException.class);
+    }
+
+    @Test
     void putChecksBucketOnceAndReturnsStoredMetadata() {
         S3Client client = mock(S3Client.class);
         S3ObjectStorageService service = new S3ObjectStorageService(properties(true, true), client);

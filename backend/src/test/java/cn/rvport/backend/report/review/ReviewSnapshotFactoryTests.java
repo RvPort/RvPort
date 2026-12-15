@@ -6,6 +6,17 @@ import java.util.*;
 import org.junit.jupiter.api.Test;
 
 class ReviewSnapshotFactoryTests {
+    @Test void legacyDigestRequiresTheIdenticalImmutableInput() {
+        UUID ref=UUID.randomUUID();
+        var old=Map.<String,Object>of("fixedKbHash","kb","sourceRefId",ref,"sourceContentHash","fixed");
+        var raw=Map.<String,Object>of("sourceType","KB_FINDING","evidence",Map.of("evidenceSha256","kb"));
+        assertThat(ReviewSnapshotFactory.sameFrozenFinding(old,raw,ref,"fixed")).isTrue();
+        assertThat(ReviewSnapshotFactory.sameFrozenFinding(old,raw,ref,"other")).isFalse();
+        assertThat(ReviewSnapshotFactory.sameFrozenFinding(old,raw,UUID.randomUUID(),"fixed")).isFalse();
+        assertThat(ReviewSnapshotFactory.sameFrozenFinding(old,Map.of("sourceType","KB_FINDING"),ref,"fixed")).isFalse();
+        assertThat(ReviewSnapshotFactory.sameFrozenFinding(Map.of(),raw,ref,"fixed")).isFalse();
+        assertThat(ReviewSnapshotFactory.sameFrozenFinding(old,Map.of(),ref,"fixed")).isFalse();
+    }
     @Test void previouslyKeptScannerItemCannotReenterAnEmptyCandidateSelection() {
         var row=fact("KB_FINDING");
         var oldItem=items(List.of(row),null,List.of()).getFirst();

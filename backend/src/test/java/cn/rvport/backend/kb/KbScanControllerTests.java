@@ -33,6 +33,17 @@ class KbScanControllerTests {
         assertThat(controller.artifacts(principal, scanId, null, request).timestamp()).isNotNull();
         assertThat(controller.finding(principal, findingId, request).timestamp()).isNotNull();
         assertThat(controller.codeContext(principal, findingId, request).timestamp()).isNotNull();
+        request.setRequestURI("/api/findings/"+findingId+"/occurrences");
+        controller.evidence(principal,findingId,"1","20","STEPS",null,null,request);
+        verify(service).evidence(findingId,principal.id(),false,"OCCURRENCES",null,null,1,20);
+        request.setRequestURI("/api/findings/"+findingId+"/evidence");
+        controller.evidence(principal,findingId,"2","30","TEXT","CHAIN","step",request);
+        verify(service).evidence(findingId,principal.id(),false,"TEXT","CHAIN","step",2,30);
+        for (String section : java.util.List.of("OCCURRENCES","TEXT")) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(()->
+                    controller.evidence(principal,findingId,"overflow","20",section,null,null,request))
+                    .isInstanceOf(cn.rvport.backend.common.error.ApiException.class);
+        }
 
         verify(service).create(projectId, null, principal.id(), false, request);
         verify(service).latest(projectId, principal.id(), false);

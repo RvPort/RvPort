@@ -110,7 +110,7 @@ public class AiMigrationRepository {
         return dsl.fetch("""
                 select jsonb_build_object('id',i.id::text,'filePath',i.relative_path,'evidence',jsonb_build_object(
                     'scannerFindingId',i.original_snapshot->'evidence'->>'scannerFindingId')) as original_snapshot
-                from report_review_items i where i.report_id=?
+                from report_review_items_current i where i.report_id=?
                 """,
                 reportId).map(record -> {
             Map<String, Object> merged = new LinkedHashMap<>();

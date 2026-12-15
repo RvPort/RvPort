@@ -37,6 +37,51 @@ class StoredArtifactServiceTests {
     private StoredArtifactRepository repository;
 
     @Test
+    void largeReportsStreamFromThePublishedObject() throws Exception {
+        UUID id=UUID.randomUUID();
+        var stored=new StoredArtifactView(id,id,id,StoredArtifactOwnerType.MIGRATION_REPORT,id,"report",
+                "b","obj","application/json",400000L,"digest",Map.of(),null);
+        when(repository.findById(id)).thenReturn(Optional.of(stored));
+        var stream=new java.io.ByteArrayInputStream(new byte[400000]);
+        when(objectStorageService.open("b","obj")).thenReturn(stream);
+        var result=service().download(id);
+        verify(objectStorageService,never()).get(any(),any());
+        try(var input=result.resource().getInputStream()) { assertThat(input.transferTo(java.io.OutputStream.nullOutputStream())).isEqualTo(400000L); }
+    }
+
+    @Test
+    void compressedFileAndLogicalDownloadUseSeparateIdentities() throws Exception {
+        var storage=service();
+        var file=Files.writeString(tempDir.resolve("sample"),"内容".repeat(200));
+        var context=org.mockito.Mockito.mock(cn.rvport.backend.worker.TaskExecutionContext.class,org.mockito.Mockito.CALLS_REAL_METHODS);
+        var captured=new java.util.concurrent.atomic.AtomicReference<byte[]>();
+        var record=new java.util.concurrent.atomic.AtomicReference<StoredArtifactView>();
+        when(objectStorageService.putFile(any(),eq("application/gzip"),any())).thenAnswer(call->{
+            captured.set(Files.readAllBytes(call.getArgument(2,Path.class)));
+            return new ObjectStoragePutResult("b","k","application/gzip",captured.get().length);
+        });
+        when(repository.upsert(any(),any(),any(),any(),any(),any(),any(),any(),any(),any(Long.class),any(),any()))
+            .thenAnswer(call->{
+                record.set(new StoredArtifactView(call.getArgument(0),call.getArgument(1),call.getArgument(2),call.getArgument(3),
+                        call.getArgument(4),call.getArgument(5),"b","k","application/gzip",call.getArgument(9),
+                        call.getArgument(10),call.getArgument(11),OffsetDateTime.now()));
+                return record.get();
+            });
+        var result=storage.storeFile(UUID.randomUUID(),UUID.randomUUID(),StoredArtifactOwnerType.KB_SCAN,UUID.randomUUID(),
+                "SCAN_RESULT_JSON",file,"application/json",Map.of(),"json",context);
+        assertThat(result.sizeBytes()).isEqualTo(Files.size(file));
+        assertThat(result.sha256()).isNotEqualTo(record.get().sha256());
+        assertThat(record.get().sizeBytes()).isLessThan(result.sizeBytes());
+        when(repository.findById(result.id())).thenReturn(Optional.of(record.get()));
+        when(objectStorageService.open("b","k")).thenReturn(new java.io.ByteArrayInputStream(captured.get()),java.io.InputStream.nullInputStream());
+        try(var stream=storage.download(result.id()).resource().getInputStream()) {
+            assertThat(stream.readAllBytes()).isEqualTo(Files.readAllBytes(file));
+        }
+        assertThatThrownBy(()->storage.download(result.id())).isInstanceOfSatisfying(ApiException.class,
+                ex->assertThat(ex.code()).isEqualTo("KB_ARTIFACT_INVALID"));
+    }
+
+    @Test
     void storesObjectAndMetadataWithSafeKeyAndSha256() {
         StoredArtifactService service = service();
         UUID projectId = UUID.randomUUID();

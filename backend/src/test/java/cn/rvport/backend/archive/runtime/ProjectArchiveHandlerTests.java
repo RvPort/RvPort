@@ -206,7 +206,7 @@ class ProjectArchiveHandlerTests {
         ProjectArchiveItemView item = item(candidate, List.of(
                 new ArchiveArtifactRef("JSON", sourceArtifactId, "RAW_RESULT", "application/json", null)));
         Resource broken = org.mockito.Mockito.mock(Resource.class);
-        when(broken.getContentAsByteArray()).thenThrow(new IOException("broken"));
+        when(broken.getInputStream()).thenThrow(new IOException("broken"));
         when(archiveService.requireInternalByTaskId(TASK_ID)).thenReturn(archive);
         when(context.input(ProjectArchiveInput.class)).thenReturn(new ProjectArchiveInput(PROJECT_ID, REVISION_ID));
         when(archiveService.activeCandidates(PROJECT_ID, REVISION_ID)).thenReturn(List.of(candidate));

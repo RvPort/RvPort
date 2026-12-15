@@ -62,7 +62,7 @@ public class WorkerInstanceRepository {
                         activeTaskCount,
                         now,
                         now,
-                        JSONB.valueOf("{}"),
+                        JSONB.valueOf("{\"resultStorage\":2}"),
                         now
                 )
                 .onConflict(field("instance_id", String.class))
@@ -74,6 +74,8 @@ public class WorkerInstanceRepository {
                 .set(field("active_concurrency", Integer.class), activeConcurrency)
                 .set(field("active_task_count", Integer.class), activeTaskCount)
                 .set(field("last_heartbeat_at", OffsetDateTime.class), now)
+                .set(field("metadata", JSONB.class), DSL.field(
+                        "coalesce(worker_instances.metadata,'{}'::jsonb) || '{\"resultStorage\":2}'::jsonb",JSONB.class))
                 .set(field("updated_at", OffsetDateTime.class), now)
                 .returning()
                 .fetchOne();
