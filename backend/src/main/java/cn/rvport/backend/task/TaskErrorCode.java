@@ -41,6 +41,10 @@ public final class TaskErrorCode {
     public static final String AI_MIGRATION_VERIFY_NOTHING_TO_VERIFY = "AI_MIGRATION_VERIFY_NOTHING_TO_VERIFY";
     /** 发布修复（API 409，非任务错误）：verify run 无 verifiedHead 基线或区间无修复提交。 */
     public static final String AI_MIGRATION_VERIFY_NO_FIX_TO_PUBLISH = "AI_MIGRATION_VERIFY_NO_FIX_TO_PUBLISH";
+    /** 性能优化：关联的构建验证未处于 SUCCEEDED（前置未收口，不可重试）。 */
+    public static final String AI_MIGRATION_OPTIMIZE_VERIFY_NOT_SUCCEEDED = "AI_MIGRATION_OPTIMIZE_VERIFY_NOT_SUCCEEDED";
+    /** 性能优化：DONE 合同行但 optimize_result.json 缺失/坏 JSON/与合同矛盾（重跑结果相同，不可重试）。 */
+    public static final String AI_MIGRATION_OPTIMIZE_OUTPUT_MISSING = "AI_MIGRATION_OPTIMIZE_OUTPUT_MISSING";
 
     private TaskErrorCode() {
     }
