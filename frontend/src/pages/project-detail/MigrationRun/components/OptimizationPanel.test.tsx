@@ -1,0 +1,120 @@
+import { screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, expect, it, vi } from 'vitest'
+
+import { renderWithQueryClient } from '@/test/test-utils'
+import type { AiMigrationOptimization, AiMigrationRun } from '@/types/project/ai-migration'
+
+import { makeMigrationRun, RUN_TIME } from '../testFixtures'
+import OptimizationPanel from './OptimizationPanel'
+
+const api = vi.hoisted(() => ({
+  create: vi.fn(),
+  list: vi.fn(),
+  downloadUrl: vi.fn(
+    (optimizeRunId: string) =>
+      `/api/ai-migrations/optimizations/${optimizeRunId}/optimize-result`
+  )
+}))
+vi.mock('@/api/project/ai-migration', () => ({
+  createMigrationOptimization: api.create,
+  getMigrationOptimizations: api.list,
+  getMigrationOptimizationArtifactDownloadUrl: api.downloadUrl
+}))
+vi.mock('../../StageDrawer/components/TaskLogPanel', () => ({
+  TaskLogPanel: ({ taskId, status }: { taskId: string; status: string }) => (
+    <section aria-label="AI 性能优化日志">日志 {taskId} {status}</section>
+  )
+}))
+
+function makeOptimization(
+  overrides: Partial<AiMigrationOptimization> = {}
+): AiMigrationOptimization {
+  return {
+    id: 'optimize-1',
+    projectId: 'project-1',
+    taskId: 'optimize-task-1',
+    migrationRunId: 'run-1',
+    verifyRunId: 'verify-1',
+    status: 'SUCCEEDED',
+    summary: { hotspotCount: 3, firstHotspot: 'crc32_sse42', verifiedHead: 'abc123' },
+    createdAt: RUN_TIME,
+    startedAt: RUN_TIME,
+    finishedAt: RUN_TIME,
+    artifacts: [
+      {
+        id: 'artifact-1',
+        artifactType: 'OPTIMIZE_RESULT',
+        contentType: 'application/json',
+        sizeBytes: 2048,
+        summary: null,
+        createdAt: RUN_TIME
+      }
+    ],
+    ...overrides
+  }
+}
+
+const run: AiMigrationRun = makeMigrationRun({ id: 'run-1', status: 'SUCCEEDED' })
+
+function renderPanel() {
+  return renderWithQueryClient(<OptimizationPanel projectId="project-1" migrationRun={run} />)
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  api.list.mockResolvedValue([])
+  api.create.mockResolvedValue({ id: 'optimize-task-1', status: 'PENDING' })
+})
+
+it('prompts to launch when no optimization exists and migration succeeded', async () => {
+  renderPanel()
+  expect(await screen.findByRole('button', { name: '发起性能优化' })).toBeInTheDocument()
+})
+
+it('shows log panel while an optimization is active', async () => {
+  api.list.mockResolvedValue([
+    makeOptimization({ id: 'opt-2', taskId: 'opt-task-2', status: 'RUNNING' })
+  ])
+  renderPanel()
+  expect(await screen.findByText('优化进行中')).toBeInTheDocument()
+  expect(screen.getByText('日志 opt-task-2 RUNNING')).toBeInTheDocument()
+})
+
+it('shows summary and artifact download after success', async () => {
+  api.list.mockResolvedValue([makeOptimization()])
+  renderPanel()
+  expect(await screen.findByText('优化完成')).toBeInTheDocument()
+  expect(screen.getByText(/共分析 3 个热点/)).toBeInTheDocument()
+  expect(
+    screen.getByRole('link', { name: '性能优化结果（optimize_result.json）' })
+  ).toHaveAttribute('href', '/api/ai-migrations/optimizations/optimize-1/optimize-result')
+})
+
+it('launches optimization via button click', async () => {
+  const user = userEvent.setup()
+  renderPanel()
+  const button = await screen.findByRole('button', { name: '发起性能优化' })
+  await user.click(button)
+  await waitFor(() => expect(api.create).toHaveBeenCalledWith('project-1', 'run-1'))
+})
+
+it('shows failure reason when optimization failed', async () => {
+  api.list.mockResolvedValue([
+    makeOptimization({
+      status: 'FAILED',
+      summary: { failureReason: 'AI_MIGRATION_OPTIMIZE_OUTPUT_MISSING' }
+    })
+  ])
+  renderPanel()
+  expect(await screen.findByText('优化失败')).toBeInTheDocument()
+  expect(screen.getByRole('alert')).toHaveTextContent('AI_MIGRATION_OPTIMIZE_OUTPUT_MISSING')
+})
+
+it('shows empty hint when migration run is not succeeded', async () => {
+  const failedRun: AiMigrationRun = makeMigrationRun({ id: 'run-1', status: 'FAILED' })
+  renderWithQueryClient(
+    <OptimizationPanel projectId="project-1" migrationRun={failedRun} />
+  )
+  expect(screen.queryByRole('button', { name: '发起性能优化' })).not.toBeInTheDocument()
+})
