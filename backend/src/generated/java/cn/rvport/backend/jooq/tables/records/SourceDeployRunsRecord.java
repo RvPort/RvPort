@@ -262,6 +262,38 @@ public class SourceDeployRunsRecord extends UpdatableRecordImpl<SourceDeployRuns
         return (Long) get(16);
     }
 
+    /**
+     * Setter for
+     * <code>public.source_deploy_runs.validation_build_run_id</code>.
+     */
+    public void setValidationBuildRunId(UUID value) {
+        set(17, value);
+    }
+
+    /**
+     * Getter for
+     * <code>public.source_deploy_runs.validation_build_run_id</code>.
+     */
+    public UUID getValidationBuildRunId() {
+        return (UUID) get(17);
+    }
+
+    /**
+     * Setter for
+     * <code>public.source_deploy_runs.validation_source_identity</code>.
+     */
+    public void setValidationSourceIdentity(String value) {
+        set(18, value);
+    }
+
+    /**
+     * Getter for
+     * <code>public.source_deploy_runs.validation_source_identity</code>.
+     */
+    public String getValidationSourceIdentity() {
+        return (String) get(18);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -285,7 +317,7 @@ public class SourceDeployRunsRecord extends UpdatableRecordImpl<SourceDeployRuns
     /**
      * Create a detached, initialised SourceDeployRunsRecord
      */
-    public SourceDeployRunsRecord(UUID id, UUID projectId, UUID taskId, UUID sourceRevisionId, UUID environmentId, String remotePath, String deployStrategy, Boolean force, String status, Integer fileCount, Long totalBytes, Integer exitCode, JSONB summary, OffsetDateTime startedAt, OffsetDateTime finishedAt, OffsetDateTime createdAt, Long environmentConfigVersion) {
+    public SourceDeployRunsRecord(UUID id, UUID projectId, UUID taskId, UUID sourceRevisionId, UUID environmentId, String remotePath, String deployStrategy, Boolean force, String status, Integer fileCount, Long totalBytes, Integer exitCode, JSONB summary, OffsetDateTime startedAt, OffsetDateTime finishedAt, OffsetDateTime createdAt, Long environmentConfigVersion, UUID validationBuildRunId, String validationSourceIdentity) {
         super(SourceDeployRuns.SOURCE_DEPLOY_RUNS);
 
         setId(id);
@@ -305,6 +337,8 @@ public class SourceDeployRunsRecord extends UpdatableRecordImpl<SourceDeployRuns
         setFinishedAt(finishedAt);
         setCreatedAt(createdAt);
         setEnvironmentConfigVersion(environmentConfigVersion);
+        setValidationBuildRunId(validationBuildRunId);
+        setValidationSourceIdentity(validationSourceIdentity);
         resetTouchedOnNotNull();
     }
 }

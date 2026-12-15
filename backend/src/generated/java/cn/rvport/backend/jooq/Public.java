@@ -5,6 +5,7 @@ package cn.rvport.backend.jooq;
 
 
 import cn.rvport.backend.jooq.tables.AgentRuntimes;
+import cn.rvport.backend.jooq.tables.AiMigrationOptimizeRuns;
 import cn.rvport.backend.jooq.tables.AiMigrationRuns;
 import cn.rvport.backend.jooq.tables.AiMigrationVerifyRuns;
 import cn.rvport.backend.jooq.tables.ArchiveCandidates;
@@ -87,6 +88,10 @@ import cn.rvport.backend.jooq.tables.TestRuns;
 import cn.rvport.backend.jooq.tables.ToolRuns;
 import cn.rvport.backend.jooq.tables.UserActionTokens;
 import cn.rvport.backend.jooq.tables.Users;
+import cn.rvport.backend.jooq.tables.ValidationArtifactLeases;
+import cn.rvport.backend.jooq.tables.ValidationBuildBatches;
+import cn.rvport.backend.jooq.tables.ValidationTestBatches;
+import cn.rvport.backend.jooq.tables.ValidationTestRequests;
 import cn.rvport.backend.jooq.tables.WorkerInstances;
 
 import java.util.Arrays;
@@ -115,6 +120,11 @@ public class Public extends SchemaImpl {
      * The table <code>public.agent_runtimes</code>.
      */
     public final AgentRuntimes AGENT_RUNTIMES = AgentRuntimes.AGENT_RUNTIMES;
+
+    /**
+     * The table <code>public.ai_migration_optimize_runs</code>.
+     */
+    public final AiMigrationOptimizeRuns AI_MIGRATION_OPTIMIZE_RUNS = AiMigrationOptimizeRuns.AI_MIGRATION_OPTIMIZE_RUNS;
 
     /**
      * The table <code>public.ai_migration_runs</code>.
@@ -527,6 +537,26 @@ public class Public extends SchemaImpl {
     public final Users USERS = Users.USERS;
 
     /**
+     * The table <code>public.validation_artifact_leases</code>.
+     */
+    public final ValidationArtifactLeases VALIDATION_ARTIFACT_LEASES = ValidationArtifactLeases.VALIDATION_ARTIFACT_LEASES;
+
+    /**
+     * The table <code>public.validation_build_batches</code>.
+     */
+    public final ValidationBuildBatches VALIDATION_BUILD_BATCHES = ValidationBuildBatches.VALIDATION_BUILD_BATCHES;
+
+    /**
+     * The table <code>public.validation_test_batches</code>.
+     */
+    public final ValidationTestBatches VALIDATION_TEST_BATCHES = ValidationTestBatches.VALIDATION_TEST_BATCHES;
+
+    /**
+     * The table <code>public.validation_test_requests</code>.
+     */
+    public final ValidationTestRequests VALIDATION_TEST_REQUESTS = ValidationTestRequests.VALIDATION_TEST_REQUESTS;
+
+    /**
      * The table <code>public.worker_instances</code>.
      */
     public final WorkerInstances WORKER_INSTANCES = WorkerInstances.WORKER_INSTANCES;
@@ -548,6 +578,7 @@ public class Public extends SchemaImpl {
     public final List<Table<?>> getTables() {
         return Arrays.asList(
             AgentRuntimes.AGENT_RUNTIMES,
+            AiMigrationOptimizeRuns.AI_MIGRATION_OPTIMIZE_RUNS,
             AiMigrationRuns.AI_MIGRATION_RUNS,
             AiMigrationVerifyRuns.AI_MIGRATION_VERIFY_RUNS,
             ArchiveCandidates.ARCHIVE_CANDIDATES,
@@ -630,6 +661,10 @@ public class Public extends SchemaImpl {
             ToolRuns.TOOL_RUNS,
             UserActionTokens.USER_ACTION_TOKENS,
             Users.USERS,
+            ValidationArtifactLeases.VALIDATION_ARTIFACT_LEASES,
+            ValidationBuildBatches.VALIDATION_BUILD_BATCHES,
+            ValidationTestBatches.VALIDATION_TEST_BATCHES,
+            ValidationTestRequests.VALIDATION_TEST_REQUESTS,
             WorkerInstances.WORKER_INSTANCES
         );
     }

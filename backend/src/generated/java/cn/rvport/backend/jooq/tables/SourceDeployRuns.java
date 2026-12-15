@@ -153,6 +153,18 @@ public class SourceDeployRuns extends TableImpl<SourceDeployRunsRecord> {
      */
     public final TableField<SourceDeployRunsRecord, Long> ENVIRONMENT_CONFIG_VERSION = createField(DSL.name("environment_config_version"), SQLDataType.BIGINT, this, "");
 
+    /**
+     * The column
+     * <code>public.source_deploy_runs.validation_build_run_id</code>.
+     */
+    public final TableField<SourceDeployRunsRecord, UUID> VALIDATION_BUILD_RUN_ID = createField(DSL.name("validation_build_run_id"), SQLDataType.UUID, this, "");
+
+    /**
+     * The column
+     * <code>public.source_deploy_runs.validation_source_identity</code>.
+     */
+    public final TableField<SourceDeployRunsRecord, String> VALIDATION_SOURCE_IDENTITY = createField(DSL.name("validation_source_identity"), SQLDataType.VARCHAR(64), this, "");
+
     private SourceDeployRuns(Name alias, Table<SourceDeployRunsRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }
@@ -222,7 +234,7 @@ public class SourceDeployRuns extends TableImpl<SourceDeployRunsRecord> {
 
     @Override
     public List<Index> getIndexes() {
-        return Arrays.asList(Indexes.SOURCE_DEPLOY_RUNS_PROJECT_CREATED_AT_IDX, Indexes.SOURCE_DEPLOY_RUNS_PROJECT_ENV_CONFIG_IDX, Indexes.SOURCE_DEPLOY_RUNS_REVISION_ENV_CONFIG_IDX, Indexes.SOURCE_DEPLOY_RUNS_SOURCE_ENV_CREATED_AT_IDX, Indexes.SOURCE_DEPLOY_RUNS_STATUS_CREATED_AT_IDX);
+        return Arrays.asList(Indexes.SOURCE_DEPLOY_RUNS_PROJECT_CREATED_AT_IDX, Indexes.SOURCE_DEPLOY_RUNS_PROJECT_ENV_CONFIG_IDX, Indexes.SOURCE_DEPLOY_RUNS_REVISION_ENV_CONFIG_IDX, Indexes.SOURCE_DEPLOY_RUNS_SOURCE_ENV_CREATED_AT_IDX, Indexes.SOURCE_DEPLOY_RUNS_STATUS_CREATED_AT_IDX, Indexes.SOURCE_DEPLOY_VALIDATION_BUILD_IDX);
     }
 
     @Override
@@ -237,7 +249,7 @@ public class SourceDeployRuns extends TableImpl<SourceDeployRunsRecord> {
 
     @Override
     public List<ForeignKey<SourceDeployRunsRecord, ?>> getReferences() {
-        return Arrays.asList(Keys.SOURCE_DEPLOY_RUNS__SOURCE_DEPLOY_RUNS_ENVIRONMENT_ID_FKEY, Keys.SOURCE_DEPLOY_RUNS__SOURCE_DEPLOY_RUNS_PROJECT_ID_FKEY, Keys.SOURCE_DEPLOY_RUNS__SOURCE_DEPLOY_RUNS_SOURCE_REVISION_ID_FKEY, Keys.SOURCE_DEPLOY_RUNS__SOURCE_DEPLOY_RUNS_TASK_ID_FKEY);
+        return Arrays.asList(Keys.SOURCE_DEPLOY_RUNS__SOURCE_DEPLOY_RUNS_ENVIRONMENT_ID_FKEY, Keys.SOURCE_DEPLOY_RUNS__SOURCE_DEPLOY_RUNS_PROJECT_ID_FKEY, Keys.SOURCE_DEPLOY_RUNS__SOURCE_DEPLOY_RUNS_SOURCE_REVISION_ID_FKEY, Keys.SOURCE_DEPLOY_RUNS__SOURCE_DEPLOY_RUNS_TASK_ID_FKEY, Keys.SOURCE_DEPLOY_RUNS__SOURCE_DEPLOY_RUNS_VALIDATION_BUILD_RUN_ID_FKEY);
     }
 
     private transient EnvironmentsPath _environments;
@@ -292,12 +304,11 @@ public class SourceDeployRuns extends TableImpl<SourceDeployRunsRecord> {
     private transient BuildRunsPath _buildRuns;
 
     /**
-     * Get the implicit to-many join path to the <code>public.build_runs</code>
-     * table
+     * Get the implicit join path to the <code>public.build_runs</code> table.
      */
     public BuildRunsPath buildRuns() {
         if (_buildRuns == null)
-            _buildRuns = new BuildRunsPath(this, null, Keys.BUILD_RUNS__BUILD_RUNS_SOURCE_DEPLOY_RUN_ID_FKEY.getInverseKey());
+            _buildRuns = new BuildRunsPath(this, Keys.SOURCE_DEPLOY_RUNS__SOURCE_DEPLOY_RUNS_VALIDATION_BUILD_RUN_ID_FKEY, null);
 
         return _buildRuns;
     }

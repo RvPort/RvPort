@@ -8,6 +8,7 @@ import cn.rvport.backend.jooq.Indexes;
 import cn.rvport.backend.jooq.Keys;
 import cn.rvport.backend.jooq.Public;
 import cn.rvport.backend.jooq.tables.AgentRuntimes.AgentRuntimesPath;
+import cn.rvport.backend.jooq.tables.AiMigrationOptimizeRuns.AiMigrationOptimizeRunsPath;
 import cn.rvport.backend.jooq.tables.AiMigrationVerifyRuns.AiMigrationVerifyRunsPath;
 import cn.rvport.backend.jooq.tables.KbScanRuns.KbScanRunsPath;
 import cn.rvport.backend.jooq.tables.MigrationRollbackOperations.MigrationRollbackOperationsPath;
@@ -337,6 +338,19 @@ public class AiMigrationRuns extends TableImpl<AiMigrationRunsRecord> {
             _tasks = new TasksPath(this, Keys.AI_MIGRATION_RUNS__AI_MIGRATION_RUNS_TASK_ID_FKEY, null);
 
         return _tasks;
+    }
+
+    private transient AiMigrationOptimizeRunsPath _aiMigrationOptimizeRuns;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.ai_migration_optimize_runs</code> table
+     */
+    public AiMigrationOptimizeRunsPath aiMigrationOptimizeRuns() {
+        if (_aiMigrationOptimizeRuns == null)
+            _aiMigrationOptimizeRuns = new AiMigrationOptimizeRunsPath(this, null, Keys.AI_MIGRATION_OPTIMIZE_RUNS__AI_MIGRATION_OPTIMIZE_RUNS_MIGRATION_RUN_ID_FKEY.getInverseKey());
+
+        return _aiMigrationOptimizeRuns;
     }
 
     private transient AiMigrationVerifyRunsPath _aiMigrationVerifyRuns;

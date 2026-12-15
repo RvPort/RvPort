@@ -18,6 +18,7 @@ import cn.rvport.backend.jooq.tables.TaskLogs.TaskLogsPath;
 import cn.rvport.backend.jooq.tables.TaskScriptPayloads.TaskScriptPayloadsPath;
 import cn.rvport.backend.jooq.tables.Tasks.TasksPath;
 import cn.rvport.backend.jooq.tables.TestRuns.TestRunsPath;
+import cn.rvport.backend.jooq.tables.ValidationArtifactLeases.ValidationArtifactLeasesPath;
 import cn.rvport.backend.jooq.tables.records.BuildRunsRecord;
 
 import java.time.OffsetDateTime;
@@ -469,6 +470,19 @@ public class BuildRuns extends TableImpl<BuildRunsRecord> {
             _testRuns = new TestRunsPath(this, null, Keys.TEST_RUNS__TEST_RUNS_BUILD_RUN_ID_FKEY.getInverseKey());
 
         return _testRuns;
+    }
+
+    private transient ValidationArtifactLeasesPath _validationArtifactLeases;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.validation_artifact_leases</code> table
+     */
+    public ValidationArtifactLeasesPath validationArtifactLeases() {
+        if (_validationArtifactLeases == null)
+            _validationArtifactLeases = new ValidationArtifactLeasesPath(this, null, Keys.VALIDATION_ARTIFACT_LEASES__VALIDATION_ARTIFACT_LEASES_BUILD_RUN_ID_FKEY.getInverseKey());
+
+        return _validationArtifactLeases;
     }
 
     @Override
