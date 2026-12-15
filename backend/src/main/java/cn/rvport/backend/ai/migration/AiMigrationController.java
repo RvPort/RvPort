@@ -52,6 +52,20 @@ public class AiMigrationController {
                 TraceIdFilter.currentTraceId(request));
     }
 
+    /** 发起性能优化（三步流程第③步）：前置=迁移 SUCCEEDED + 最新构建验证 SUCCEEDED，返回任务。 */
+    @PostMapping("/api/projects/{projectId}/ai-migrations/{migrationRunId}/optimization")
+    public ApiResponse<TaskResponse> createOptimization(
+            @AuthenticationPrincipal RvPortUserPrincipal principal,
+            @PathVariable UUID projectId,
+            @PathVariable UUID migrationRunId,
+            HttpServletRequest request
+    ) {
+        return ApiResponse.ok(
+                aiMigrationService.createOptimization(projectId, migrationRunId, principal.id(),
+                        principal.superAdmin(), request),
+                TraceIdFilter.currentTraceId(request));
+    }
+
     /** 某次迁移运行的历史构建验证列表（发起前校验 migrationRunId 归属 projectId）。 */
     @GetMapping("/api/projects/{projectId}/ai-migrations/{migrationRunId}/verifications")
     public ApiResponse<java.util.List<AiMigrationVerifyResponse>> listVerifications(

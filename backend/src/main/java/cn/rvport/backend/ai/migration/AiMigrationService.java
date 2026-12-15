@@ -44,6 +44,7 @@ public class AiMigrationService {
     private final StoredArtifactService storedArtifactService;
     private final AiMigrationReportSource reportSource;
     private final AiMigrationVerifyRepository verifyRepository;
+    private final AiMigrationOptimizeRepository optimizeRepository;
     private final AiMigrationWorkspaceGateway workspaceGateway;
 
     public AiMigrationService(AiMigrationRepository repository, KbScanRepository kbScanRepository,
@@ -51,7 +52,7 @@ public class AiMigrationService {
             ModelProfileService models, AuditLogService auditLogService,
             StoredArtifactRepository storedArtifactRepository, StoredArtifactService storedArtifactService,
             AiMigrationReportSource reportSource, AiMigrationVerifyRepository verifyRepository,
-            AiMigrationWorkspaceGateway workspaceGateway) {
+            AiMigrationOptimizeRepository optimizeRepository, AiMigrationWorkspaceGateway workspaceGateway) {
         this.repository = repository;
         this.kbScanRepository = kbScanRepository;
         this.sourceRepository = sourceRepository;
@@ -63,6 +64,7 @@ public class AiMigrationService {
         this.storedArtifactService = storedArtifactService;
         this.reportSource = reportSource;
         this.verifyRepository = verifyRepository;
+        this.optimizeRepository = optimizeRepository;
         this.workspaceGateway = workspaceGateway;
     }
 
@@ -336,6 +338,52 @@ public class AiMigrationService {
     }
 
     @Transactional(readOnly = true)
+    /**
+     * 发起性能优化（迁移抽屉第三步）：资格链 = 迁移 SUCCEEDED + 最新构建验证 SUCCEEDED
+     * （正确性收口是优化前置）+ 单飞行互斥（同 verify 的 hasActive 语义）。
+     * optimizeRunId 先于任务创建生成并写入任务输入（TaskMetadataResolver 据此填 resource_id）。
+     */
+    @Transactional
+    public TaskResponse createOptimization(UUID projectId, UUID migrationRunId, UUID actorUserId, boolean superAdmin,
+            HttpServletRequest httpRequest) {
+        projectAccessService.requireProjectAccess(projectId, actorUserId, superAdmin);
+        AiMigrationRunView migrationRun = repository.findRun(migrationRunId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "AI_MIGRATION_RUN_NOT_FOUND",
+                        "迁移运行不存在 / Migration run not found"));
+        if (!migrationRun.projectId().equals(projectId)) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "AI_MIGRATION_RUN_NOT_FOUND",
+                    "迁移运行不存在 / Migration run not found");
+        }
+        if (!"SUCCEEDED".equals(migrationRun.status())) {
+            throw badRequest("AI_MIGRATION_OPTIMIZE_RUN_NOT_SUCCEEDED",
+                    "仅对已成功的迁移运行发起性能优化 / Optimization requires a succeeded migration run");
+        }
+        // 优化前置：最新构建验证必须 SUCCEEDED（正确性收口是性能优化的正确性基线来源）
+        UUID verifyRunId = optimizeRepository.latestSucceededVerifyRunIdByMigrationRun(migrationRunId)
+                .orElseThrow(() -> badRequest("AI_MIGRATION_OPTIMIZE_VERIFY_NOT_SUCCEEDED",
+                        "优化前置要求构建验证已成功 / Optimization requires a succeeded verification first"));
+        if (optimizeRepository.hasActiveByMigrationRun(migrationRunId)) {
+            throw new ApiException(HttpStatus.CONFLICT, "AI_MIGRATION_OPTIMIZE_ALREADY_RUNNING",
+                    "该迁移运行已有进行中的性能优化 / Optimization already in progress");
+        }
+        UUID optimizeRunId = UUID.randomUUID();
+        Map<String, Object> inputSnapshot = new LinkedHashMap<>();
+        inputSnapshot.put("projectId", projectId);
+        inputSnapshot.put("optimizeRunId", optimizeRunId.toString());
+        inputSnapshot.put("migrationRunId", migrationRunId.toString());
+        inputSnapshot.put("verifyRunId", verifyRunId.toString());
+        // 谱系锚点：发起时的 run 仓库 HEAD 指纹（同 verify 修订 1，供结果定位与审计）
+        inputSnapshot.put("verifiedHead", workspaceGateway.headHash(migrationRunId));
+        TaskResponse task = taskService.create(new TaskCreateCommand(
+                projectId, RvPortTaskTypes.AI_MIGRATION_OPTIMIZE, inputSnapshot, actorUserId, null,
+                "性能优化任务已创建"));
+        optimizeRepository.createRun(optimizeRunId, projectId, migrationRunId, verifyRunId, task.id());
+        auditLogService.record(projectId, actorUserId, "ai.migration.optimize.create", "ai_migration_optimize_run",
+                optimizeRunId, Map.of("taskId", task.id(), "migrationRunId", migrationRunId,
+                        "verifyRunId", verifyRunId), httpRequest);
+        return task;
+    }
+
     public List<AiMigrationVerifyResponse> listVerifications(UUID projectId, UUID migrationRunId, UUID actorUserId,
             boolean superAdmin) {
         projectAccessService.requireProjectAccess(projectId, actorUserId, superAdmin);
