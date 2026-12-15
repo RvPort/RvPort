@@ -1,21 +1,20 @@
+import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button } from 'antd'
 
 import {
   createMigrationOptimization,
-  getMigrationOptimizations,
-  getMigrationOptimizationArtifactDownloadUrl
-} from '@/api/project/ai-migration'
+  getMigrationOptimizationArtifactDownloadUrl,
+  getMigrationOptimizations} from '@/api/project/ai-migration'
 import { useSessionMutation } from '@/hooks/useSessionMutation'
 import type { AiMigrationOptimization, AiMigrationRun } from '@/types/project/ai-migration'
 import { formatDateTime } from '@/utils/display'
 
 import { projectQueryKeys as keys } from '../../queryKeys'
-import { findActiveOptimization } from '../runs'
 import { TaskLogPanel } from '../../StageDrawer/components/TaskLogPanel'
+import { findActiveOptimization } from '../runs'
 
 import styles from '../index.module.scss'
-import { useState } from 'react'
 
 const optimizeStatusLabels = {
   PENDING: '排队中',

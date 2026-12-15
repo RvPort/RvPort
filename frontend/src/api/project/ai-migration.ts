@@ -8,11 +8,11 @@ import type {
   AiMigrationFixDiff,
   AiMigrationFixPublishResult,
   AiMigrationHistoryEntry,
+  AiMigrationOptimization,
   AiMigrationRollbackRequest,
   AiMigrationRollbackResponse,
   AiMigrationRun,
   AiMigrationSavedCommit,
-  AiMigrationOptimization,
   AiMigrationVerification
 } from '@/types/project/ai-migration'
 import type { ProjectTask } from '@/types/project/task'

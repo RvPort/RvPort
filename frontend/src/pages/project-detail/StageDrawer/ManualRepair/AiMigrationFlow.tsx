@@ -4,6 +4,7 @@ import { Steps } from 'antd'
 import type { ProjectWorkflowStageStatus } from '@/types/project'
 import type { AiMigrationRun } from '@/types/project/ai-migration'
 
+import OptimizationPanel from '../../MigrationRun/components/OptimizationPanel'
 import VerificationPanel from '../../MigrationRun/components/VerificationPanel'
 import AiMigration from '../AiMigration'
 
@@ -24,9 +25,10 @@ interface AiMigrationFlowProps {
 }
 
 /**
- * AI 迁移三步流程（运行流程）：①AI迁移 → ②AI构建验证 → ③性能优化（占位）。
+ * AI 迁移三步流程（运行流程）：①AI迁移 → ②AI构建验证 → ③性能优化。
  * 第①步复用既有 AiMigration 抽屉内容；第②步复用 VerificationPanel 并与第①步
- * 当前 SUCCEEDED run 联动；第③步为后续实现的占位。
+ * 当前 SUCCEEDED run 联动；第③步复用 OptimizationPanel（同 run 联动 + 发起前置
+ * 为第②步验证成功）。
  */
 export default function AiMigrationFlow({
   projectId,
@@ -40,7 +42,7 @@ export default function AiMigrationFlow({
   confirmedRepairEntry
 }: AiMigrationFlowProps) {
   const [current, setCurrent] = useState(0)
-  // 第①步透出的当前 SUCCEEDED 迁移 run（完整对象，供第②步面板使用）
+  // 第①步透出的当前 SUCCEEDED 迁移 run（完整对象，供第②③步面板使用）
   const [succeededRun, setSucceededRun] = useState<AiMigrationRun | null>(null)
 
   // 参数形态与 AiMigration 的 onCurrentRunChange 契约（{ id, status }）一致；
@@ -69,7 +71,7 @@ export default function AiMigrationFlow({
     () => [
       { title: 'AI 迁移' },
       { title: 'AI 构建验证' },
-      { title: '性能优化', description: '后续实现' }
+      { title: '性能优化' }
     ],
     []
   )
@@ -104,10 +106,14 @@ export default function AiMigrationFlow({
             </p>
           )
         ) : null}
-        {current === 2 ? (
-          <p className={styles.emptyHint} role="status">
-            性能优化能力正在建设中，敬请期待。
-          </p>
+        {current === 2 && !showHistory ? (
+          succeededRun ? (
+            <OptimizationPanel projectId={projectId} migrationRun={succeededRun} />
+          ) : (
+            <p className={styles.emptyHint} role="status">
+              请先完成第①②步（AI 迁移与构建验证成功）后发起性能优化。
+            </p>
+          )
         ) : null}
       </div>
     </div>
