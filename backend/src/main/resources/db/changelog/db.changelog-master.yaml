@@ -210,9 +210,6 @@ databaseChangeLog:
       file: changes/0144-validation-source-identity.sql
       relativeToChangelogFile: true
   - include:
-<<<<<<< HEAD
-      file: changes/0149-ai-migration-optimize-runs.sql
-=======
       file: changes/0146-report-enhancement-suggestions.sql
       relativeToChangelogFile: true
   - include:
@@ -220,5 +217,7 @@ databaseChangeLog:
       relativeToChangelogFile: true
   - include:
       file: changes/0148-ai-enhance-scan-artifact.sql
->>>>>>> origin/dev
+      relativeToChangelogFile: true
+  - include:
+      file: changes/0149-ai-migration-optimize-runs.sql
       relativeToChangelogFile: true
