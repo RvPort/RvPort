@@ -51,6 +51,8 @@ export const projectQueryKeys = {
     [...projectQueryKeys.aiMigrations(projectId), 'task', taskId] as const,
   aiMigrationVerifications: (projectId: string, runId: string) =>
     [...projectQueryKeys.aiMigrationRun(projectId, runId), 'verifications'] as const,
+  aiMigrationOptimizations: (projectId: string, runId: string) =>
+    [...projectQueryKeys.aiMigrationRun(projectId, runId), 'optimizations'] as const,
   aiMigrationHistory: (projectId: string, runId: string) =>
     [...projectQueryKeys.aiMigrationRun(projectId, runId), 'history'] as const,
   aiMigrationManualCommits: (projectId: string, runId: string, head?: string) =>

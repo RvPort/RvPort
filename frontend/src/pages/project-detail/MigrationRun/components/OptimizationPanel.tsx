@@ -1,0 +1,155 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Alert, Button } from 'antd'
+
+import {
+  createMigrationOptimization,
+  getMigrationOptimizations,
+  getMigrationOptimizationArtifactDownloadUrl
+} from '@/api/project/ai-migration'
+import { useSessionMutation } from '@/hooks/useSessionMutation'
+import type { AiMigrationOptimization, AiMigrationRun } from '@/types/project/ai-migration'
+import { formatDateTime } from '@/utils/display'
+
+import { projectQueryKeys as keys } from '../../queryKeys'
+import { findActiveOptimization } from '../runs'
+import { TaskLogPanel } from '../../StageDrawer/components/TaskLogPanel'
+
+import styles from '../index.module.scss'
+import { useState } from 'react'
+
+const optimizeStatusLabels = {
+  PENDING: '排队中',
+  RUNNING: '优化进行中',
+  SUCCEEDED: '优化完成',
+  FAILED: '优化失败',
+  CANCELLED: '已取消',
+  TIMEOUT: '执行超时'
+} as const
+
+/** 优化结论卡：状态徽标 + 热点计数 + 失败原因（对齐 VerifySummary 的自然语言风格）。 */
+function OptimizeSummary({ optimization }: { optimization: AiMigrationOptimization }) {
+  const { summary } = optimization
+  const ended = optimization.status !== 'RUNNING' && optimization.status !== 'PENDING'
+  const failed = optimization.status === 'FAILED' || optimization.status === 'TIMEOUT'
+  return (
+    <div className={styles.verifySummary}>
+      <p
+        className={styles.verifyConclusion}
+        data-status={failed ? 'error' : optimization.status === 'SUCCEEDED' ? 'success' : undefined}
+      >
+        {optimizeStatusLabels[optimization.status]}
+      </p>
+      {optimization.status === 'SUCCEEDED' && summary ? (
+        <p className={styles.verifyStats}>
+          共分析 {summary.hotspotCount ?? 0} 个热点
+          {summary.firstHotspot ? `（首个：${summary.firstHotspot}）` : ''}，结果与逐热点回归结论见优化报告。
+        </p>
+      ) : null}
+      {ended && failed && summary?.failureReason ? (
+        <p className={styles.verifyFailure} role="alert">
+          失败原因：<code>{summary.failureReason}</code>
+        </p>
+      ) : null}
+      {optimization.artifacts.length > 0 ? (
+        <ul className={styles.verifyArtifacts} aria-label="优化产物">
+          {optimization.artifacts.map((artifact) => (
+            <li key={artifact.id}>
+              <span>
+                <a
+                  href={getMigrationOptimizationArtifactDownloadUrl(optimization.id)}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  性能优化结果（optimize_result.json）
+                </a>
+              </span>
+              <span className={styles.verifyArtifactMeta}>{formatDateTime(artifact.createdAt)}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  )
+}
+
+export default function OptimizationPanel({
+  projectId,
+  migrationRun: run
+}: {
+  projectId: string
+  migrationRun: AiMigrationRun
+}) {
+  const client = useQueryClient()
+  const optimizationsQuery = useQuery({
+    queryKey: keys.aiMigrationOptimizations(projectId, run.id),
+    queryFn: ({ signal }) => getMigrationOptimizations(projectId, run.id, signal),
+    retry: false,
+    refetchInterval: (query) => (findActiveOptimization(query.state.data) ? 10000 : false)
+  })
+  const optimizations = optimizationsQuery.data
+  const activeOptimize = findActiveOptimization(optimizations)
+  const latest = optimizations?.[0]
+  const [launchFailed, setLaunchFailed] = useState(false)
+  const launch = useSessionMutation({
+    sessionKey: `migration-optimize:${projectId}:${run.id}`,
+    active: run.status === 'SUCCEEDED',
+    mutationFn: () => createMigrationOptimization(projectId, run.id),
+    onSuccess: async () => {
+      setLaunchFailed(false)
+      await client.invalidateQueries({
+        queryKey: keys.aiMigrationOptimizations(projectId, run.id)
+      })
+    },
+    onError: () => {
+      setLaunchFailed(true)
+    }
+  })
+  const launchError = launchFailed ? '性能优化发起失败，请稍后重试。' : undefined
+  return (
+    <section className={styles.verification} aria-label="AI 性能优化">
+      <div className={styles.verifyHeader}>
+        <h3>AI 性能优化</h3>
+        {activeOptimize ? (
+          <p className={styles.verifyEmpty}>优化进行中</p>
+        ) : !optimizationsQuery.isPending ? (
+          run.status === 'SUCCEEDED' ? (
+            <Button
+              size="small"
+              loading={launch.isPending}
+              onClick={() => launch.mutate(undefined)}
+            >
+              发起性能优化
+            </Button>
+          ) : null
+        ) : null}
+      </div>
+      {launchError ? <Alert type="error" title={launchError} showIcon /> : null}
+      {optimizationsQuery.isPending ? (
+        <p className={styles.verifyEmpty} role="status">
+          正在读取性能优化记录
+        </p>
+      ) : optimizationsQuery.isError ? (
+        <p className={styles.verifyEmpty} role="status">
+          性能优化记录读取失败，刷新运行后重试。
+        </p>
+      ) : activeOptimize?.taskId ? (
+        <div className={styles.verifyLog}>
+          <TaskLogPanel
+            ariaLabel="AI 性能优化日志"
+            className={styles.logs}
+            editorClassName={styles.logEditor}
+            status={activeOptimize.status}
+            taskId={activeOptimize.taskId}
+            title="AI 性能优化日志"
+            collapsible
+            onTaskCompleted={() => void optimizationsQuery.refetch()}
+          />
+        </div>
+      ) : latest ? (
+        <OptimizeSummary optimization={latest} />
+      ) : (
+        <p className={styles.verifyEmpty}>尚未发起性能优化</p>
+      )}
+    </section>
+  )
+}
