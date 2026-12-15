@@ -80,6 +80,46 @@ public class AiMigrationController {
                 TraceIdFilter.currentTraceId(request));
     }
 
+    /** 某次迁移运行的历史性能优化列表（三步流程第③步数据源）。 */
+    @GetMapping("/api/projects/{projectId}/ai-migrations/{migrationRunId}/optimizations")
+    public ApiResponse<java.util.List<AiMigrationOptimizeResponse>> listOptimizations(
+            @AuthenticationPrincipal RvPortUserPrincipal principal,
+            @PathVariable UUID projectId,
+            @PathVariable UUID migrationRunId,
+            HttpServletRequest request
+    ) {
+        return ApiResponse.ok(
+                aiMigrationService.listOptimizations(projectId, migrationRunId, principal.id(),
+                        principal.superAdmin()),
+                TraceIdFilter.currentTraceId(request));
+    }
+
+    /** 性能优化详情（按 optimizeRunId 反查项目归属后走 requireProjectAccess）。 */
+    @GetMapping("/api/ai-migrations/optimizations/{optimizeRunId}")
+    public ApiResponse<AiMigrationOptimizeResponse> optimizationDetail(
+            @AuthenticationPrincipal RvPortUserPrincipal principal,
+            @PathVariable UUID optimizeRunId,
+            HttpServletRequest request
+    ) {
+        return ApiResponse.ok(
+                aiMigrationService.getOptimization(optimizeRunId, principal.id(), principal.superAdmin()),
+                TraceIdFilter.currentTraceId(request));
+    }
+
+    /** 性能优化产物下载（OPTIMIZE_RESULT：optimize_result.json）。 */
+    @GetMapping("/api/ai-migrations/optimizations/{optimizeRunId}/optimize-result")
+    public ResponseEntity<org.springframework.core.io.Resource> downloadOptimizationArtifact(
+            @AuthenticationPrincipal RvPortUserPrincipal principal,
+            @PathVariable UUID optimizeRunId
+    ) {
+        AiMigrationService.DownloadableArtifact artifact =
+                aiMigrationService.downloadOptimizationArtifact(optimizeRunId, principal.id(), principal.superAdmin());
+        return ResponseEntity.ok()
+                .header("Content-Disposition", "attachment; filename=\"" + artifact.filename() + "\"")
+                .contentType(org.springframework.http.MediaType.parseMediaType(artifact.contentType()))
+                .body(artifact.resource());
+    }
+
     /** 构建验证详情（按 verifyRunId 反查项目归属后走 requireProjectAccess）。 */
     @GetMapping("/api/ai-migrations/verifications/{verifyRunId}")
     public ApiResponse<AiMigrationVerifyResponse> verificationDetail(

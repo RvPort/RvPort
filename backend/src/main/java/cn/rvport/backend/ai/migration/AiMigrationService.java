@@ -383,6 +383,51 @@ public class AiMigrationService {
         return task;
     }
 
+    /** 某次迁移运行的历史性能优化列表（发起前校验 migrationRunId 归属 projectId，同 verify 链）。 */
+    @Transactional(readOnly = true)
+    public List<AiMigrationOptimizeResponse> listOptimizations(UUID projectId, UUID migrationRunId,
+            UUID actorUserId, boolean superAdmin) {
+        projectAccessService.requireProjectAccess(projectId, actorUserId, superAdmin);
+        AiMigrationRunView migrationRun = repository.findRun(migrationRunId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "AI_MIGRATION_RUN_NOT_FOUND",
+                        "迁移运行不存在 / Migration run not found"));
+        if (!migrationRun.projectId().equals(projectId)) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "AI_MIGRATION_RUN_NOT_FOUND",
+                    "迁移运行不存在 / Migration run not found");
+        }
+        return optimizeRepository.listByMigrationRun(migrationRunId).stream()
+                .map(run -> AiMigrationOptimizeResponse.from(run, storedArtifactRepository.listByOwner(
+                        StoredArtifactOwnerType.AI_MIGRATION_OPTIMIZE, run.id())))
+                .toList();
+    }
+
+    /** 性能优化详情（按 optimizeRunId 反查项目归属后走 requireProjectAccess，同 verify 链）。 */
+    @Transactional(readOnly = true)
+    public AiMigrationOptimizeResponse getOptimization(UUID optimizeRunId, UUID actorUserId, boolean superAdmin) {
+        AiMigrationOptimizeRunView run = optimizeRepository.findRun(optimizeRunId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "AI_MIGRATION_OPTIMIZE_RUN_NOT_FOUND",
+                        "性能优化运行不存在 / Optimization run not found"));
+        projectAccessService.requireProjectAccess(run.projectId(), actorUserId, superAdmin);
+        return AiMigrationOptimizeResponse.from(run, storedArtifactRepository.listByOwner(
+                StoredArtifactOwnerType.AI_MIGRATION_OPTIMIZE, run.id()));
+    }
+
+    /** 按产物类型下载某次性能优化运行的产物（归属校验同 getOptimization；未知类型 404）。 */
+    @Transactional(readOnly = true)
+    public DownloadableArtifact downloadOptimizationArtifact(UUID optimizeRunId, UUID actorUserId,
+            boolean superAdmin) {
+        AiMigrationOptimizeRunView run = optimizeRepository.findRun(optimizeRunId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "AI_MIGRATION_OPTIMIZE_RUN_NOT_FOUND",
+                        "性能优化运行不存在 / Optimization run not found"));
+        projectAccessService.requireProjectAccess(run.projectId(), actorUserId, superAdmin);
+        StoredArtifactView artifact = storedArtifactRepository.findByOwner(
+                        StoredArtifactOwnerType.AI_MIGRATION_OPTIMIZE, run.id(), "OPTIMIZE_RESULT")
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "AI_MIGRATION_ARTIFACT_NOT_FOUND",
+                        "性能优化产物不存在 / Optimization artifact not found"));
+        return new DownloadableArtifact("optimize_result.json", "application/json",
+                storedArtifactService.download(artifact.id()).resource());
+    }
+
     public List<AiMigrationVerifyResponse> listVerifications(UUID projectId, UUID migrationRunId, UUID actorUserId,
             boolean superAdmin) {
         projectAccessService.requireProjectAccess(projectId, actorUserId, superAdmin);
