@@ -233,7 +233,45 @@ class AiMigrationOptimizeRuntimeTests {
         assertThat(publication).containsEntry("status", "FAST_FORWARD_BLOCKED");
     }
 
-    /** 技能 FAIL 出口（如 TOOL_MISSING）：只归档报告，不落盘优化代码。 */
+    /** 宽容出口判定：老 schema 用 result 字段（实测 run cd889be4/1f69ffd8），status 缺失时回退。 */
+    @Test
+    void legacyResultFieldDoneAlsoApplies() throws Exception {
+        seedWorkspace();
+        // 老 schema 形态：无 status 字段，优化工程落在 work/（Makefile 顶层）
+        Path optimizeDir = workspaceRoot.resolve("runs").resolve(migrationRunId.toString())
+                .resolve("output").resolve("optimize");
+        Path work = optimizeDir.resolve("work");
+        Files.createDirectories(work.resolve("src"));
+        Files.writeString(work.resolve("Makefile"), "all:\n\tgcc -o t t.c\n");
+        Files.writeString(work.resolve("src/hot.c"), "int hot(void){return 42;}\n");
+
+        stubContainerSuccessWithResult("""
+                {"schemaVersion":"1","result":"DONE","task":"RvPort performance optimization",
+                 "hotspots":[{"hotspot":"crc32_byte"}]}
+                """);
+        when(optimizeRepository.findByTaskId(taskId)).thenReturn(java.util.Optional.of(pendingRun));
+        when(migrationRepository.findRun(migrationRunId)).thenReturn(java.util.Optional.of(succeededRun));
+        when(verifyRepository.findRun(verifyRunId)).thenReturn(java.util.Optional.of(
+                new AiMigrationVerifyRunView(verifyRunId, projectId, taskId, migrationRunId, "SUCCEEDED",
+                        Map.of(), OffsetDateTime.now(), null, null)));
+        when(models.resolveAgentForStage(eq(ModelProfileStage.AI_MIGRATION), eq(actor))).thenReturn(config());
+        when(repoService.commitOptimizeApply(org.mockito.ArgumentMatchers.any(Path.class),
+                org.mockito.ArgumentMatchers.any(Path.class))).thenReturn("f".repeat(40));
+        when(publishService.publishOptimizedSource(org.mockito.ArgumentMatchers.any(UUID.class),
+                org.mockito.ArgumentMatchers.any(UUID.class), org.mockito.ArgumentMatchers.any(UUID.class),
+                org.mockito.ArgumentMatchers.any(Path.class), anyString(), org.mockito.ArgumentMatchers.any(Path.class)))
+                .thenReturn(Map.of("status", "PUBLISHED"));
+
+        runtime.optimize(input(), context);
+
+        // result=DONE 也走落盘 + 发布（work/ 回退为工程根）
+        verify(repoService).commitOptimizeApply(any(Path.class), eq(work));
+        verify(publishService).publishOptimizedSource(eq(projectId), eq(taskId),
+                org.mockito.ArgumentMatchers.any(UUID.class), org.mockito.ArgumentMatchers.any(Path.class),
+                eq("f".repeat(40)), eq(work));
+    }
+
+    /** FAIL 出口（TOOL_MISSING）：只归档报告，不落盘、不发布。 */
     @Test
     void failResultSkipsApply() throws Exception {
         stubContainerSuccessWithResult("""

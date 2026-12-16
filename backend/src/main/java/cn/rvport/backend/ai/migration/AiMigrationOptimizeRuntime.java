@@ -47,8 +47,9 @@ public class AiMigrationOptimizeRuntime {
             不要安装系统包或访问网络；性能分析所需工具（llvm-mca、交叉工具链、QEMU）容器内齐备，
             llvm-mca 缺失或版本不足时按失败表输出 FAIL，不得尝试公网下载。
             正确性回归基线以 /app/input/ 附带的构建验证已通过的测试程序为准：优化后同一组测试输出必须与优化前一致。
-            上述优化产物统一写入 /app/output/ 下（optimize_result.json 为唯一结果落点）；
-            不要修改 /app/input/ 与 /app/source/。
+            优化结论写入 /app/output/optimize_result.json（顶层必须含 "status": "DONE" 或 "FAIL: <原因>" 字段）；
+            并把优化后的完整工程副本复制到 /app/output/optimized_source/（该目录将被平台自动发布到项目源码管理）；
+            中间工作目录放 /app/output/work/。不要修改 /app/input/ 与 /app/source/。
             最终回复只输出一行：DONE 或 FAIL: <原因>。不输出 Markdown，不访问其他项目、
             远程主机或 workspace 之外的文件。
             """;
@@ -181,15 +182,15 @@ public class AiMigrationOptimizeRuntime {
             // 回滚走既有 migration-rollback 通道）。FAIL 出口（失败表，未实施优化）不落盘。
             String appliedCommit = null;
             Map<String, Object> sourcePublication = null;
-            if ("DONE".equals(resultJson.path("status").asText())) {
+            Path optimizedSource = resolveOptimizedSource(workspace);
+            if ("DONE".equals(exitStatus(resultJson)) && optimizedSource != null) {
                 appliedCommit = applyOptimizedSource(workspace, context);
                 // 自动发布（OPTIMIZE_REPAIR 通道）：落盘成功即发起；服务内部快进守卫+失败降级，
                 // 任何结果都不影响 run 终态。
                 if (appliedCommit != null) {
                     sourcePublication = publishService.publishOptimizedSource(
                             input.projectId(), run.taskId(), context.task().createdBy(),
-                            workspace, appliedCommit,
-                            workspace.resolve("output").resolve("optimize").resolve("optimized_source"));
+                            workspace, appliedCommit, optimizedSource);
                 }
             }
             if (appliedCommit != null) {
@@ -226,9 +227,22 @@ public class AiMigrationOptimizeRuntime {
      * 落盘失败不推翻优化结论（报告与代码副本已在产物/工作区），记 STDERR 后返回 null——
      * 源码保持迁移后原状，用户可按报告手工采纳。
      */
-    private String applyOptimizedSource(Path workspace, TaskExecutionContext context) {
+    /** 优化工程根解析：优先 optimized_source/，缺失时回退 work/（实测旧 runs 的落点，见 applyOptimizedSource）。 */
+    static Path resolveOptimizedSource(Path workspace) {
         Path optimized = workspace.resolve("output").resolve("optimize").resolve("optimized_source");
-        if (!Files.isDirectory(optimized)) {
+        if (Files.isDirectory(optimized)) {
+            return optimized;
+        }
+        Path fallback = workspace.resolve("output").resolve("optimize").resolve("work");
+        if (Files.isRegularFile(fallback.resolve("Makefile")) || Files.isDirectory(fallback.resolve("src"))) {
+            return fallback;
+        }
+        return null;
+    }
+
+    private String applyOptimizedSource(Path workspace, TaskExecutionContext context) {
+        Path optimized = resolveOptimizedSource(workspace);
+        if (optimized == null) {
             // DONE 但无代码副本（如纯分析兜底退出、零热点）：无可落盘，正常返回
             return null;
         }
@@ -253,6 +267,19 @@ public class AiMigrationOptimizeRuntime {
                     + applyFailure.getClass().getName() + ": " + applyFailure.getMessage());
             return null;
         }
+    }
+
+    /**
+     * 技能出口判定（宽容形态）：优先顶层 {@code status}，缺失时回退 {@code result}
+     * （技能 §6.1 schema 只固定 schemaVersion/条目结构，出口字段历史上两种写法都出现过——
+     * 实测 run cd889be4 用 result="DONE" 无 status，1f69ffd8 用 result，新 runs 用 status）。
+     */
+    static String exitStatus(JsonNode resultJson) {
+        String status = resultJson.path("status").asText("");
+        if (!status.isBlank()) {
+            return status;
+        }
+        return resultJson.path("result").asText("");
     }
 
     /** AI_MIGRATION 阶段模型解析；未绑定统一包装为模型未配置语义（同 verify resolveModel）。 */
