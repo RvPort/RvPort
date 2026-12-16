@@ -146,4 +146,22 @@ class TaskMetadataResolverTests {
 
     private record ExpectedMetadata(String type, String stage, String resourceType, String idKey) {
     }
+
+    @Test
+    void resolvesEnhancementScanTaskMetadata() {
+        UUID scanRunId = UUID.randomUUID();
+        TaskCreateCommand command = resolver.resolve(new TaskCreateCommand(
+                UUID.randomUUID(),
+                RvPortTaskTypes.AI_ENHANCE_SCAN,
+                Map.of("scanRunId", scanRunId),
+                UUID.randomUUID(),
+                600,
+                "enhance"
+        ));
+
+        assertThat(command.stageId()).isEqualTo("kb-scan");
+        assertThat(command.resourceType()).isEqualTo("ai_enhancement_scan_run");
+        assertThat(command.resourceId()).isEqualTo(scanRunId);
+        assertThat(command.resourceMode()).isEqualTo("enhancement-scan");
+    }
 }

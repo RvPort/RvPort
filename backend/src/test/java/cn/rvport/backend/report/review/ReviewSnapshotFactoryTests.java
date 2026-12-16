@@ -129,6 +129,15 @@ class ReviewSnapshotFactoryTests {
         var dep=fact("DEPENDENCY_RESULT");dep.remove("fingerprint");dep.put("dependencyName","libx");dep.put("riskLevel","HIGH");
         var found=items(List.of(dep),null,List.of()).getFirst();
         assertThat(found.title()).isEqualTo("libx"); assertThat(found.originalSnapshot()).containsEntry("riskLevel","HIGH");
+        // DEPENDENCY_RESULT 锚定变体：dependencyName 非空即锚定（line 46 三元 true 分支）——
+        // 同源同证据可继承（old!=null 路径），无需 file/line
+        var depInherit=items(List.of(dep),base(source),List.of(old(found))).getFirst();
+        assertThat(depInherit.decision().state()).isEqualTo(ReviewState.EXCLUDED);
+        assertThat(depInherit.inheritance()).containsEntry("fromItemId",found.id());
+        // 反向：DEPENDENCY_RESULT 且 dependencyName 空 → 未锚定 → 不继承
+        dep.remove("dependencyName"); dep.put("title","");
+        var unanchored=items(List.of(dep),base(source),List.of(old(found))).getFirst();
+        assertThat(unanchored.decision().state()).isEqualTo(ReviewState.PENDING_REVIEW);
     }
     @Test void manualItemsKeepTheirOriginalAuthorOnlyForSameFileContent() {
         var manual=new LinkedHashMap<String,Object>();manual.put("origin","MANUAL");manual.put("id",UUID.randomUUID());manual.put("createdBy",actor);

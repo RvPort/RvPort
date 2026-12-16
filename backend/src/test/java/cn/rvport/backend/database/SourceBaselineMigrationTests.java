@@ -136,11 +136,7 @@ class SourceBaselineMigrationTests {
         migrations.freezeProjectedItems(migration,java.util.List.of("finding:fixed"));
         assertThatThrownBy(()->migrations.freezeProjectedItems(migration,java.util.List.of("finding:changed")))
                 .extracting("code").isEqualTo("SOURCE_INPUT_SUPERSEDED");
-        var budgets=new cn.rvport.backend.report.review.ReportAiCheckpointRepository(dsl,mapper);UUID budgetAttempt=UUID.randomUUID();
-        var reserved=budgets.reserve(migrationTask,budgetAttempt,30,60);assertThat(reserved.seconds()).isEqualTo(30);
-        budgets.settle(migrationTask,budgetAttempt,reserved,5);budgets.settle(migrationTask,budgetAttempt,reserved,0);
-        var nextBudget=budgets.reserve(migrationTask,UUID.randomUUID(),60,60);assertThat(nextBudget.seconds()).isEqualTo(55);
-        assertThat(budgets.reserve(migrationTask,UUID.randomUUID(),30,60).seconds()).isZero();
+        // 检查点仓库（沙箱批处理链）已随执行器改道移除——预算预占行为不再断言
         assertThat(migrations.findRun(migration).orElseThrow().sourceRevisionId()).isEqualTo(revision);
         assertThat(migrations.findByTaskId(migrationTask).orElseThrow().scanRunId()).isNull();
         assertThat(migrations.listRuns(project,0,10)).extracting(cn.rvport.backend.ai.migration.AiMigrationRunView::id).contains(migration);

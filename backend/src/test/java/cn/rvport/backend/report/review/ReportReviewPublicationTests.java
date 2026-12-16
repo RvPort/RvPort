@@ -130,4 +130,57 @@ class ReportReviewPublicationTests {
             verify(reviews).finish(report,"CURRENT",reviewed.summary()); db.verifyComplete();
         }
     }
+
+    @Test void enhancementProposalsArchivedOnlyWhenCompleteAndRepositoryPresent() throws Exception {
+        // 71 行分支真值：enhancements 装配 + 建议完整 → replaceProposals；残缺（checkpoint 续跑）→ 跳过；
+        // 未装配（6 参构造器）→ 跳过；baseReportId 迁移投影版本不匹配 → BASE_CHANGED。
+        try(var db=new JooqMockDatabase()) {
+            var enhancements=mock(ReportEnhancementRepository.class);
+            var service=new ReportReviewPublication(reviews,reports,files,db.dsl(),policy,sourceGuard,enhancements);
+            var suggestion=new ReportEnhancementSuggestion(UUID.randomUUID(),EnhancementVerdict.REMOVE,
+                    new java.math.BigDecimal("0.8"),"r","e",List.of(),null,"PROPOSED");
+            var complete=new ReportAiReviewRuntime.Reviewed(List.of(),Map.of("execution","COMPLETED"),
+                    List.of(suggestion),false);
+            var when=new ReportAiReviewRuntime.Reviewed(List.of(),Map.of("execution","COMPLETED"),
+                    List.of(suggestion),true);
+            when(reviews.latestGeneration(project)).thenReturn(Optional.of(report));
+            when(reviews.draft(base)).thenReturn(Optional.of(new ReviewWorkspaceRepository.Draft(base,project,source,"ctx","CURRENT",2,4,true,null,null,1L)));
+            var projectionMismatch=new ReportReviewManifest(project,source,"ctx",ReportMode.AI_ENHANCED,null,
+                    new ReportSourceSnapshotService.Manifest(source,"digest",List.of(file),null),List.of(),base,3L,
+                    null,null,1L);
+            when(policy.current(project)).thenReturn(new ReportInputSelectionPolicy.Selection(project,source,"ctx",List.of()));
+            // 迁移投影版本不匹配 → 拒绝
+            assertThatThrownBy(()->service.publish(report,projectionMismatch,empty,Map.of(),"LOW",UUID.randomUUID()))
+                    .isInstanceOf(ApiException.class).extracting("code").isEqualTo("REPORT_REVIEW_BASE_CHANGED");
+            // 完整建议集 → 归档
+            db.enqueueRows(1);
+            service.publish(report,manifest(null,List.of()),complete,Map.of(),"LOW",UUID.randomUUID());
+            verify(enhancements).replaceProposals(report,complete.enhancements());
+            reset(enhancements);
+            // 残缺（I3 checkpoint 续跑）→ 跳过归档
+            db.enqueueRows(1);
+            service.publish(report,manifest(null,List.of()),when,Map.of(),"LOW",UUID.randomUUID());
+            verify(enhancements,never()).replaceProposals(any(),anyList());
+            // 6 参构造器（enhancements 未装配）→ 跳过归档
+            var bare=new ReportReviewPublication(reviews,reports,files,db.dsl(),policy,sourceGuard);
+            db.enqueueRows(1);
+            bare.publish(report,manifest(null,List.of()),complete,Map.of(),"LOW",UUID.randomUUID());
+            verify(enhancements,never()).replaceProposals(any(),anyList());
+            // sourceMetadata 非空分支：manifest 带 sourceMetadata → summary 透传
+            var metadata=Map.<String,Object>of("versionLabel","v1");
+            var withMetadata=new ReportReviewManifest(project,source,"ctx",ReportMode.AI_ENHANCED,null,
+                    new ReportSourceSnapshotService.Manifest(source,"digest",List.of(file),null),List.of(),
+                    null,null,metadata,null);
+            when(reports.markSucceeded(eq(report),any(),eq("LOW"))).thenReturn(new cn.rvport.backend.report.ReportView(
+                    report, project, source, UUID.randomUUID(), cn.rvport.backend.report.ReportType.EVALUATION,
+                    cn.rvport.backend.task.TaskStatus.SUCCEEDED, "t", Map.of(), "LOW", UUID.randomUUID(),
+                    java.time.OffsetDateTime.now(), java.time.OffsetDateTime.now()));
+            db.enqueueRows(1);
+            service.publish(report,withMetadata,empty,Map.of(),"LOW",UUID.randomUUID());
+            var savedCaptor=ArgumentCaptor.forClass(Map.class);
+            verify(reports,atLeastOnce()).markSucceeded(eq(report),savedCaptor.capture(),eq("LOW"));
+            assertThat(savedCaptor.getAllValues().get(savedCaptor.getAllValues().size()-1))
+                    .containsEntry("sourceMetadata",metadata);
+        }
+    }
 }

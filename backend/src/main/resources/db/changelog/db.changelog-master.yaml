@@ -210,6 +210,15 @@ databaseChangeLog:
       file: changes/0144-validation-source-identity.sql
       relativeToChangelogFile: true
   - include:
+      file: changes/0146-report-enhancement-suggestions.sql
+      relativeToChangelogFile: true
+  - include:
+      file: changes/0147-ai-enhancement-scan-runs.sql
+      relativeToChangelogFile: true
+  - include:
+      file: changes/0148-ai-enhance-scan-artifact.sql
+      relativeToChangelogFile: true
+  - include:
       file: changes/0146-source-git-origins.sql
       relativeToChangelogFile: true
   - include:

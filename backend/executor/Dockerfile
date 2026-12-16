@@ -16,7 +16,15 @@ ARG APT_URI=http://archive.ubuntu.com/ubuntu
 ARG NODEJS_MIRROR=https://npmmirror.com/mirrors/node
 ARG NODE_VERSION=22.23.2
 ARG NPM_REGISTRY=https://registry.npmjs.com
-ARG PI_PACKAGE=@mariozechner/pi-coding-agent@0.73.0
+# pi 1.x（@earendil-works 作用域，0.73 的后继主线）：CLI 参数（--mode json/--print/--skill/
+# --no-skills/--no-session/--no-context-files）与 0.73 全部兼容，entrypoint 无需修改；
+# Node 要求 >=22.19（镜像 NODE_VERSION=22.23.2 满足）。JSON 事件流类型清单兼容
+# （session/agent_start/message_update/toolcall_* 保留；1.x 移除 partial 快照仅影响
+# delta 内容，PiEventStreamParser 只消费 delta 字段，无影响）。
+ARG PI_PACKAGE=@earendil-works/pi-coding-agent@1.10.0
+# Subagent 扩展（第三方 nicobailon/pi-subagents，MIT）：要求 pi >= 1.2.0；
+# 通过 pi install 注册（扩展入口 bundle/index.js 由包自带）。
+ARG PI_SUBAGENTS_PACKAGE=pi-subagents@0.90.0
 
 RUN rm -f /etc/apt/sources.list.d/ubuntu.sources \
     && echo "Types: deb" > /etc/apt/sources.list.d/rvport.sources \
@@ -40,12 +48,13 @@ RUN curl -fsSL --retry 5 -o /tmp/node.tar.xz "${NODEJS_MIRROR}/v${NODE_VERSION}/
     && rm -f /tmp/node.tar.xz
 
 # pi agent（版本钉死；registry 可换内网；npm 不读 env 代理，走 config）
-# 不装 pi-subagents / pi-mcp-adapter：二者要求新版 pi（@earendil-works 1.2+），与当前钉的版本不兼容，
-# 且安装时要联网克隆最新代码，构建不可复现。子代理能力待代理升级时另行接入。
+# pi 1.10.0（@earendil-works 主线）+ pi-subagents@0.90.0（Subagent 派发扩展，MIT）。
+# pi install 会把扩展注册进 agent 配置；子代理进程复用主会话的 provider/model。
 ARG NPM_PROXY=""
 RUN npm config set registry "${NPM_REGISTRY}" \
     && if [ -n "${NPM_PROXY}" ]; then npm config set proxy "${NPM_PROXY}" && npm config set https-proxy "${NPM_PROXY}"; fi \
     && npm install -g --ignore-scripts "${PI_PACKAGE}" \
+    && pi install "npm:${PI_SUBAGENTS_PACKAGE}" \
     && npm cache clean --force
 
 # wxai provider 扩展（env 引用 key，不落盘）
@@ -95,9 +104,11 @@ ENV PATH="/usr/local/bin:${PATH}"
 
 # 构建期自检：任一失败中断构建（qemu-user-static 包内为 *-static 命名，做兼容链接）。
 # 含技能存在性检查：入口脚本以 --skill 加载 riscv-migrate，缺失则每次迁移都会失败。
+# pi 1.x 主版本自检（防 npm dist-tag 漂移回 0.x）+ pi-subagents 扩展注册检查。
 RUN ln -sf /usr/lib/binfmt.d /usr/bin/.binfmt-alias 2>/dev/null || true \
     && for q in qemu-riscv64; do ln -sf /usr/bin/${q}-static /usr/bin/${q}; done \
-    && pi --version \
+    && pi --version | grep -qE "^1\.[0-9]+\.[0-9]+$" \
+    && pi list 2>/dev/null | grep -q "pi-subagents" \
     && qemu-riscv64 --version | head -1 \
     && riscv64-linux-gnu-gcc --version | head -1 \
     && make --version | head -1 \
