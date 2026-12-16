@@ -214,8 +214,10 @@ public class SourcePublicationService {
         catch(com.fasterxml.jackson.core.JsonProcessingException ex) { throw new IllegalArgumentException("SOURCE_PUBLICATION_INPUT_INVALID",ex); }
     }
     private void requireContext(SourceRepairSession expected,TaskExecutionContext context) {
-        // VERIFY_REPAIR 是任务溯源、API 触发的会话：发布不在 attempt 包围内执行（fencing 靠租约）。
-        if(expected.taskId()==null || expected.kind()==SourceRepairSession.Kind.VERIFY_REPAIR) { if(context!=null)throw SourceWorkspace.conflict("SOURCE_REPAIR_LEASE_LOST"); }
+        // VERIFY_REPAIR / OPTIMIZE_REPAIR 是任务溯源、任务内(或 API)触发的会话：发布不在 attempt
+        // 包围内执行（fencing 靠租约）——attempt 为空，传入 context 反而是身份错乱。
+        if(expected.taskId()==null || expected.kind()==SourceRepairSession.Kind.VERIFY_REPAIR
+                || expected.kind()==SourceRepairSession.Kind.OPTIMIZE_REPAIR) { if(context!=null)throw SourceWorkspace.conflict("SOURCE_REPAIR_LEASE_LOST"); }
         else {
             if(context==null)throw SourceWorkspace.conflict("SOURCE_REPAIR_LEASE_LOST");
             expected.requireOwner(context.task().projectId(),context.task().createdBy(),context.task().id(),context.attemptId());
