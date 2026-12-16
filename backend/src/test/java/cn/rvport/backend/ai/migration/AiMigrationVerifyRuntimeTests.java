@@ -82,6 +82,7 @@ class AiMigrationVerifyRuntimeTests {
     @Mock ModelProfileService models;
     @Mock ExecutorContainerService containers;
     @Mock TaskExecutionContext context;
+    @Mock AiMigrationVerifyFixService fixService;
 
     @TempDir
     Path workspaceRoot;
@@ -117,7 +118,7 @@ class AiMigrationVerifyRuntimeTests {
         var props = AiMigrationExecutorProperties.forMode("container", workspaceRoot.toString(), null);
         runtime = new AiMigrationVerifyRuntime(verifyRepository, migrationRepository,
                 new AiMigrationWorkspaceGateway(props), models, props, containers,
-                new AiMigrationVerifyArtifacts(artifactStorage, artifactRepository), mapper);
+                new AiMigrationVerifyArtifacts(artifactStorage, artifactRepository), mapper, fixService);
         verifyRun = new AiMigrationVerifyRunView(verifyRunId, projectId, taskId, migrationRunId, "PENDING",
                 Map.of(), OffsetDateTime.now(), null, null);
         succeededRun = new AiMigrationRunView(migrationRunId, projectId, UUID.randomUUID(), null,
@@ -267,6 +268,55 @@ class AiMigrationVerifyRuntimeTests {
         assertThat(summaryCaptor.getValue()).containsEntry("verifiedHead", "f".repeat(40));
     }
 
+    /** 验证成功且有修复：自动发布（VERIFY_REPAIR 通道），summary 携带 sourcePublication。 */
+    @Test
+    void succeededVerifyWithFixAutoPublishes() throws Exception {
+        when(verifyRepository.findByTaskId(taskId)).thenReturn(Optional.of(verifyRun));
+        when(migrationRepository.findRun(migrationRunId)).thenReturn(Optional.of(succeededRun));
+        Path repo = workspaceRoot.resolve("runs").resolve(migrationRunId.toString());
+        Files.createDirectories(repo.resolve("output").resolve("verify"));
+        Files.writeString(repo.resolve("output/verify/verify_result.json"), T1_VERIFY_RESULT, StandardCharsets.UTF_8);
+        when(containers.executeAttempt(eq(taskId), any(Path.class), any(Path.class), any(), any(), any(),
+                eq(attemptId), any(Path.class), any(), any(Path.class), any()))
+                .thenReturn(new ExecutorContainerResult(0, false, "pi events...\nDONE", "", "pi events...\nDONE"));
+        when(fixService.autoPublishFix(verifyRunId)).thenReturn(Map.of(
+                "published", Boolean.TRUE, "projectCommit", "e".repeat(40),
+                "sourceRevisionId", UUID.randomUUID().toString()));
+
+        runtime.verify(input("f".repeat(40)), context);
+
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        ArgumentCaptor<Map<String, Object>> summaryCaptor = ArgumentCaptor.forClass((Class) Map.class);
+        verify(verifyRepository).finish(eq(verifyRunId), eq("SUCCEEDED"), summaryCaptor.capture());
+        verify(fixService).autoPublishFix(verifyRunId);
+        assertThat(summaryCaptor.getValue().get("sourcePublication")).isNotNull();
+    }
+
+    /** 验证成功但发布分叉/失败：降级不抛出，run 仍 SUCCEEDED，summary 记 blocked 状态。 */
+    @Test
+    void divergedAutoPublishIsDowngraded() throws Exception {
+        when(verifyRepository.findByTaskId(taskId)).thenReturn(Optional.of(verifyRun));
+        when(migrationRepository.findRun(migrationRunId)).thenReturn(Optional.of(succeededRun));
+        Path repo = workspaceRoot.resolve("runs").resolve(migrationRunId.toString());
+        Files.createDirectories(repo.resolve("output").resolve("verify"));
+        Files.writeString(repo.resolve("output/verify/verify_result.json"), T1_VERIFY_RESULT, StandardCharsets.UTF_8);
+        when(containers.executeAttempt(eq(taskId), any(Path.class), any(Path.class), any(), any(), any(),
+                eq(attemptId), any(Path.class), any(), any(Path.class), any()))
+                .thenReturn(new ExecutorContainerResult(0, false, "pi events...\nDONE", "", "pi events...\nDONE"));
+        when(fixService.autoPublishFix(verifyRunId)).thenReturn(Map.of(
+                "published", Boolean.FALSE, "status", "FAST_FORWARD_BLOCKED",
+                "reason", "项目工作区已前进"));
+
+        runtime.verify(input("f".repeat(40)), context);
+
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        ArgumentCaptor<Map<String, Object>> summaryCaptor = ArgumentCaptor.forClass((Class) Map.class);
+        verify(verifyRepository).finish(eq(verifyRunId), eq("SUCCEEDED"), summaryCaptor.capture());
+        @SuppressWarnings("unchecked")
+        var publication = (Map<String, Object>) summaryCaptor.getValue().get("sourcePublication");
+        assertThat(publication).containsEntry("status", "FAST_FORWARD_BLOCKED");
+    }
+
     @Test
     void verifyFinishFailedSummaryCarriesVerifiedHeadFromInput() throws Exception {
         // 修订 1：FAILED 侧 summary 同样携带 verifiedHead（修复通道定位用，两侧一致）
@@ -409,7 +459,7 @@ class AiMigrationVerifyRuntimeTests {
         var props = AiMigrationExecutorProperties.forMode("container", workspaceRoot.toString(), null);
         var failingRuntime = new AiMigrationVerifyRuntime(verifyRepository, migrationRepository,
                 new AiMigrationWorkspaceGateway(props), models, props, containers,
-                new AiMigrationVerifyArtifacts(failingStorage, artifactRepository), mapper);
+                new AiMigrationVerifyArtifacts(failingStorage, artifactRepository), mapper, fixService);
         Path repo = workspaceRoot.resolve("runs").resolve(migrationRunId.toString());
         Files.createDirectories(repo.resolve("output").resolve("verify"));
         Files.writeString(repo.resolve("output/verify/verify_result.json"), T1_VERIFY_RESULT, StandardCharsets.UTF_8);
@@ -505,7 +555,7 @@ class AiMigrationVerifyRuntimeTests {
         var props = AiMigrationExecutorProperties.forMode("container", workspaceRoot.toString(), null);
         var noExecutorRuntime = new AiMigrationVerifyRuntime(verifyRepository, migrationRepository,
                 new AiMigrationWorkspaceGateway(props), models, props, null,
-                new AiMigrationVerifyArtifacts(artifactStorage, artifactRepository), mapper);
+                new AiMigrationVerifyArtifacts(artifactStorage, artifactRepository), mapper, fixService);
         // executorContainers == null → IOException 收口：markRunning 已发生，FAILED 终态落库再抛 HANDLER_FAILED
         assertThatThrownBy(() -> noExecutorRuntime.verify(input(), context))
                 .isInstanceOfSatisfying(TaskExecutionException.class,
@@ -586,7 +636,7 @@ class AiMigrationVerifyRuntimeTests {
         var props = AiMigrationExecutorProperties.forMode("container", workspaceRoot.toString(), null);
         var blowingRuntime = new AiMigrationVerifyRuntime(verifyRepository, migrationRepository,
                 new AiMigrationWorkspaceGateway(props), models, props, containers,
-                new AiMigrationVerifyArtifacts(blowingStorage, artifactRepository), mapper);
+                new AiMigrationVerifyArtifacts(blowingStorage, artifactRepository), mapper, fixService);
         Path repo = workspaceRoot.resolve("runs").resolve(migrationRunId.toString());
         Files.createDirectories(repo.resolve("output").resolve("verify"));
         Files.writeString(repo.resolve("output/verify/verify_result.json"), "{\"status\":\"FAIL\"}",
@@ -757,7 +807,7 @@ class AiMigrationVerifyRuntimeTests {
                 "/host-mirror/ai-workspaces");
         var prefixedRuntime = new AiMigrationVerifyRuntime(verifyRepository, migrationRepository,
                 new AiMigrationWorkspaceGateway(props), models, props, containers,
-                new AiMigrationVerifyArtifacts(artifactStorage, artifactRepository), mapper);
+                new AiMigrationVerifyArtifacts(artifactStorage, artifactRepository), mapper, fixService);
         Path repo = workspaceRoot.resolve("runs").resolve(migrationRunId.toString());
         Files.createDirectories(repo.resolve("output").resolve("verify"));
         Files.writeString(repo.resolve("output/verify/verify_result.json"), T1_VERIFY_RESULT, StandardCharsets.UTF_8);

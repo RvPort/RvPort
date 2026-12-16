@@ -89,6 +89,48 @@ public class AiMigrationVerifyFixService {
             throw new ApiException(HttpStatus.CONFLICT, "AI_MIGRATION_VERIFY_RUN_NOT_SUCCEEDED",
                     "仅已完成的构建验证可发布修复 / Only a succeeded verification run can publish fixes");
         }
+        return publishFixInternal(run);
+    }
+
+    /**
+     * 任务内自动发布（修订 2）：验证任务成功收尾时由 VerifyRuntime 调用，跳过 API 归属校验
+     * （locate/actor 已由任务上下文保证）。语义与 publishFix 相同的发布链，但任何失败都降级为
+     * 状态字段返回——发布是收尾增强动作，绝不推翻验证结论。
+     *
+     * @return status=PUBLISHED（published=true + projectCommit/sourceRevisionId）|
+     *         NO_FIX（无修复区间，正常形态）| FAST_FORWARD_BLOCKED（分叉）| PUBLISH_FAILED（含 reason）
+     */
+    public Map<String, Object> autoPublishFix(UUID verifyRunId) {
+        var result = new LinkedHashMap<String, Object>();
+        try {
+            AiMigrationVerifyRunView run = verifyRepository.findRun(verifyRunId)
+                    .orElse(null);
+            if (run == null || !"SUCCEEDED".equals(run.status()) || run.taskId() == null) {
+                result.put("status", "NO_FIX");
+                return result;
+            }
+            FixDiffView fix = gateway.requireFixPatch(run);
+            if (!fix.hasFixes()) {
+                result.put("status", "NO_FIX");
+                return result;
+            }
+            Map<String, Object> published = publishFixInternal(run);
+            result.putAll(published);
+            result.put("status", "PUBLISHED");
+            return result;
+        } catch (IOException | RuntimeException publishFailure) {
+            // 409 SOURCE_WORKSPACE_CHANGED（分叉）→ FAST_FORWARD_BLOCKED；其余降级 PUBLISH_FAILED
+            boolean diverged = publishFailure instanceof ApiException api
+                    && "SOURCE_WORKSPACE_CHANGED".equals(api.code());
+            result.put("status", diverged ? "FAST_FORWARD_BLOCKED" : "PUBLISH_FAILED");
+            result.put("reason", publishFailure.getMessage());
+            return result;
+        }
+    }
+
+    /** 发布链主体（API 与任务内自动发布共用）：调用方保证 run 归属与状态。 */
+    private Map<String, Object> publishFixInternal(AiMigrationVerifyRunView run) throws IOException {
+        UUID verifyRunId = run.id();
         if (run.taskId() == null) {
             // 防御：verify run 均带任务引用（FK），缺引用无法登记溯源租约
             throw new ApiException(HttpStatus.CONFLICT, "AI_MIGRATION_VERIFY_RUN_NOT_SUCCEEDED",

@@ -68,12 +68,13 @@ public class AiMigrationVerifyRuntime {
     private final ExecutorContainerService executorContainers;
     private final AiMigrationVerifyArtifacts verifyArtifacts;
     private final ObjectMapper mapper;
+    private final AiMigrationVerifyFixService fixService;
 
     public AiMigrationVerifyRuntime(AiMigrationVerifyRepository verifyRepository,
             AiMigrationRepository migrationRepository, AiMigrationWorkspaceGateway workspaceGateway,
             ModelProfileService models, AiMigrationExecutorProperties executorProperties,
             ExecutorContainerService executorContainers, AiMigrationVerifyArtifacts verifyArtifacts,
-            ObjectMapper mapper) {
+            ObjectMapper mapper, AiMigrationVerifyFixService fixService) {
         this.verifyRepository = verifyRepository;
         this.migrationRepository = migrationRepository;
         this.workspaceGateway = workspaceGateway;
@@ -82,6 +83,7 @@ public class AiMigrationVerifyRuntime {
         this.executorContainers = executorContainers;
         this.verifyArtifacts = verifyArtifacts;
         this.mapper = mapper;
+        this.fixService = fixService;
         this.resultValidator = new AiMigrationVerifyResultValidator(mapper);
     }
 
@@ -141,9 +143,13 @@ public class AiMigrationVerifyRuntime {
                 // 统一失败链（run 尚未 finish，不会产生无产物的成功态）。
                 AiMigrationVerifyArtifacts.StoredResult stored = storeArtifacts(run, attemptStartStatus,
                         workspace, context);
+                // 自动发布（修订 2）：验证成功且有 REFLOW 修复时走 VERIFY_REPAIR 通道把修复回灌
+                // 项目工作区；服务内部失败降级为状态字段，不推翻验证结论。
+                Map<String, Object> sourcePublication = fixService.autoPublishFix(run.id());
+                Map<String, Object> successSummary = summaryOf(verdict, stored.reportSkipped(), input.verifiedHead());
+                successSummary.put("sourcePublication", sourcePublication);
                 context.publish(() -> {
-                    verifyRepository.finish(run.id(), "SUCCEEDED",
-                            summaryOf(verdict, stored.reportSkipped(), input.verifiedHead()));
+                    verifyRepository.finish(run.id(), "SUCCEEDED", successSummary);
                     return null;
                 });
             } else {

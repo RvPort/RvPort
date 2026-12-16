@@ -123,7 +123,7 @@ class AiMigrationVerifyArtifactsTests {
         // Runtime 侧走真实 AiMigrationVerifyArtifacts + mock StoredArtifactService，链路端到端钉住
         var props = AiMigrationExecutorProperties.forMode("container", workspaceRoot.toString(), null);
         runtime = new AiMigrationVerifyRuntime(verifyRepository, migrationRepository,
-                new AiMigrationWorkspaceGateway(props), models, props, containers, artifacts, mapper);
+                new AiMigrationWorkspaceGateway(props), models, props, containers, artifacts, mapper, org.mockito.Mockito.mock(AiMigrationVerifyFixService.class));
         verifyRun = new AiMigrationVerifyRunView(verifyRunId, projectId, taskId, migrationRunId, "PENDING",
                 Map.of(), OffsetDateTime.now(), null, null);
         succeededRun = new AiMigrationRunView(migrationRunId, projectId, UUID.randomUUID(), null,
