@@ -111,6 +111,7 @@ export interface AiMigrationVerification {
     skippedCases?: number
     roundsExceeded?: boolean
     reportSkipped?: boolean
+    sourcePublication?: AiMigrationSourcePublication
   } | null
   createdAt: string
   startedAt: string | null
@@ -172,6 +173,16 @@ export interface AiMigrationOptimizeHotspot {
   regression?: { correctness: 'PASS' | 'FAIL'; l2_regress: 'PASS' | 'FAIL' | 'NOT_RUN' }
 }
 
+/** 发布状态（源码管理 BASELINE_PENDING 语义；OPTIMIZE/VERIFY 自动发布共用形态）。 */
+export interface AiMigrationSourcePublication {
+  status: 'PUBLISHED' | 'NO_FIX' | 'FAST_FORWARD_BLOCKED' | 'PUBLISH_FAILED' | 'WORKSPACE_UNAVAILABLE'
+  projectCommit?: string
+  sourceRevisionId?: string
+  published?: boolean
+  reason?: string
+  workspaceState?: string
+}
+
 /** 性能优化运行（含归档产物；summary 携带热点数与 verifiedHead 锚点）。 */
 export interface AiMigrationOptimization {
   id: string
@@ -185,6 +196,8 @@ export interface AiMigrationOptimization {
     hotspotCount?: number
     firstHotspot?: string | null
     failureReason?: string | null
+    appliedCommit?: string
+    sourcePublication?: AiMigrationSourcePublication
   } | null
   createdAt: string
   startedAt?: string | null

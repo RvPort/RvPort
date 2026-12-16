@@ -14,6 +14,7 @@ import { useSessionMutation } from '@/hooks/useSessionMutation'
 import type {
   AiMigrationFixDiff,
   AiMigrationRun,
+  AiMigrationSourcePublication,
   AiMigrationVerification
 } from '@/types/project/ai-migration'
 import { formatDateTime } from '@/utils/display'
@@ -47,6 +48,36 @@ function artifactLabel(artifactType: string) {
   return artifactLabels[artifactType.replace(/_V\d+$/, '')] ?? artifactType
 }
 
+/**
+ * 自动发布状态提示（修订 2）：验证修复收尾自动发布进项目源码管理。
+ * PUBLISHED → 已发布待基线确认；NO_FIX 不渲染；其余降级状态给自然语言原因。
+ */
+export function PublishNotice({ publication }: { publication: AiMigrationSourcePublication }) {
+  if (publication.status === 'PUBLISHED') {
+    return (
+      <p className={styles.verifyStats} data-status="success">
+        验证修复已自动发布到项目源码（{publication.projectCommit?.slice(0, 8) ?? ''}
+        ），请在源码管理确认基线后生效。
+      </p>
+    )
+  }
+  if (publication.status === 'FAST_FORWARD_BLOCKED') {
+    return (
+      <p className={styles.verifyStats} role="status">
+        项目源码已前进，修复未自动发布；可在验证结果中使用「发布修复」手动处理。
+      </p>
+    )
+  }
+  if (publication.status === 'PUBLISH_FAILED') {
+    return (
+      <p className={styles.verifyStats} role="status">
+        修复自动发布失败{publication.reason ? `：${publication.reason}` : ''}；可在验证结果中使用「发布修复」重试。
+      </p>
+    )
+  }
+  return null
+}
+
 function VerifySummary({ verification }: { verification: AiMigrationVerification }) {
   const { summary } = verification
   const status = summary?.verifyStatus
@@ -70,6 +101,9 @@ function VerifySummary({ verification }: { verification: AiMigrationVerification
           {summary.roundsExceeded ? '；部分目标多轮修复仍未收敛，请核对报告' : ''}
           {summary.reportSkipped ? '；报告目录为空，未生成报告' : ''}
         </p>
+      ) : null}
+      {!ended && summary?.sourcePublication ? (
+        <PublishNotice publication={summary.sourcePublication} />
       ) : null}
       {ended && summary?.failureReason ? (
         <p className={styles.verifyFailure} role="alert">

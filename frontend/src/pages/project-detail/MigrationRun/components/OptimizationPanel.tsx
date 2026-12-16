@@ -7,7 +7,11 @@ import {
   getMigrationOptimizationArtifactDownloadUrl,
   getMigrationOptimizations} from '@/api/project/ai-migration'
 import { useSessionMutation } from '@/hooks/useSessionMutation'
-import type { AiMigrationOptimization, AiMigrationRun } from '@/types/project/ai-migration'
+import type {
+  AiMigrationOptimization,
+  AiMigrationRun,
+  AiMigrationSourcePublication
+} from '@/types/project/ai-migration'
 import { formatDateTime } from '@/utils/display'
 
 import { projectQueryKeys as keys } from '../../queryKeys'
@@ -24,6 +28,35 @@ const optimizeStatusLabels = {
   CANCELLED: '已取消',
   TIMEOUT: '执行超时'
 } as const
+
+/**
+ * 发布状态提示（修订 2：优化/验证收尾自动发布进项目源码管理）。
+ * PUBLISHED → 已发布待基线确认；分叉/失败 → 自然语言原因；其余状态不渲染。
+ */
+export function PublicationNotice({ publication }: { publication: AiMigrationSourcePublication }) {
+  if (publication.status === 'PUBLISHED') {
+    return (
+      <p className={styles.verifyStats} data-status="success">
+        优化代码已发布到项目源码（{publication.projectCommit?.slice(0, 8) ?? ''}），请在源码管理确认基线后生效。
+      </p>
+    )
+  }
+  if (publication.status === 'FAST_FORWARD_BLOCKED') {
+    return (
+      <p className={styles.verifyStats} role="status">
+        项目源码已前进，优化未自动发布（基于旧源码）；可下载优化报告与代码副本手工采纳。
+      </p>
+    )
+  }
+  if (publication.status === 'PUBLISH_FAILED') {
+    return (
+      <p className={styles.verifyStats} role="status">
+        优化落盘成功，但发布到项目源码失败{publication.reason ? `：${publication.reason}` : ''}；可在源码管理手动处理。
+      </p>
+    )
+  }
+  return null
+}
 
 /** 优化结论卡：状态徽标 + 热点计数 + 失败原因（对齐 VerifySummary 的自然语言风格）。 */
 function OptimizeSummary({ optimization }: { optimization: AiMigrationOptimization }) {
@@ -43,6 +76,9 @@ function OptimizeSummary({ optimization }: { optimization: AiMigrationOptimizati
           共分析 {summary.hotspotCount ?? 0} 个热点
           {summary.firstHotspot ? `（首个：${summary.firstHotspot}）` : ''}，结果与逐热点回归结论见优化报告。
         </p>
+      ) : null}
+      {optimization.status === 'SUCCEEDED' && summary?.sourcePublication ? (
+        <PublicationNotice publication={summary.sourcePublication} />
       ) : null}
       {ended && failed && summary?.failureReason ? (
         <p className={styles.verifyFailure} role="alert">
