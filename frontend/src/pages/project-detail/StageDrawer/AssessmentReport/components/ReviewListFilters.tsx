@@ -80,6 +80,18 @@ export default function ReviewListFilters({
           ]}
           onChange={(value) => filter('origin', value)}
         />
+        <Select
+          allowClear
+          aria-label="筛选 AI 增强建议"
+          placeholder="AI 建议过滤"
+          value={params.enhancement}
+          options={[
+            { value: 'PROPOSED', label: '有 AI 建议' },
+            { value: 'REMOVE', label: 'AI 建议剔除' },
+            { value: 'ADJUST', label: 'AI 建议优化' }
+          ]}
+          onChange={(value) => filter('enhancement', value)}
+        />
       </div>
     </div>
   )

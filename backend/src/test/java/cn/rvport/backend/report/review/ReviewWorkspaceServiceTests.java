@@ -25,7 +25,8 @@ class ReviewWorkspaceServiceTests {
     final ReportOrganizationRepository files=mock(ReportOrganizationRepository.class);
     final StoredArtifactService artifacts=mock(StoredArtifactService.class);
     final ObjectMapper mapper=new ObjectMapper();
-    final ReviewWorkspaceService service=new ReviewWorkspaceService(repository,access,selection,files,artifacts,mapper);
+    final ReportEnhancementRepository enhancements=mock(ReportEnhancementRepository.class);
+    final ReviewWorkspaceService service=new ReviewWorkspaceService(repository,access,selection,files,artifacts,mapper,enhancements);
     ReviewWorkspaceRepository.Draft draft;
     @Test void missingRunIsReadOnlyAndAuthorizationPrecedesIntegrityDetails() {
         when(repository.runSummary(report)).thenReturn(Optional.empty());
@@ -276,4 +277,57 @@ class ReviewWorkspaceServiceTests {
     }
     private Map<String,Long> counts(long total,long pending,long tofix,long excluded) { return Map.of("total",total,"pendingReviewCount",pending,"toFixCount",tofix,"excludedCount",excluded,"manualCount",0L); }
     private void code(String code,Runnable action) { assertThatThrownBy(action::run).isInstanceOfSatisfying(ApiException.class,e->assertThat(e.code()).isEqualTo(code)); }
+    @Test void acceptRemoveExcludesItemWithAiReason() {
+        var aiReason="源码核实：条件编译分支内不参与编译";
+        var suggestion=new ReportEnhancementSuggestion(item,EnhancementVerdict.REMOVE,new java.math.BigDecimal("0.8"),
+                aiReason,"Verified: guarded",List.of("source:key:hash:1-1"),null,"PROPOSED");
+        when(enhancements.suggestionOf(report,item)).thenReturn(Optional.of(suggestion));
+        when(repository.item(report,item)).thenReturn(Optional.of(Map.of("id",item,"reviewState","PENDING_REVIEW")));
+        service.patch(report,new ReviewPatchRequest(2L,List.of(new ReviewPatchRequest.Item(item,ReviewAction.ACCEPT_ENHANCEMENT,null,null))),"key",actor,false);
+        verify(enhancements).decide(report,item,true,actor);
+        verify(repository).updateDecision(eq(report),eq(item),argThat(d->d.state()==ReviewState.EXCLUDED&&aiReason.equals(d.exclusionReason())),eq("Verified: guarded"));
+        verify(repository).event(eq(report),eq(item),eq(actor),eq("ACCEPT_ENHANCEMENT"),eq(3L),anyMap(),anyMap());
+    }
+    @Test void overturnKeepsItemUntouched() {
+        var suggestion=new ReportEnhancementSuggestion(item,EnhancementVerdict.REMOVE,new java.math.BigDecimal("0.8"),
+                "误报","false positive",List.of("source:key:hash:1-1"),null,"PROPOSED");
+        when(enhancements.suggestionOf(report,item)).thenReturn(Optional.of(suggestion));
+        service.patch(report,new ReviewPatchRequest(2L,List.of(new ReviewPatchRequest.Item(item,ReviewAction.OVERTURN_ENHANCEMENT,null,null))),"key",actor,false);
+        verify(enhancements).decide(report,item,false,actor);
+        verify(repository,never()).updateDecision(any(),any(),any(),any());
+    }
+    @Test void acceptAdjustMergesDisplayFields() {
+        var suggestion=new ReportEnhancementSuggestion(item,EnhancementVerdict.ADJUST,new java.math.BigDecimal("0.85"),
+                "降级理由","Downgrade reason",List.of("source:key:hash:1-1"),
+                new ReportEnhancementSuggestion.Adjustment("low",null,null,"换用 RVV","Use RVV"),"PROPOSED");
+        when(enhancements.suggestionOf(report,item)).thenReturn(Optional.of(suggestion));
+        service.patch(report,new ReviewPatchRequest(2L,List.of(new ReviewPatchRequest.Item(item,ReviewAction.ACCEPT_ENHANCEMENT,null,null))),"key",actor,false);
+        verify(enhancements).decide(report,item,true,actor);
+        verify(repository).mergeAdjustmentDisplay(eq(report),eq(item),argThat(a->"low".equals(a.severity())));
+        verify(repository,never()).updateDecision(any(),any(),any(),any());
+    }
+    @Test void acceptTwiceConflicts() {
+        when(enhancements.suggestionOf(report,item)).thenReturn(Optional.empty());
+        code("REPORT_ENHANCEMENT_NOT_PROPOSED",()->service.patch(report,
+                new ReviewPatchRequest(2L,List.of(new ReviewPatchRequest.Item(item,ReviewAction.ACCEPT_ENHANCEMENT,null,null))),"key",actor,false));
+        verify(enhancements,never()).decide(any(),any(),anyBoolean(),any());
+    }
+    @Test void listCarriesEnhancementForProposed() {
+        var suggestion=new ReportEnhancementSuggestion(item,EnhancementVerdict.REMOVE,new java.math.BigDecimal("0.8"),
+                "误报","false positive",List.of("source:key:hash:1-1"),null,"PROPOSED");
+        when(enhancements.suggestionOf(report,item)).thenReturn(Optional.of(suggestion));
+        assertThat(service.enhancementOf(report,item)).contains(suggestion);
+    }
+    @Test void confirmInsertAddsItemFromSuggestionBody() {
+        var findingJson = "{\"id\":\"new-find-1\",\"fact\":{\"kind\":\"intrinsic_call\"}}";
+        var suggestion = new ReportEnhancementSuggestion(item, EnhancementVerdict.INSERT, new java.math.BigDecimal("0.8"),
+                "新发现迁移点", "New migration point", List.of("source:key:hash:1-1"),
+                new ReportEnhancementSuggestion.Adjustment(findingJson, null, null, null, null), "PROPOSED");
+        when(enhancements.suggestionOf(report, item)).thenReturn(Optional.of(suggestion));
+        var draft3 = new ReviewWorkspaceRepository.Draft(report, project, source, "ctx", "CURRENT", 3, 3, true, null, null);
+        when(repository.draft(report)).thenReturn(Optional.of(draft));
+        service.patch(report, new ReviewPatchRequest(2L, List.of(new ReviewPatchRequest.Item(item, ReviewAction.CONFIRM_INSERT, null, null))), "k3", actor, false);
+        verify(repository).insertEnhancementFinding(eq(report), eq(item), argThat(body -> body.contains("new-find-1")));
+        verify(enhancements).decide(report, item, true, actor);
+    }
 }

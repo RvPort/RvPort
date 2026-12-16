@@ -22,6 +22,25 @@ export interface CurrentFixList {
   reasonCode: string
 }
 
+export interface EnhancementSuggestionAdjustment {
+  severity?: string | null
+  actionable?: boolean | null
+  blocking?: boolean | null
+  suggestion?: string | null
+  suggestionEn?: string | null
+}
+
+export interface EnhancementSuggestion {
+  itemId: string
+  verdict: 'KEEP' | 'REMOVE' | 'ADJUST' | 'INSERT'
+  confidence: number
+  reason: string
+  reasonEn: string
+  sourceRefs: string[]
+  adjustment: EnhancementSuggestionAdjustment | null
+  state: 'PROPOSED' | 'ACCEPTED' | 'OVERTURNED'
+}
+
 export interface AssessmentRunSummary {
   reportId: string
   sourceRevisionId: string
@@ -35,6 +54,14 @@ export interface AssessmentRunSummary {
   createdAt: string
   draftVersion: number | null
   reviewRevision: number | null
+  /** AI 增强节（AI_ENHANCED 报告发布时携带；STANDARD 为空） */
+  enhancementSummary?: EnhancementSummary | null
+}
+
+export interface EnhancementSummary {
+  section: string
+  counts: { KEEP: number; REMOVE: number; ADJUST: number }
+  removed: Array<{ itemId: string; title: string; reason: string; reasonEn: string }>
 }
 
 export interface AssessmentGenerationBaseline {
@@ -148,6 +175,7 @@ export interface ReviewItem {
   originalSnapshot: Record<string, unknown>
   originalEvidence?: Record<string, unknown>
   aiReview: Record<string, unknown> | null
+  enhancement?: EnhancementSuggestion | null
   manualDetails: Record<string, unknown> | null
   inheritance: Record<string, unknown>
   locations?: Array<Record<string, unknown>>
@@ -171,6 +199,7 @@ export interface ReviewListParams {
   riskLevel?: string
   fileKey?: string
   keyword?: string
+  enhancement?: 'PROPOSED' | 'REMOVE' | 'ADJUST'
   sortBy?: 'createdAt' | 'path' | 'line' | 'riskLevel' | 'reviewState' | 'title'
   sortOrder?: 'asc' | 'desc'
 }
@@ -182,6 +211,8 @@ export type ReviewItemDetail = ReviewItem &
 export type ReviewPatchItem =
   | { id: string; action: 'INCLUDE' | 'RESTORE' }
   | { id: string; action: 'EXCLUDE'; reason: string; reasonEn?: string }
+  | { id: string; action: 'ACCEPT_ENHANCEMENT' | 'OVERTURN_ENHANCEMENT' }
+  | { id: string; action: 'CONFIRM_INSERT' }
 export interface ReviewPatchRequest {
   expectedVersion: number
   items: ReviewPatchItem[]

@@ -507,3 +507,33 @@ describe('existing assessment workspace with server generation', () => {
     expect(await screen.findByRole('button', { name: '生成评估报告' })).toBeInTheDocument()
   })
 })
+describe('enhancement summary on generation panel', () => {
+  it('shows enhancement suggestion counts on completed AI-enhanced run', async () => {
+    api.getAssessmentLatest.mockResolvedValue(
+      createAssessmentLatest({
+        currentReport: createAssessmentRun({
+          mode: 'AI_ENHANCED',
+          status: 'SUCCEEDED',
+          enhancementSummary: {
+            section: 'AI 增强',
+            counts: { KEEP: 2, REMOVE: 2, ADJUST: 5 },
+            removed: []
+          }
+        })
+      })
+    )
+    render()
+    expect(await screen.findByText('AI 增强：剔除 2 · 优化 5')).toBeInTheDocument()
+  })
+
+  it('omits enhancement line for standard runs', async () => {
+    api.getAssessmentLatest.mockResolvedValue(
+      createAssessmentLatest({
+        currentReport: createAssessmentRun({ mode: 'STANDARD', status: 'SUCCEEDED' })
+      })
+    )
+    render()
+    await screen.findByText('普通报告已生成')
+    expect(screen.queryByText(/AI 增强：剔除/)).not.toBeInTheDocument()
+  })
+})

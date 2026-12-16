@@ -497,6 +497,9 @@ public class AiMigrationAgentRuntime {
     static final class BatchedTaskLogSink implements java.util.function.Consumer<String> {
         static final int FLUSH_LINES = 20;
         static final long FLUSH_INTERVAL_MS = 800;
+        /** 任务日志单行上限：pi 巨型 ndjson 事件（GLM thinking_delta / 工具全文 107KB+）
+         *  截断进任务日志；全量原文仍落 executor.log（真机 OOM 教训，同增强链模式）。 */
+        static final int MAX_LOG_LINE_CHARS = 2_000;
         private final TaskExecutionContext context;
         private final StringBuilder stdoutBuffer = new StringBuilder();
         private final StringBuilder stderrBuffer = new StringBuilder();
@@ -510,6 +513,10 @@ public class AiMigrationAgentRuntime {
         @Override
         public void accept(String line) {
             if (line == null || line.isBlank()) return;
+            if (line.length() > MAX_LOG_LINE_CHARS) {
+                line = line.substring(0, MAX_LOG_LINE_CHARS)
+                        + "…[truncated " + (line.length() - MAX_LOG_LINE_CHARS) + " chars]";
+            }
             if (line.startsWith("[STDERR]")) {
                 stderrBuffer.append(line).append('\n');
             } else {
