@@ -1,6 +1,7 @@
 package cn.rvport.backend.ai.migration;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -28,14 +29,14 @@ import java.util.regex.Pattern;
  * 不引入 GitPython 类依赖。
  */
 @org.springframework.stereotype.Service
-public final class MigrationRepoService {
+public class MigrationRepoService {
 
     /** 提交白名单：type（谁改的：人工基线 / agent / 事件 marker）。 */
     static final Set<String> TYPE_WHITELIST = Set.of("manual", "ai", "marker");
     /** 提交白名单：stage（生命周期位置）。 */
     static final Set<String> STAGE_WHITELIST = Set.of("init", "before", "after", "start", "end", "marker");
     /** 提交白名单：src（触发来源模块）。 */
-    static final Set<String> SRC_WHITELIST = Set.of("rvport-agent", "rvport-init", "rvport-boundary");
+    static final Set<String> SRC_WHITELIST = Set.of("rvport-agent", "rvport-init", "rvport-boundary", "rvport-optimize");
     /**
      * 提交白名单：reason（具体动作语义）。migration-rollback 不在常规集合内，
      * 由回滚 API 专用（marker/marker/rvport-boundary/migration-rollback）。
@@ -44,7 +45,7 @@ public final class MigrationRepoService {
             "first-init", "agent-start", "agent-finish",
             "intermediate-user-stop", "intermediate-error",
             "stage-end-success", "stage-end-error", "stage-end-cancel",
-            "editor-save");
+            "editor-save", "optimize-apply");
 
     /** 结构化 message 首行正则（解析与校验共用）。 */
     static final Pattern MESSAGE_PATTERN = Pattern.compile(
@@ -266,6 +267,31 @@ public final class MigrationRepoService {
     }
 
     /**
+     * 性能优化落盘：把优化副本（optimized_source）覆盖到仓库 source/ 后以专用 reason 提交。
+     * 覆盖语义：副本内存在同名文件则整文件替换；副本中没有的文件不动（优化只改/增，不删——
+     * 删除语义需要显式表达时由后续需求扩展）。树无变化时跳过提交返回 HEAD（幂等）。
+     * 专用 src=rvport-optimize / reason=optimize-apply：历史可按提交人区分优化来源，
+     * 前端 reason 显示「性能优化落盘」。
+     */
+    String commitOptimizeApply(Path repo, Path optimizedSource) throws IOException, InterruptedException {
+        Path target = repo.resolve("source");
+        Files.createDirectories(target);
+        try (var paths = Files.walk(optimizedSource)) {
+            paths.filter(Files::isRegularFile).forEach(source -> {
+                Path relative = optimizedSource.relativize(source);
+                Path destination = target.resolve(relative);
+                try {
+                    Files.createDirectories(destination.getParent());
+                    Files.copy(source, destination, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                } catch (IOException copyFailure) {
+                    throw new UncheckedIOException(copyFailure);
+                }
+            });
+        }
+        return commit(repo, "ai", "end", "rvport-optimize", "optimize-apply", false);
+    }
+
+    /**
      * 重试前的中断标记：把上次半成品先入库再记中断。
      * force=true：上次改动即使已由 agent-finish 入库（工作区干净），重试这一事件本身也必须留痕。
      */
@@ -457,6 +483,7 @@ public final class MigrationRepoService {
             case "stage-end-error" -> "运行失败";
             case "stage-end-cancel" -> "运行取消";
             case "migration-rollback" -> "结果回滚";
+            case "optimize-apply" -> "性能优化落盘";
             default -> reason;
         };
     }

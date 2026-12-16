@@ -21,6 +21,7 @@ import cn.rvport.backend.task.TaskView;
 import cn.rvport.backend.worker.TaskExecutionContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
@@ -47,6 +48,7 @@ class AiMigrationOptimizeRuntimeTests {
     @Mock ModelProfileService models;
     @Mock ExecutorContainerService containers;
     @Mock TaskExecutionContext context;
+    @Mock MigrationRepoService repoService;
 
     @TempDir
     Path workspaceRoot;
@@ -68,7 +70,8 @@ class AiMigrationOptimizeRuntimeTests {
         var props = AiMigrationExecutorProperties.forMode("container", workspaceRoot.toString(), null);
         runtime = new AiMigrationOptimizeRuntime(optimizeRepository, migrationRepository, verifyRepository,
                 new AiMigrationWorkspaceGateway(props), models, props, containers,
-                org.mockito.Mockito.mock(cn.rvport.backend.artifact.StoredArtifactService.class), mapper);
+                org.mockito.Mockito.mock(cn.rvport.backend.artifact.StoredArtifactService.class), mapper,
+                repoService);
         pendingRun = new AiMigrationOptimizeRunView(optimizeRunId, projectId, taskId, migrationRunId,
                 verifyRunId, "PENDING", Map.of(), OffsetDateTime.now(), null, null);
         succeededRun = new AiMigrationRunView(migrationRunId, projectId, UUID.randomUUID(), null,
@@ -142,6 +145,78 @@ class AiMigrationOptimizeRuntimeTests {
                 .hasMessageContaining("stop-here");
 
         verify(optimizeRepository).markRunning(optimizeRunId);
+    }
+
+    /** 结果 status=DONE 且存在 optimized_source：自动落盘（rsync 进仓库 + 专用 commit，hash 进 summary）。 */
+    @Test
+    void doneResultAppliesOptimizedSourceAndCommits() throws Exception {
+        seedWorkspace();
+        // 真实优化副本：改写 seed 文件 + 新增文件（技能出口形态）
+        Path optimized = workspaceRoot.resolve("runs").resolve(migrationRunId.toString())
+                .resolve("output").resolve("optimize").resolve("optimized_source");
+        Files.createDirectories(optimized.resolve("src"));
+        Files.createDirectories(optimized.resolve("include"));
+        // workspace input/scan_result.json == optimized_source 的输入基线；改写副本里的同名文件
+        Files.writeString(optimized.resolve("src/hot.c"), "int hot(void){return 42;}\n");
+        Files.writeString(optimized.resolve("include/hot_tab.h"), "static const int T0[]={0};\n");
+
+        stubContainerSuccessWithResult("""
+                {"schemaVersion":"1","status":"DONE","task":"RvPort performance optimization",
+                 "hotspots":[{"hotspot":"crc32_stream","tier":"hot"}]}
+                """);
+        when(optimizeRepository.findByTaskId(taskId)).thenReturn(java.util.Optional.of(pendingRun));
+        when(migrationRepository.findRun(migrationRunId)).thenReturn(java.util.Optional.of(succeededRun));
+        when(verifyRepository.findRun(verifyRunId)).thenReturn(java.util.Optional.of(
+                new AiMigrationVerifyRunView(verifyRunId, projectId, taskId, migrationRunId, "SUCCEEDED",
+                        Map.of(), OffsetDateTime.now(), null, null)));
+        when(models.resolveAgentForStage(eq(ModelProfileStage.AI_MIGRATION), eq(actor))).thenReturn(config());
+        when(repoService.commitFirstInit(org.mockito.ArgumentMatchers.any(Path.class)))
+                .thenReturn("basenbase".repeat(5).substring(0, 40));
+        when(repoService.commitOptimizeApply(org.mockito.ArgumentMatchers.any(Path.class),
+                org.mockito.ArgumentMatchers.any(Path.class))).thenReturn("c".repeat(40));
+
+        runtime.optimize(input(), context);
+
+        // run SUCCEEDED 且 summary 携带落盘 commit
+        org.mockito.ArgumentCaptor<Map<String, Object>> captor = org.mockito.ArgumentCaptor.forClass(Map.class);
+        verify(optimizeRepository).finish(eq(optimizeRunId), eq("SUCCEEDED"), captor.capture());
+        assertThat(captor.getValue()).containsEntry("appliedCommit", "c".repeat(40));
+        verify(repoService).commitOptimizeApply(any(Path.class), eq(optimized));
+    }
+
+    /** 技能 FAIL 出口（如 TOOL_MISSING）：只归档报告，不落盘优化代码。 */
+    @Test
+    void failResultSkipsApply() throws Exception {
+        stubContainerSuccessWithResult("""
+                {"schemaVersion":"1","status":"FAIL","reason":"TOOL_MISSING: llvm-mca",
+                 "exitLine":"FAIL: LLVM-MCA-MISSING"}
+                """);
+        when(optimizeRepository.findByTaskId(taskId)).thenReturn(java.util.Optional.of(pendingRun));
+        when(migrationRepository.findRun(migrationRunId)).thenReturn(java.util.Optional.of(succeededRun));
+        when(verifyRepository.findRun(verifyRunId)).thenReturn(java.util.Optional.of(
+                new AiMigrationVerifyRunView(verifyRunId, projectId, taskId, migrationRunId, "SUCCEEDED",
+                        Map.of(), OffsetDateTime.now(), null, null)));
+        when(models.resolveAgentForStage(eq(ModelProfileStage.AI_MIGRATION), eq(actor))).thenReturn(config());
+
+        runtime.optimize(input(), context);
+
+        verify(optimizeRepository).finish(eq(optimizeRunId), eq("SUCCEEDED"), any());
+        verify(repoService, org.mockito.Mockito.never())
+                .commitOptimizeApply(any(Path.class), any(Path.class));
+    }
+
+    /** 容器成功剧本：写 DONE 样例 optimize_result.json（与真实技能出口同 schema），返回完成。 */
+    private void stubContainerSuccessWithResult(String resultJson) throws IOException, InterruptedException {
+        when(containers.executeAttempt(eq(taskId), any(Path.class), any(Path.class), any(), any(), any(),
+                org.mockito.ArgumentMatchers.nullable(UUID.class), any(Path.class), any(),
+                any(Path.class), any())).thenAnswer(invocation -> {
+            Path ws = invocation.getArgument(1);
+            Files.createDirectories(ws.resolve("output").resolve("optimize"));
+            Files.writeString(ws.resolve("output/optimize/optimize_result.json"), resultJson,
+                    StandardCharsets.UTF_8);
+            return new cn.rvport.backend.ai.migration.executor.ExecutorContainerResult(0, false,
+                    "pi events...\nDONE", "", "pi events...\nDONE");
+        });
     }
 
     private AgentModelRuntimeConfig config() {

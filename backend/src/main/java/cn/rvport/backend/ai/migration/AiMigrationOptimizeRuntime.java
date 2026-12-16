@@ -68,12 +68,14 @@ public class AiMigrationOptimizeRuntime {
     private final ExecutorContainerService executorContainers;
     private final cn.rvport.backend.artifact.StoredArtifactService artifacts;
     private final ObjectMapper mapper;
+    private final MigrationRepoService repoService;
 
     public AiMigrationOptimizeRuntime(AiMigrationOptimizeRepository optimizeRepository,
             AiMigrationRepository migrationRepository, AiMigrationVerifyRepository verifyRepository,
             AiMigrationWorkspaceGateway workspaceGateway, ModelProfileService models,
             AiMigrationExecutorProperties executorProperties, ExecutorContainerService executorContainers,
-            cn.rvport.backend.artifact.StoredArtifactService artifacts, ObjectMapper mapper) {
+            cn.rvport.backend.artifact.StoredArtifactService artifacts, ObjectMapper mapper,
+            MigrationRepoService repoService) {
         this.optimizeRepository = optimizeRepository;
         this.migrationRepository = migrationRepository;
         this.verifyRepository = verifyRepository;
@@ -83,6 +85,7 @@ public class AiMigrationOptimizeRuntime {
         this.executorContainers = executorContainers;
         this.artifacts = artifacts;
         this.mapper = mapper;
+        this.repoService = repoService;
     }
 
     /**
@@ -171,6 +174,16 @@ public class AiMigrationOptimizeRuntime {
             }
             JsonNode resultJson = mapper.readTree(Files.readString(resultFile, StandardCharsets.UTF_8));
             Map<String, Object> summary = summaryOf(resultJson, input.verifiedHead());
+            // 自动落盘：技能 DONE 出口（含兜底退出，二者都代表真实实施了优化）且存在优化副本时，
+            // 把 optimized_source 覆盖进仓库 source/ 并以专用 reason 落一个 commit（源码管理闭环，
+            // 回滚走既有 migration-rollback 通道）。FAIL 出口（失败表，未实施优化）不落盘。
+            String appliedCommit = null;
+            if ("DONE".equals(resultJson.path("status").asText())) {
+                appliedCommit = applyOptimizedSource(workspace, context);
+            }
+            if (appliedCommit != null) {
+                summary.put("appliedCommit", appliedCommit);
+            }
             storeResultArtifact(run, resultFile, context, summary);
             context.publish(() -> {
                 optimizeRepository.finish(run.id(), "SUCCEEDED", summary);
@@ -194,9 +207,42 @@ public class AiMigrationOptimizeRuntime {
         }
     }
 
-    /** AI_MIGRATION 阶段模型解析；未绑定统一包装为模型未配置语义（同 verify resolveModel）。 */
-    private AgentModelRuntimeConfig resolveModel(TaskExecutionContext context) {
+    /**
+     * 自动落盘：技能出口 DONE 时把 optimized_source/ 覆盖进迁移仓库 source/ 并落专用 commit。
+     * 落盘失败不推翻优化结论（报告与代码副本已在产物/工作区），记 STDERR 后返回 null——
+     * 源码保持迁移后原状，用户可按报告手工采纳。
+     */
+    private String applyOptimizedSource(Path workspace, TaskExecutionContext context) {
+        Path optimized = workspace.resolve("output").resolve("optimize").resolve("optimized_source");
+        if (!Files.isDirectory(optimized)) {
+            // DONE 但无代码副本（如纯分析兜底退出、零热点）：无可落盘，正常返回
+            return null;
+        }
         try {
+            context.publish(() -> {
+                try {
+                    repoService.commitFirstInit(workspace);
+                } catch (IOException | InterruptedException publishFailure) {
+                    if (publishFailure instanceof InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+                    throw new IllegalStateException("OPTIMIZE_APPLY_INIT_FAILED", publishFailure);
+                }
+                return null;
+            });
+            return repoService.commitOptimizeApply(workspace, optimized);
+        } catch (IOException | InterruptedException applyFailure) {
+            if (applyFailure instanceof InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+            context.log(TaskLogType.STDERR, "OPTIMIZE_APPLY_FAILURE "
+                    + applyFailure.getClass().getName() + ": " + applyFailure.getMessage());
+            return null;
+        }
+    }
+
+    /** AI_MIGRATION 阶段模型解析；未绑定统一包装为模型未配置语义（同 verify resolveModel）。 */
+    private AgentModelRuntimeConfig resolveModel(TaskExecutionContext context) {        try {
             return models.resolveAgentForStage(ModelProfileStage.AI_MIGRATION, context.task().createdBy());
         } catch (ApiException ex) {
             throw new TaskExecutionException(TaskErrorCode.AI_MIGRATION_MODEL_NOT_CONFIGURED,
