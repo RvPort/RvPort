@@ -3,6 +3,7 @@ package cn.rvport.backend.ai.migration;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
@@ -49,6 +50,7 @@ class AiMigrationOptimizeRuntimeTests {
     @Mock ExecutorContainerService containers;
     @Mock TaskExecutionContext context;
     @Mock MigrationRepoService repoService;
+    @Mock AiMigrationOptimizePublishService publishService;
 
     @TempDir
     Path workspaceRoot;
@@ -71,7 +73,7 @@ class AiMigrationOptimizeRuntimeTests {
         runtime = new AiMigrationOptimizeRuntime(optimizeRepository, migrationRepository, verifyRepository,
                 new AiMigrationWorkspaceGateway(props), models, props, containers,
                 org.mockito.Mockito.mock(cn.rvport.backend.artifact.StoredArtifactService.class), mapper,
-                repoService);
+                repoService, publishService);
         pendingRun = new AiMigrationOptimizeRunView(optimizeRunId, projectId, taskId, migrationRunId,
                 verifyRunId, "PENDING", Map.of(), OffsetDateTime.now(), null, null);
         succeededRun = new AiMigrationRunView(migrationRunId, projectId, UUID.randomUUID(), null,
@@ -174,14 +176,61 @@ class AiMigrationOptimizeRuntimeTests {
                 .thenReturn("basenbase".repeat(5).substring(0, 40));
         when(repoService.commitOptimizeApply(org.mockito.ArgumentMatchers.any(Path.class),
                 org.mockito.ArgumentMatchers.any(Path.class))).thenReturn("c".repeat(40));
+        when(publishService.publishOptimizedSource(org.mockito.ArgumentMatchers.any(UUID.class),
+                org.mockito.ArgumentMatchers.any(UUID.class), org.mockito.ArgumentMatchers.any(UUID.class),
+                org.mockito.ArgumentMatchers.any(Path.class), anyString(), org.mockito.ArgumentMatchers.any(Path.class)))
+                .thenReturn(Map.of("status", "PUBLISHED", "projectCommit", "d".repeat(40),
+                        "sourceRevisionId", UUID.randomUUID().toString(), "workspaceState", "BASELINE_PENDING"));
 
         runtime.optimize(input(), context);
 
-        // run SUCCEEDED 且 summary 携带落盘 commit
+        // run SUCCEEDED 且 summary 携带落盘 commit + 发布状态
         org.mockito.ArgumentCaptor<Map<String, Object>> captor = org.mockito.ArgumentCaptor.forClass(Map.class);
         verify(optimizeRepository).finish(eq(optimizeRunId), eq("SUCCEEDED"), captor.capture());
         assertThat(captor.getValue()).containsEntry("appliedCommit", "c".repeat(40));
         verify(repoService).commitOptimizeApply(any(Path.class), eq(optimized));
+        // 自动发布已发起（工作区路径 = run 仓库路径）
+        verify(publishService).publishOptimizedSource(eq(projectId), eq(taskId),
+                org.mockito.ArgumentMatchers.any(UUID.class), org.mockito.ArgumentMatchers.any(Path.class),
+                eq("c".repeat(40)), eq(optimized));
+        assertThat(captor.getValue().get("sourcePublication")).isNotNull();
+    }
+
+    /** 发布分叉降级：FAST_FORWARD_BLOCKED 不影响 run SUCCEEDED，summary 记 blocked 状态。 */
+    @Test
+    void divergedPublishIsDowngradedButRunStillSucceeds() throws Exception {
+        seedWorkspace();
+        Path optimized = workspaceRoot.resolve("runs").resolve(migrationRunId.toString())
+                .resolve("output").resolve("optimize").resolve("optimized_source");
+        Files.createDirectories(optimized.resolve("src"));
+        Files.writeString(optimized.resolve("src/hot.c"), "int hot(void){return 42;}\n");
+
+        stubContainerSuccessWithResult("""
+                {"schemaVersion":"1","status":"DONE","task":"RvPort performance optimization",
+                 "hotspots":[{"hotspot":"crc32_stream","tier":"hot"}]}
+                """);
+        when(optimizeRepository.findByTaskId(taskId)).thenReturn(java.util.Optional.of(pendingRun));
+        when(migrationRepository.findRun(migrationRunId)).thenReturn(java.util.Optional.of(succeededRun));
+        when(verifyRepository.findRun(verifyRunId)).thenReturn(java.util.Optional.of(
+                new AiMigrationVerifyRunView(verifyRunId, projectId, taskId, migrationRunId, "SUCCEEDED",
+                        Map.of(), OffsetDateTime.now(), null, null)));
+        when(models.resolveAgentForStage(eq(ModelProfileStage.AI_MIGRATION), eq(actor))).thenReturn(config());
+        when(repoService.commitOptimizeApply(org.mockito.ArgumentMatchers.any(Path.class),
+                org.mockito.ArgumentMatchers.any(Path.class))).thenReturn("c".repeat(40));
+        when(publishService.publishOptimizedSource(org.mockito.ArgumentMatchers.any(UUID.class),
+                org.mockito.ArgumentMatchers.any(UUID.class), org.mockito.ArgumentMatchers.any(UUID.class),
+                org.mockito.ArgumentMatchers.any(Path.class), anyString(), org.mockito.ArgumentMatchers.any(Path.class)))
+                .thenReturn(Map.of("status", "FAST_FORWARD_BLOCKED",
+                        "reason", "项目工作区已前进"));
+
+        runtime.optimize(input(), context);
+
+        org.mockito.ArgumentCaptor<Map<String, Object>> captor = org.mockito.ArgumentCaptor.forClass(Map.class);
+        verify(optimizeRepository).finish(eq(optimizeRunId), eq("SUCCEEDED"), captor.capture());
+        assertThat(captor.getValue()).containsEntry("appliedCommit", "c".repeat(40));
+        @SuppressWarnings("unchecked")
+        var publication = (Map<String, Object>) captor.getValue().get("sourcePublication");
+        assertThat(publication).containsEntry("status", "FAST_FORWARD_BLOCKED");
     }
 
     /** 技能 FAIL 出口（如 TOOL_MISSING）：只归档报告，不落盘优化代码。 */

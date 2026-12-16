@@ -69,13 +69,14 @@ public class AiMigrationOptimizeRuntime {
     private final cn.rvport.backend.artifact.StoredArtifactService artifacts;
     private final ObjectMapper mapper;
     private final MigrationRepoService repoService;
+    private final AiMigrationOptimizePublishService publishService;
 
     public AiMigrationOptimizeRuntime(AiMigrationOptimizeRepository optimizeRepository,
             AiMigrationRepository migrationRepository, AiMigrationVerifyRepository verifyRepository,
             AiMigrationWorkspaceGateway workspaceGateway, ModelProfileService models,
             AiMigrationExecutorProperties executorProperties, ExecutorContainerService executorContainers,
             cn.rvport.backend.artifact.StoredArtifactService artifacts, ObjectMapper mapper,
-            MigrationRepoService repoService) {
+            MigrationRepoService repoService, AiMigrationOptimizePublishService publishService) {
         this.optimizeRepository = optimizeRepository;
         this.migrationRepository = migrationRepository;
         this.verifyRepository = verifyRepository;
@@ -86,6 +87,7 @@ public class AiMigrationOptimizeRuntime {
         this.artifacts = artifacts;
         this.mapper = mapper;
         this.repoService = repoService;
+        this.publishService = publishService;
     }
 
     /**
@@ -178,11 +180,23 @@ public class AiMigrationOptimizeRuntime {
             // 把 optimized_source 覆盖进仓库 source/ 并以专用 reason 落一个 commit（源码管理闭环，
             // 回滚走既有 migration-rollback 通道）。FAIL 出口（失败表，未实施优化）不落盘。
             String appliedCommit = null;
+            Map<String, Object> sourcePublication = null;
             if ("DONE".equals(resultJson.path("status").asText())) {
                 appliedCommit = applyOptimizedSource(workspace, context);
+                // 自动发布（OPTIMIZE_REPAIR 通道）：落盘成功即发起；服务内部快进守卫+失败降级，
+                // 任何结果都不影响 run 终态。
+                if (appliedCommit != null) {
+                    sourcePublication = publishService.publishOptimizedSource(
+                            input.projectId(), run.taskId(), context.task().createdBy(),
+                            workspace, appliedCommit,
+                            workspace.resolve("output").resolve("optimize").resolve("optimized_source"));
+                }
             }
             if (appliedCommit != null) {
                 summary.put("appliedCommit", appliedCommit);
+            }
+            if (sourcePublication != null) {
+                summary.put("sourcePublication", sourcePublication);
             }
             storeResultArtifact(run, resultFile, context, summary);
             context.publish(() -> {
