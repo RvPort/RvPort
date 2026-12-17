@@ -28,7 +28,6 @@ import MigrationViewTitle from './components/MigrationViewTitle'
 import { RunActivity } from './components/RunActivity'
 import RunHistory from './components/RunHistory'
 import RunOverview from './components/RunOverview'
-import VerificationPanel from './components/VerificationPanel'
 import { groupMigrationFiles, parseMigrationPatch, summarizeMigrationPatch } from './patch'
 import { parseAiMigrationResult } from './result'
 import { findMigrationArtifact, isActiveMigration, useLatestSuccessfulMigration } from './runs'
@@ -298,7 +297,6 @@ export default function MigrationRun({
         initialPath={file?.path}
         readOnly={historical}
       />
-      {ready ? <VerificationPanel projectId={projectId} migrationRun={run} /> : null}
       {cancelError ? <Alert type="error" title={cancelError} showIcon /> : null}
       {runQuery.isRefetchError ? (
         <Alert
