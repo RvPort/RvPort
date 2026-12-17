@@ -295,6 +295,10 @@ export default function VerificationPanel({
   })
   const fixDiff = fixDiffQuery.data
   const showFix = latestSucceeded && fixDiff?.hasFixes === true && Boolean(latest)
+  // 无修复形态的空卡模型：totals 存在且 files 空 → ChangeCard 显示「本次未修改源码」
+  const noFixCard = latestSucceeded && fixDiff && fixDiff.hasFixes === false
+    ? { files: new Map(), complete: true }
+    : undefined
   return (
     <section className={styles.verification} aria-label="AI 构建验证">
       <div className={styles.verifyHeader}>
@@ -342,32 +346,35 @@ export default function VerificationPanel({
             onTaskCompleted={() => void verificationsQuery.refetch()}
           />
         </div>
-      ) : view === 'review' && latest && showFix && fixDiff ? (
-        <VerifyReview patch={fixDiff.patch ?? ''} reason={fixDiff.reason ?? undefined} />
+      ) : view === 'review' && latest && latestSucceeded && (showFix || noFixCard) ? (
+        <VerifyReview patch={showFix && fixDiff ? (fixDiff.patch ?? '') : ''}
+          reason={fixDiff?.reason ?? undefined} noFix={!showFix} />
       ) : latest ? (
         <>
           <VerifySummary verification={latest} />
-          {showFix && fixDiff ? (
+          {latestSucceeded && fixDiff ? (
             <>
               <ChangeCard
-                patch={summarizeMigrationPatch(
-                  parseMigrationPatch(fixDiff.patch ?? ''),
-                  false
-                )}
-                conclusionCount={fixDiff.files?.length ?? 0}
+                patch={showFix
+                  ? summarizeMigrationPatch(parseMigrationPatch(fixDiff.patch ?? ''), false)
+                  : noFixCard && summarizeMigrationPatch(
+                      { files: new Map(), complete: true }, false)}
+                conclusionCount={showFix ? (fixDiff.files?.length ?? 0) : (latest.summary?.passedCases ?? 0)}
                 canReview
                 onReview={() => setView('review')}
               />
-              <VerifyFix
-                projectId={projectId}
-                verification={latest}
-                fixDiff={fixDiff}
-                onPublished={() => {
-                  void client.invalidateQueries({
-                    queryKey: keys.aiMigrationVerifications(projectId, run.id)
-                  })
-                }}
-              />
+              {showFix ? (
+                <VerifyFix
+                  projectId={projectId}
+                  verification={latest}
+                  fixDiff={fixDiff}
+                  onPublished={() => {
+                    void client.invalidateQueries({
+                      queryKey: keys.aiMigrationVerifications(projectId, run.id)
+                    })
+                  }}
+                />
+              ) : null}
             </>
           ) : null}
         </>

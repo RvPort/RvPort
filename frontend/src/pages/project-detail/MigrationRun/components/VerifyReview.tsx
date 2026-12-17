@@ -12,14 +12,20 @@ import styles from '../index.module.scss'
  * 第②步审查模式：与第①步同构的 FileReview + FileTree 布局。
  * 数据 = fix-diff 补丁（verifiedHead..HEAD 的修复改动）；结论视图为修复说明单条目。
  */
-export default function VerifyReview({ patch, reason }: { patch: string; reason?: string }) {
-  const review = useReviewFiles(patch, useMemo(() => (reason ? [{
-    id: 'verify-reflow',
+export default function VerifyReview({ patch, reason, noFix = false }: {
+  patch: string
+  reason?: string
+  noFix?: boolean
+}) {
+  const review = useReviewFiles(patch, useMemo(() => (noFix || reason ? [{
+    id: noFix ? 'verify-pass' : 'verify-reflow',
     status: 'DONE',
-    changeSummary: reason,
+    changeSummary: noFix
+      ? '构建验证通过，本次未修改源码；用例统计与报告见验证产物下载。'
+      : reason,
     files: [],
     reason: undefined
-  }] : []), [reason]))
+  }] : []), [reason, noFix]))
   const [selected, setSelected] = useState<string>()
   const [pickerOpen, setPickerOpen] = useState(false)
   const pickerButton = useRef<HTMLButtonElement>(null)
