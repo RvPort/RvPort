@@ -17,6 +17,9 @@ server {
 
     location / {
         try_files $uri $uri/ /index.html;
+        # index.html 无 hash 后缀且资产为 immutable：html 必须协商缓存，
+        # 否则发版后浏览器按启发式缓存续用旧 html → 新 JS 配旧 CSS 裸样式。
+        add_header Cache-Control "no-cache, must-revalidate";
     }
 
     location /api/ {
