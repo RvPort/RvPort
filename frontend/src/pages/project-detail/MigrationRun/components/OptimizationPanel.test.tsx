@@ -8,6 +8,8 @@ import type { AiMigrationOptimization, AiMigrationRun } from '@/types/project/ai
 import { makeMigrationRun, RUN_TIME } from '../testFixtures'
 import OptimizationPanel from './OptimizationPanel'
 
+import panelStyles from '../index.module.scss'
+
 const api = vi.hoisted(() => ({
   create: vi.fn(),
   list: vi.fn(),
@@ -72,6 +74,16 @@ beforeEach(() => {
 it('prompts to launch when no optimization exists and migration succeeded', async () => {
   renderPanel()
   expect(await screen.findByRole('button', { name: '发起性能优化' })).toBeInTheDocument()
+})
+
+// 与 VerificationPanel 同理：面板必须在自带 panelScope 包裹层内，样式才能在
+// 无 .root 祖先的三步流程宿主中命中。
+it('renders inside the panelScope style wrapper for hosts without the run root', async () => {
+  renderPanel()
+  const panel = await screen.findByRole('region', { name: 'AI 性能优化' })
+  const scope = panel.closest(`.${panelStyles.panelScope}`)
+  expect(scope).not.toBeNull()
+  expect(scope).toContainElement(panel)
 })
 
 it('shows log panel while an optimization is active', async () => {

@@ -17,9 +17,9 @@ import { formatDateTime } from '@/utils/display'
 import { projectQueryKeys as keys } from '../../queryKeys'
 import { TaskLogPanel } from '../../StageDrawer/components/TaskLogPanel'
 import { findActiveOptimization } from '../runs'
-import OptimizeReview from './OptimizeReview'
 import FileReview from './FileReview'
 import FileTree from './FileTree'
+import OptimizeReview from './OptimizeReview'
 // 静态引用 FileReview/FileTree：其 CSS Module（index.module.scss 的产物）被归到 FileReview chunk，
 // 面板自身在未进入审查模式时不加载该 chunk 会裸样式。静态 import 让 CSS 随面板 chunk 一起加载。
 void FileReview
@@ -151,7 +151,9 @@ export default function OptimizationPanel({
   const launchError = launchFailed ? '性能优化发起失败，请稍后重试。' : undefined
   const reviewing = !activeOptimize && view === 'review' && Boolean(latest?.summary?.appliedCommit)
   return (
-    <section className={styles.verification} aria-label="AI 性能优化">
+    // panelScope：与 VerificationPanel 同理——宿主无 .root 祖先，共享样式依赖该分支命中。
+    <div className={styles.panelScope}>
+      <section className={styles.verification} aria-label="AI 性能优化">
       <div className={styles.verifyHeader}>
         <h3>AI 性能优化</h3>
         {activeOptimize ? (
@@ -212,6 +214,7 @@ export default function OptimizationPanel({
       ) : (
         <p className={styles.verifyEmpty}>尚未发起性能优化</p>
       )}
-    </section>
+      </section>
+    </div>
   )
 }

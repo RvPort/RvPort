@@ -8,6 +8,8 @@ import type { AiMigrationFixDiff, AiMigrationVerification } from '@/types/projec
 import { makeMigrationRun, RUN_TIME, samplePatch } from '../testFixtures'
 import VerificationPanel from './VerificationPanel'
 
+import panelStyles from '../index.module.scss'
+
 const api = vi.hoisted(() => ({
   create: vi.fn(),
   list: vi.fn(),
@@ -96,6 +98,16 @@ it('launches a verification from a succeeded run without an active one', async (
   await userEvent.click(launch)
   await waitFor(() => expect(api.create).toHaveBeenCalledExactlyOnceWith('project-1', 'run-1'))
   expect(await screen.findByText('验证进行中')).toBeInTheDocument()
+})
+
+// 面板宿主（三步流程 stepBody）没有 MigrationRun 的 .root 祖先，共享样式作用在
+// .panelScope 分支上——面板必须在自带 panelScope 包裹层内，否则规则全部失配（裸样式）。
+it('renders inside the panelScope style wrapper for hosts without the run root', async () => {
+  render()
+  const panel = await screen.findByRole('region', { name: 'AI 构建验证' })
+  const scope = panel.closest(`.${panelStyles.panelScope}`)
+  expect(scope).not.toBeNull()
+  expect(scope).toContainElement(screen.getByRole('region', { name: 'AI 构建验证' }))
 })
 
 it('does not offer launching while the migration run is still active', () => {

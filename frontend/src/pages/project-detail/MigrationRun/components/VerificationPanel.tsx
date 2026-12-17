@@ -23,15 +23,15 @@ import { formatDateTime } from '@/utils/display'
 import { projectQueryKeys as keys } from '../../queryKeys'
 import { TaskLogPanel } from '../../StageDrawer/components/TaskLogPanel'
 import ChangeCard from './ChangeCard'
-import VerifyReview from './VerifyReview'
 import FileReview from './FileReview'
 import FileTree from './FileTree'
+import VerifyReview from './VerifyReview'
 // 静态引用 FileReview/FileTree：其 CSS Module（index.module.scss 的产物）被归到 FileReview chunk，
 // 面板自身在未进入审查模式时不加载该 chunk 会裸样式。静态 import 让 CSS 随面板 chunk 一起加载。
 void FileReview
 void FileTree
 
-import { summarizeMigrationPatch, parseMigrationPatch } from '../patch'
+import { parseMigrationPatch, summarizeMigrationPatch } from '../patch'
 import { findActiveVerification } from '../runs'
 
 import styles from '../index.module.scss'
@@ -307,7 +307,10 @@ export default function VerificationPanel({
     ? { files: new Map(), complete: true }
     : undefined
   return (
-    <section className={styles.verification} aria-label="AI 构建验证">
+    // panelScope：宿主（三步流程 stepBody）没有 MigrationRun 的 .root 祖先，
+    // 共享样式依赖该分支命中；包裹层同时提供与第①步一致的纵向布局与滚动上下文。
+    <div className={styles.panelScope}>
+      <section className={styles.verification} aria-label="AI 构建验证">
       <div className={styles.verifyHeader}>
         <h3>AI 构建验证</h3>
         {activeVerify ? (
@@ -388,6 +391,7 @@ export default function VerificationPanel({
       ) : (
         <p className={styles.verifyEmpty}>尚未发起 AI 构建验证</p>
       )}
-    </section>
+      </section>
+    </div>
   )
 }
