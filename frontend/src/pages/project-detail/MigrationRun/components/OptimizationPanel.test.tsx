@@ -11,6 +11,7 @@ import OptimizationPanel from './OptimizationPanel'
 const api = vi.hoisted(() => ({
   create: vi.fn(),
   list: vi.fn(),
+  optimizeDiff: vi.fn(),
   downloadUrl: vi.fn(
     (optimizeRunId: string) =>
       `/api/ai-migrations/optimizations/${optimizeRunId}/optimize-result`
@@ -19,7 +20,8 @@ const api = vi.hoisted(() => ({
 vi.mock('@/api/project/ai-migration', () => ({
   createMigrationOptimization: api.create,
   getMigrationOptimizations: api.list,
-  getMigrationOptimizationArtifactDownloadUrl: api.downloadUrl
+  getMigrationOptimizationArtifactDownloadUrl: api.downloadUrl,
+  getOptimizationDiff: api.optimizeDiff
 }))
 vi.mock('../../StageDrawer/components/TaskLogPanel', () => ({
   TaskLogPanel: ({ taskId, status }: { taskId: string; status: string }) => (
@@ -89,6 +91,28 @@ it('shows summary and artifact download after success', async () => {
   expect(
     screen.getByRole('link', { name: '性能优化结果（optimize_result.json）' })
   ).toHaveAttribute('href', '/api/ai-migrations/optimizations/optimize-1/optimize-result')
+})
+
+it('shows review entry and enters review mode after success with applied commit', async () => {
+  api.list.mockResolvedValue([
+    makeOptimization({ summary: { hotspotCount: 3, appliedCommit: 'a'.repeat(40), verifiedHead: 'abc' } })
+  ])
+  api.optimizeDiff.mockResolvedValue({
+    hasDiff: true,
+    files: ['src/hot.c'],
+    patch: 'diff --git a/src/hot.c b/src/hot.c\n+++ b/src/hot.c\n@@ -1 +1 @@\n-int hot(void){return 1;}\n+int hot(void){return 2;}\n'
+  })
+  const user = userEvent.setup()
+  renderPanel()
+  const reviewButton = await screen.findByRole('button', { name: '查看审查' })
+  await user.click(reviewButton)
+  // 审查视图：优化改动说明出现（OptimizeReview 渲染）
+  expect(await screen.findByText(/优化改动 1 个文件/)).toBeInTheDocument()
+  // diff API 已按 optimizeRunId 调用
+  await waitFor(() => expect(api.optimizeDiff).toHaveBeenCalledWith('optimize-1', expect.anything()))
+  // 退出审查回到摘要
+  await user.click(screen.getByRole('button', { name: '退出审查' }))
+  expect(await screen.findByText(/共分析 3 个热点/)).toBeInTheDocument()
 })
 
 it('launches optimization via button click', async () => {

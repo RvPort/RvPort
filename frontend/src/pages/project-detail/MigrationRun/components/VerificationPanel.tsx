@@ -21,6 +21,7 @@ import { formatDateTime } from '@/utils/display'
 
 import { projectQueryKeys as keys } from '../../queryKeys'
 import { TaskLogPanel } from '../../StageDrawer/components/TaskLogPanel'
+import VerifyReview from './VerifyReview'
 import { findActiveVerification } from '../runs'
 
 import styles from '../index.module.scss'
@@ -258,6 +259,7 @@ export default function VerificationPanel({
   const activeVerify = findActiveVerification(verifications)
   const latest = verifications?.[0]
   const [launchFailed, setLaunchFailed] = useState(false)
+  const [view, setView] = useState<'summary' | 'review'>('summary')
   const launch = useSessionMutation({
     sessionKey: `migration-verify:${projectId}:${run.id}`,
     active: run.status === 'SUCCEEDED',
@@ -291,13 +293,20 @@ export default function VerificationPanel({
           <p className={styles.verifyEmpty}>验证进行中</p>
         ) : !verificationsQuery.isPending ? (
           run.status === 'SUCCEEDED' ? (
-            <Button
-              size="small"
-              loading={launch.isPending}
-              onClick={() => launch.mutate(undefined)}
-            >
-              发起 AI 构建验证
-            </Button>
+            <>
+              {showFix ? (
+                <Button size="small" type="text" onClick={() => setView(view === 'review' ? 'summary' : 'review')}>
+                  {view === 'review' ? '退出审查' : '查看审查'}
+                </Button>
+              ) : null}
+              <Button
+                size="small"
+                loading={launch.isPending}
+                onClick={() => launch.mutate(undefined)}
+              >
+                发起 AI 构建验证
+              </Button>
+            </>
           ) : null
         ) : null}
       </div>
@@ -323,6 +332,8 @@ export default function VerificationPanel({
             onTaskCompleted={() => void verificationsQuery.refetch()}
           />
         </div>
+      ) : view === 'review' && latest && showFix && fixDiff ? (
+        <VerifyReview patch={fixDiff.patch ?? ''} reason={fixDiff.reason ?? undefined} />
       ) : latest ? (
         <>
           <VerifySummary verification={latest} />

@@ -17,6 +17,7 @@ import { formatDateTime } from '@/utils/display'
 import { projectQueryKeys as keys } from '../../queryKeys'
 import { TaskLogPanel } from '../../StageDrawer/components/TaskLogPanel'
 import { findActiveOptimization } from '../runs'
+import OptimizeReview from './OptimizeReview'
 
 import styles from '../index.module.scss'
 
@@ -125,6 +126,7 @@ export default function OptimizationPanel({
   const activeOptimize = findActiveOptimization(optimizations)
   const latest = optimizations?.[0]
   const [launchFailed, setLaunchFailed] = useState(false)
+  const [view, setView] = useState<'summary' | 'review'>('summary')
   const launch = useSessionMutation({
     sessionKey: `migration-optimize:${projectId}:${run.id}`,
     active: run.status === 'SUCCEEDED',
@@ -140,26 +142,44 @@ export default function OptimizationPanel({
     }
   })
   const launchError = launchFailed ? '性能优化发起失败，请稍后重试。' : undefined
+  const reviewing = !activeOptimize && view === 'review' && Boolean(latest?.summary?.appliedCommit)
   return (
     <section className={styles.verification} aria-label="AI 性能优化">
       <div className={styles.verifyHeader}>
         <h3>AI 性能优化</h3>
         {activeOptimize ? (
           <p className={styles.verifyEmpty}>优化进行中</p>
+        ) : reviewing ? (
+          <Button
+            size="small"
+            type="text"
+            onClick={() => setView('summary')}
+          >
+            退出审查
+          </Button>
         ) : !optimizationsQuery.isPending ? (
           run.status === 'SUCCEEDED' ? (
-            <Button
-              size="small"
-              loading={launch.isPending}
-              onClick={() => launch.mutate(undefined)}
-            >
-              发起性能优化
-            </Button>
+            <>
+              {latest?.summary?.appliedCommit ? (
+                <Button size="small" type="text" onClick={() => setView('review')}>
+                  查看审查
+                </Button>
+              ) : null}
+              <Button
+                size="small"
+                loading={launch.isPending}
+                onClick={() => launch.mutate(undefined)}
+              >
+                发起性能优化
+              </Button>
+            </>
           ) : null
         ) : null}
       </div>
       {launchError ? <Alert type="error" title={launchError} showIcon /> : null}
-      {optimizationsQuery.isPending ? (
+      {reviewing && latest ? (
+        <OptimizeReview projectId={projectId} optimization={latest} />
+      ) : optimizationsQuery.isPending ? (
         <p className={styles.verifyEmpty} role="status">
           正在读取性能优化记录
         </p>

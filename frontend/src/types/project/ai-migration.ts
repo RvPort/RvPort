@@ -183,6 +183,13 @@ export interface AiMigrationSourcePublication {
   workspaceState?: string
 }
 
+/** 性能优化 diff 预览（appliedCommit 相对父提交；hasDiff=false 时后两项为 null）。 */
+export interface AiMigrationOptimizeDiff {
+  hasDiff: boolean
+  files: string[] | null
+  patch: string | null
+}
+
 /** 性能优化运行（含归档产物；summary 携带热点数与 verifiedHead 锚点）。 */
 export interface AiMigrationOptimization {
   id: string

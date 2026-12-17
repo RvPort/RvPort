@@ -9,6 +9,7 @@ import type {
   AiMigrationFixPublishResult,
   AiMigrationHistoryEntry,
   AiMigrationOptimization,
+  AiMigrationOptimizeDiff,
   AiMigrationRollbackRequest,
   AiMigrationRollbackResponse,
   AiMigrationRun,
@@ -209,4 +210,12 @@ export function getMigrationOptimization(optimizeRunId: string, signal?: AbortSi
 /** 性能优化产物下载地址（OPTIMIZE_RESULT：optimize_result.json）。 */
 export function getMigrationOptimizationArtifactDownloadUrl(optimizeRunId: string) {
   return `/api/ai-migrations/optimizations/${optimizeRunId}/optimize-result`
+}
+
+/** 性能优化 diff 预览（appliedCommit 相对父提交；hasDiff=false 时后两项为 null）。 */
+export function getOptimizationDiff(optimizeRunId: string, signal?: AbortSignal) {
+  return request.get<AiMigrationOptimizeDiff>(`/ai-migrations/optimizations/${optimizeRunId}/optimize-diff`, {
+    signal,
+    suppressErrorToast: true
+  })
 }
