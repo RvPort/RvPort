@@ -1,16 +1,16 @@
 import { useMemo, useRef, useState } from 'react'
+import { FolderOpenOutlined } from '@ant-design/icons'
 import { useQuery } from '@tanstack/react-query'
 import { Button } from 'antd'
-import { FolderOpenOutlined } from '@ant-design/icons'
 
 import { getOptimizationDiff } from '@/api/project/ai-migration'
 import type { AiMigrationOptimization } from '@/types/project/ai-migration'
+import type { AiMigrationResultEntry } from '@/types/project/ai-migration'
 
 import { projectQueryKeys as keys } from '../../queryKeys'
+import { useReviewFiles } from '../reviewFiles'
 import FileReview from './FileReview'
 import FileTree from './FileTree'
-import type { AiMigrationResultEntry } from '@/types/project/ai-migration'
-import { useReviewFiles } from '../reviewFiles'
 
 import styles from '../index.module.scss'
 
@@ -78,21 +78,26 @@ export default function OptimizeReview({
     (optimization.summary as Record<string, unknown> | null)?.exitStatus ?? 'DONE'
   )
 
+  // 与第①②步审查模式同构：workspace[data-review][data-flow-review] 两栏容器
+  // （左 FileReview，右 FileTree 常驻），不再用 hidden 抽屉切换文件列表。
   return (
-    <>
+    <div className={styles.workspace} data-review data-flow-review aria-label="性能优化工作区">
       <section className={styles.review} aria-label="性能优化审查">
-        <p className={styles.verifyStats} data-status="success">
-          {optimizeStatusLabels[exitStatus as keyof typeof optimizeStatusLabels] ?? exitStatus}：
-          优化改动 {review.files.length} 个文件，逐热点指标见优化报告下载。
-        </p>
         <FileReview
           file={file}
           unlinked={review.unlinked}
           showUnlinked={false}
           onlyConclusions={!patchText}
-          wide={false}
+          // wide 打开「单列/并排」差异布局切换（与第①②步审查同款 Segmented）
+          wide
           resultAvailable={entries.length > 0}
           diffAvailable={Boolean(patchText)}
+          notice={
+            <p className={styles.verifyStats} data-status="success">
+              {optimizeStatusLabels[exitStatus as keyof typeof optimizeStatusLabels] ?? exitStatus}：
+              优化改动 {review.files.length} 个文件，逐热点指标见优化报告下载。
+            </p>
+          }
           filePicker={
             <Button
               ref={pickerButton}
@@ -108,12 +113,7 @@ export default function OptimizeReview({
           }
         />
       </section>
-      <aside
-        className={styles.files}
-        id="optimize-file-picker"
-        hidden={!pickerOpen}
-        aria-label="优化改动文件列表"
-      >
+      <aside className={styles.files} id="optimize-file-picker" aria-label="优化改动文件列表">
         <FileTree
           files={review.files}
           expandFolders
@@ -121,11 +121,10 @@ export default function OptimizeReview({
           selectedPath={file?.path}
           onSelect={(path) => {
             setSelected(path)
-            setPickerOpen(false)
             pickerButton.current?.focus()
           }}
         />
       </aside>
-    </>
+    </div>
   )
 }

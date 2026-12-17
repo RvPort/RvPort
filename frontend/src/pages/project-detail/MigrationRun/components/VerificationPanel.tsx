@@ -1,15 +1,20 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
+import {
+  DownloadOutlined,
+  DownOutlined,
+  FileDoneOutlined,
+  FileExclamationOutlined,
+  FileSyncOutlined
+} from '@ant-design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button } from 'antd'
-import { isAxiosError } from 'axios'
+import { Alert, Button, Dropdown } from 'antd'
 
 import {
   createMigrationVerification,
   getMigrationVerificationArtifactDownloadUrl,
   getMigrationVerifications,
-  getVerificationFixDiff,
-  publishVerificationFix
+  getVerificationFixDiff
 } from '@/api/project/ai-migration'
 import { useSessionMutation } from '@/hooks/useSessionMutation'
 import type {
@@ -18,7 +23,6 @@ import type {
   AiMigrationSourcePublication,
   AiMigrationVerification
 } from '@/types/project/ai-migration'
-import { formatDateTime } from '@/utils/display'
 
 import { projectQueryKeys as keys } from '../../queryKeys'
 import { TaskLogPanel } from '../../StageDrawer/components/TaskLogPanel'
@@ -52,6 +56,12 @@ const downloadableKinds: Record<string, 'verify_result' | 'verify_report'> = {
 const verifyStatusLabels = { PASS: '验证通过', PARTIAL: '部分通过', FAIL: '验证失败' } as const
 const verifyStatusColors = { PASS: 'success', PARTIAL: 'warning', FAIL: 'error' } as const
 
+/** 结论卡图标随验证状态切换（与第①步入口卡的图标位对齐）。 */
+function verifyConclusionIcon(status?: keyof typeof verifyStatusColors, ended?: boolean) {
+  if (!status || ended || status === 'FAIL') return <FileExclamationOutlined />
+  return status === 'PASS' ? <FileDoneOutlined /> : <FileSyncOutlined />
+}
+
 /** 补丁展示上限（Review Focus 前端兜底）：超过即截断展示并提示。 */
 export const FIX_PATCH_DISPLAY_LIMIT = 2 * 1024 * 1024
 
@@ -82,14 +92,14 @@ export function PublishNotice({ publication, projectId }: {
   if (publication.status === 'FAST_FORWARD_BLOCKED') {
     return (
       <p className={styles.verifyStats} role="status">
-        项目源码已前进，修复未自动发布；可在验证结果中使用「发布修复」手动处理。
+        项目源码已前进，修复未自动发布；请到源码管理核对后手动处理。
       </p>
     )
   }
   if (publication.status === 'PUBLISH_FAILED') {
     return (
       <p className={styles.verifyStats} role="status">
-        修复自动发布失败{publication.reason ? `：${publication.reason}` : ''}；可在验证结果中使用「发布修复」重试。
+        修复自动发布失败{publication.reason ? `：${publication.reason}` : ''}；请到源码管理核对后手动处理。
       </p>
     )
   }
@@ -102,15 +112,19 @@ function VerifySummary({ verification }: { verification: AiMigrationVerification
   const label = status ? verifyStatusLabels[status] : undefined
   const skipped = summary?.verifyPartial ? (summary.skippedCases ?? 0) : 0
   const ended = verification.status !== 'SUCCEEDED'
-  return (
-    <div className={styles.verifySummary}>
-      <p
-        className={styles.verifyConclusion}
-        data-status={status && !ended ? verifyStatusColors[status] : 'error'}
-      >
-        {ended ? '验证失败' : label}
-        {skipped > 0 ? <span>（部分验证：{skipped} 个用例已跳过）</span> : null}
-      </p>
+  // 可下载产物 → 第①步同款「下载产物」下拉菜单（每项为直链，扫描副本不可下载不进菜单）
+  const downloads = verification.artifacts
+    .map((artifact) => {
+      const baseType = artifact.artifactType.replace(/_V\d+$/, '')
+      return {
+        key: artifact.id,
+        label: artifactLabel(artifact.artifactType),
+        kind: downloadableKinds[baseType]
+      }
+    })
+    .filter((item) => item.kind !== undefined)
+  const body = (
+    <>
       {!ended && summary ? (
         <p className={styles.verifyStats}>
           共 {summary.targetCount ?? 0} 个目标，通过 {summary.passedCases ?? 0}，失败{' '}
@@ -133,87 +147,64 @@ function VerifySummary({ verification }: { verification: AiMigrationVerification
           结论行：<code>{summary.finalLine}</code>
         </p>
       ) : null}
-      {verification.artifacts.length > 0 ? (
-        <ul className={styles.verifyArtifacts} aria-label="验证产物">
-          {verification.artifacts.map((artifact) => {
-            const baseType = artifact.artifactType.replace(/_V\d+$/, '')
-            const downloadKind = downloadableKinds[baseType]
-            return (
-              <li key={artifact.id}>
-                <span>
-                  {downloadKind ? (
-                    <a
-                      href={getMigrationVerificationArtifactDownloadUrl(
-                        verification.id,
-                        downloadKind
-                      )}
-                    >
-                      {artifactLabel(artifact.artifactType)}
-                    </a>
-                  ) : (
-                    artifactLabel(artifact.artifactType)
-                  )}
-                </span>
-                <span className={styles.verifyArtifactMeta}>
-                  {formatDateTime(artifact.createdAt)}
-                </span>
-              </li>
-            )
-          })}
-        </ul>
-      ) : null}
-    </div>
+    </>
+  )
+  // 与第①步入口卡同构：同一卡片容器与头部结构（图标 + 标题 + 统计 + 下载产物下拉）。
+  return (
+    <section className={styles.changeCard} aria-label="验证结论">
+      <header className={styles.changeHeader}>
+        <div className={styles.changeIdentity}>
+          <span className={styles.changeIcon} aria-hidden>
+            {verifyConclusionIcon(status, ended)}
+          </span>
+          <div>
+            <p
+              className={styles.verifyConclusion}
+              data-status={status && !ended ? verifyStatusColors[status] : 'error'}
+            >
+              {ended ? '验证失败' : label}
+              {skipped > 0 ? <span>（部分验证：{skipped} 个用例已跳过）</span> : null}
+            </p>
+          </div>
+        </div>
+        {downloads.length ? (
+          <Dropdown
+            trigger={['click']}
+            menu={{
+              items: downloads.map(({ key, label: itemLabel, kind }) => ({
+                key,
+                label: (
+                  <a href={getMigrationVerificationArtifactDownloadUrl(verification.id, kind!)}>
+                    {itemLabel}
+                  </a>
+                )
+              }))
+            }}
+          >
+            <Button icon={<DownloadOutlined aria-hidden />}>
+              下载产物 <DownOutlined aria-hidden />
+            </Button>
+          </Dropdown>
+        ) : null}
+      </header>
+      <div className={styles.changeCardBody}>{body}</div>
+    </section>
   )
 }
 
-/** 验证修复块（修订 1）：completed 态且最新验证有修复时展示清单/补丁，按需发布到项目源码。 */
-function VerifyFix({
-  projectId,
-  verification,
-  fixDiff,
-  onPublished
-}: {
-  projectId: string
-  verification: AiMigrationVerification
-  fixDiff: AiMigrationFixDiff
-  onPublished: () => void
-}) {
-  const [publishedCommit, setPublishedCommit] = useState<string>()
-  const [publishNotice, setPublishNotice] = useState<string>()
-  const publish = useSessionMutation({
-    sessionKey: `migration-publish-fix:${projectId}:${verification.id}`,
-    active: true,
-    mutationFn: () => publishVerificationFix(verification.id),
-    onSuccess: (result) => {
-      setPublishNotice(undefined)
-      setPublishedCommit(result.projectCommit?.slice(0, 8) ?? '')
-      onPublished()
-    },
-    onError: (error) => {
-      const response = isAxiosError<{
-        error?: { code?: string; message?: string }
-        code?: string
-        message?: string
-      }>(error)
-        ? error.response?.data
-        : undefined
-      const code = response?.error?.code ?? response?.code
-      setPublishNotice(
-        code === 'SOURCE_WORKSPACE_CHANGED'
-          ? '项目源码已前进，修复无法快进发布；请在源码管理手动处理。'
-          : code === 'AI_MIGRATION_VERIFY_NO_FIX_TO_PUBLISH'
-            ? '该验证没有可发布的修复。'
-            : (response?.error?.message ?? response?.message ?? '发布未完成，请稍后重试。')
-      )
-    }
-  })
+/**
+ * 验证修复块（修订 3）：修复收尾由后端自动发布（与性能优化同款自动提交语义），
+ * 面板只展示清单与补丁，不再提供手动发布入口；发布状态见 VerifySummary 的
+ * PublishNotice（失败/受阻时引导到源码管理处理）。
+ */
+function VerifyFix({ fixDiff }: { fixDiff: AiMigrationFixDiff }) {
   const patch = fixDiff.patch ?? ''
   const truncated = patch.length > FIX_PATCH_DISPLAY_LIMIT
   return (
     <div className={styles.verifyFix} aria-label="验证修复">
       <h4 className={styles.verifyFixTitle}>验证修复</h4>
       <p className={styles.verifyStats}>
-        构建验证修复了迁移缺陷{fixDiff.reason ? `（${fixDiff.reason}）` : ''}。发布后修复将进入项目源码。
+        构建验证修复了迁移缺陷{fixDiff.reason ? `（${fixDiff.reason}）` : ''}。修复已自动发布进项目源码。
       </p>
       {fixDiff.files?.length ? (
         <ul className={styles.verifyFixFiles} aria-label="修复文件清单">
@@ -229,31 +220,6 @@ function VerifyFix({
           <pre>{truncated ? patch.slice(0, FIX_PATCH_DISPLAY_LIMIT) : patch}</pre>
         </details>
       ) : null}
-      {publishedCommit !== undefined ? (
-        <p className={styles.verifyPublished} role="status">
-          修复已发布到项目源码（{publishedCommit}）
-        </p>
-      ) : (
-        <>
-          {publishNotice ? (
-            <Alert
-              type={publishNotice.includes('项目源码已前进') ? 'warning' : 'info'}
-              title={publishNotice}
-              showIcon
-            />
-          ) : null}
-          <div>
-            <Button
-              type="primary"
-              size="small"
-              loading={publish.isPending}
-              onClick={() => publish.mutate(undefined)}
-            >
-              发布修复
-            </Button>
-          </div>
-        </>
-      )}
     </div>
   )
 }
@@ -309,8 +275,13 @@ export default function VerificationPanel({
   return (
     // panelScope：宿主（三步流程 stepBody）没有 MigrationRun 的 .root 祖先，
     // 共享样式依赖该分支命中；包裹层同时提供与第①步一致的纵向布局与滚动上下文。
+    // 审查态下面板收起底部边线（工作区即唯一主体，与第①步审查态一致）。
     <div className={styles.panelScope}>
-      <section className={styles.verification} aria-label="AI 构建验证">
+      <section
+        className={styles.verification}
+        data-review={view === 'review' || undefined}
+        aria-label="AI 构建验证"
+      >
       <div className={styles.verifyHeader}>
         <h3>AI 构建验证</h3>
         {activeVerify ? (
@@ -373,18 +344,7 @@ export default function VerificationPanel({
                 canReview
                 onReview={() => setView('review')}
               />
-              {showFix ? (
-                <VerifyFix
-                  projectId={projectId}
-                  verification={latest}
-                  fixDiff={fixDiff}
-                  onPublished={() => {
-                    void client.invalidateQueries({
-                      queryKey: keys.aiMigrationVerifications(projectId, run.id)
-                    })
-                  }}
-                />
-              ) : null}
+              {showFix ? <VerifyFix fixDiff={fixDiff} /> : null}
             </>
           ) : null}
         </>

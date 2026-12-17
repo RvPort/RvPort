@@ -96,13 +96,19 @@ it('shows log panel while an optimization is active', async () => {
 })
 
 it('shows summary and artifact download after success', async () => {
+  const user = userEvent.setup()
   api.list.mockResolvedValue([makeOptimization()])
   renderPanel()
   expect(await screen.findByText('优化完成')).toBeInTheDocument()
   expect(screen.getByText(/共分析 3 个热点/)).toBeInTheDocument()
-  expect(
-    screen.getByRole('link', { name: '性能优化结果（optimize_result.json）' })
-  ).toHaveAttribute('href', '/api/ai-migrations/optimizations/optimize-1/optimize-result')
+  // 产物收进第①步同款「下载产物」下拉菜单
+  await user.click(screen.getByRole('button', { name: /下载产物/ }))
+  const menuLink = await screen.findByRole('menuitem', { name: '性能优化结果（optimize_result.json）' })
+  expect(menuLink).toContainElement(screen.getByText('性能优化结果（optimize_result.json）'))
+  expect(screen.getByText('性能优化结果（optimize_result.json）').closest('a')).toHaveAttribute(
+    'href',
+    '/api/ai-migrations/optimizations/optimize-1/optimize-result'
+  )
 })
 
 it('shows review entry and enters review mode after success with applied commit', async () => {
@@ -112,12 +118,16 @@ it('shows review entry and enters review mode after success with applied commit'
   api.optimizeDiff.mockResolvedValue({
     hasDiff: true,
     files: ['src/hot.c'],
-    patch: 'diff --git a/src/hot.c b/src/hot.c\n+++ b/src/hot.c\n@@ -1 +1 @@\n-int hot(void){return 1;}\n+int hot(void){return 2;}\n'
+    // 真实 optimize-diff 为 git 前缀格式且带 source/ 相对路径（parseMigrationPatch 依赖它建档）
+    patch: 'diff --git a/source/src/hot.c b/source/src/hot.c\n--- a/source/src/hot.c\n+++ b/source/src/hot.c\n@@ -1 +1 @@\n-int hot(void){return 1;}\n+int hot(void){return 2;}\n'
   })
   const user = userEvent.setup()
   renderPanel()
-  const reviewButton = await screen.findByRole('button', { name: '查看审查' })
-  await user.click(reviewButton)
+  // 成功后与第②步同构：结论卡下有变更文件卡，主按钮与头部入口都可进入审查
+  expect(await screen.findByText('1 个文件有改动')).toBeInTheDocument()
+  const reviewButtons = screen.getAllByRole('button', { name: '查看审查' })
+  expect(reviewButtons.length).toBeGreaterThan(1)
+  await user.click(reviewButtons[0]!)
   // 审查视图：优化改动说明出现（OptimizeReview 渲染）
   expect(await screen.findByText(/优化改动 1 个文件/)).toBeInTheDocument()
   // diff API 已按 optimizeRunId 调用

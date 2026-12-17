@@ -125,23 +125,31 @@ it('shows the live task log while a verification is running', async () => {
   expect(screen.getByText(/日志 verify-task-1 RUNNING/)).toBeInTheDocument()
 })
 
-it('renders a passing summary with artifact names', async () => {
+it('renders a passing summary with a step-1 style download dropdown', async () => {
+  const user = userEvent.setup()
   api.list.mockResolvedValue([makeVerification()])
   render()
   expect(await screen.findByText('验证通过')).toBeInTheDocument()
   expect(screen.getByText(/4 个目标/)).toBeInTheDocument()
   expect(screen.getByText(/通过 10/)).toBeInTheDocument()
-  // 可下载产物（结论/报告集）渲染为指向验证下载端点的链接；扫描副本无链接
-  const resultLink = screen.getByText('构建验证结论').closest('a')
-  expect(resultLink).toHaveAttribute(
+  // 结论区与第①步入口卡同构：同一卡片容器（changeCard），头部带图标与统计行
+  const summary = screen.getByText('验证通过').closest('div')
+  expect(summary?.closest(`.${panelStyles.changeCard}`)).not.toBeNull()
+  expect(summary?.parentElement?.querySelector(`.${panelStyles.changeIcon}`)).not.toBeNull()
+  // 可下载产物收进第①步同款「下载产物」下拉：菜单项为验证下载端点的直链
+  await user.click(screen.getByRole('button', { name: /下载产物/ }))
+  const resultLink = await screen.findByRole('menuitem', { name: '构建验证结论' })
+  expect(resultLink).toContainElement(screen.getByText('构建验证结论'))
+  expect(screen.getByText('构建验证结论').closest('a')).toHaveAttribute(
     'href',
     '/api/ai-migrations/verifications/verify-1/artifacts/verify_result/download'
   )
-  const reportLink = screen.getByText('验证报告集').closest('a')
-  expect(reportLink).toHaveAttribute(
+  expect(screen.getByText('验证报告集').closest('a')).toHaveAttribute(
     'href',
     '/api/ai-migrations/verifications/verify-1/artifacts/verify_report/download'
   )
+  // 扫描副本不可下载，不进菜单
+  expect(screen.queryByRole('menuitem', { name: '扫描结果副本' })).not.toBeInTheDocument()
 })
 
 it('appends the skipped count for partial results', async () => {
@@ -201,42 +209,23 @@ async function renderWithFixes(fixDiff: AiMigrationFixDiff = makeFixDiff()) {
   await screen.findByText('验证通过')
 }
 
-it('lists fix files and posts publish on button click when fixes exist', async () => {
+it('lists fix files and patch toggle when fixes exist without any publish button', async () => {
   await renderWithFixes()
   expect(await screen.findByText('验证修复')).toBeInTheDocument()
   expect(
-    screen.getByText('构建验证修复了迁移缺陷（AI_MIGRATION_VERIFY_TARGET_FAILED）。发布后修复将进入项目源码。')
+    screen.getByText('构建验证修复了迁移缺陷（AI_MIGRATION_VERIFY_TARGET_FAILED）。修复已自动发布进项目源码。')
   ).toBeInTheDocument()
   expect(screen.getByText('src/main.c')).toBeInTheDocument()
   expect(screen.getByText('src/util.c')).toBeInTheDocument()
   expect(screen.getByText('查看补丁')).toBeInTheDocument()
-  await userEvent.click(screen.getByRole('button', { name: '发布修复' }))
-  await waitFor(() => expect(api.publishFix).toHaveBeenCalledExactlyOnceWith('verify-1'))
-})
-
-it('shows the published commit after a successful publish', async () => {
-  api.publishFix.mockResolvedValue({
-    published: true,
-    projectCommit: 'abcdef1234567890abcdef1234567890abcdef12',
-    sourceRevisionId: 'source-1'
-  })
-  await renderWithFixes()
-  await userEvent.click(await screen.findByRole('button', { name: '发布修复' }))
-  expect(await screen.findByText('修复已发布到项目源码（abcdef12）')).toBeInTheDocument()
+  // 修复收尾已自动发布（OPTIMIZE_REPAIR 同款自动提交语义），面板不再提供手动发布入口
   expect(screen.queryByRole('button', { name: '发布修复' })).not.toBeInTheDocument()
 })
 
-it('warns when the source workspace has moved ahead on publish', async () => {
-  // 后端 GlobalExceptionHandler 实发扁平 {code, message}（非嵌套 error.code）
-  api.publishFix.mockRejectedValue({
-    isAxiosError: true,
-    response: { status: 409, data: { code: 'SOURCE_WORKSPACE_CHANGED', message: 'conflict' } }
-  })
+it('keeps publish API unused from the panel', async () => {
   await renderWithFixes()
-  await userEvent.click(await screen.findByRole('button', { name: '发布修复' }))
-  expect(
-    await screen.findByText('项目源码已前进，修复无法快进发布；请在源码管理手动处理。')
-  ).toBeInTheDocument()
+  await screen.findByText('验证修复')
+  expect(api.publishFix).not.toHaveBeenCalled()
 })
 
 it('truncates an oversized patch with a notice', async () => {

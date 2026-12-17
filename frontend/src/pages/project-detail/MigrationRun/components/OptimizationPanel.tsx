@@ -1,22 +1,31 @@
 import { useState } from 'react'
+import {
+  DownloadOutlined,
+  DownOutlined,
+  FileDoneOutlined,
+  FileExclamationOutlined,
+  FileSyncOutlined
+} from '@ant-design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button } from 'antd'
+import { Alert, Button, Dropdown } from 'antd'
 
 import {
   createMigrationOptimization,
   getMigrationOptimizationArtifactDownloadUrl,
   getMigrationOptimizations} from '@/api/project/ai-migration'
+import { getOptimizationDiff } from '@/api/project/ai-migration'
 import { useSessionMutation } from '@/hooks/useSessionMutation'
 import type {
   AiMigrationOptimization,
   AiMigrationRun,
   AiMigrationSourcePublication
 } from '@/types/project/ai-migration'
-import { formatDateTime } from '@/utils/display'
 
 import { projectQueryKeys as keys } from '../../queryKeys'
 import { TaskLogPanel } from '../../StageDrawer/components/TaskLogPanel'
+import { parseMigrationPatch, summarizeMigrationPatch } from '../patch'
 import { findActiveOptimization } from '../runs'
+import ChangeCard from './ChangeCard'
 import FileReview from './FileReview'
 import FileTree from './FileTree'
 import OptimizeReview from './OptimizeReview'
@@ -66,52 +75,80 @@ export function PublicationNotice({ publication }: { publication: AiMigrationSou
   return null
 }
 
-/** 优化结论卡：状态徽标 + 热点计数 + 失败原因（对齐 VerifySummary 的自然语言风格）。 */
+/** 优化结论卡图标：成功/进行中/失败三态（与第②步 VerifySummary 的图标位对齐）。 */
+function optimizeConclusionIcon(status: string) {
+  if (status === 'SUCCEEDED') return <FileDoneOutlined />
+  if (status === 'RUNNING' || status === 'PENDING') return <FileSyncOutlined />
+  return <FileExclamationOutlined />
+}
+
+/** 优化结论卡：入口卡容器（图标 + 状态标题 + 下载产物下拉），详情为卡片体。 */
 function OptimizeSummary({ optimization }: { optimization: AiMigrationOptimization }) {
   const { summary } = optimization
   const ended = optimization.status !== 'RUNNING' && optimization.status !== 'PENDING'
   const failed = optimization.status === 'FAILED' || optimization.status === 'TIMEOUT'
+  // 产物 → 第①步同款「下载产物」下拉菜单（当前仅 optimize_result.json 一项）
+  const downloads = optimization.artifacts.map((artifact) => ({
+    key: artifact.id,
+    label: '性能优化结果（optimize_result.json）'
+  }))
   return (
-    <div className={styles.verifySummary}>
-      <p
-        className={styles.verifyConclusion}
-        data-status={failed ? 'error' : optimization.status === 'SUCCEEDED' ? 'success' : undefined}
-      >
-        {optimizeStatusLabels[optimization.status]}
-      </p>
-      {optimization.status === 'SUCCEEDED' && summary ? (
-        <p className={styles.verifyStats}>
-          共分析 {summary.hotspotCount ?? 0} 个热点
-          {summary.firstHotspot ? `（首个：${summary.firstHotspot}）` : ''}，结果与逐热点回归结论见优化报告。
-        </p>
-      ) : null}
-      {optimization.status === 'SUCCEEDED' && summary?.sourcePublication ? (
-        <PublicationNotice publication={summary.sourcePublication} />
-      ) : null}
-      {ended && failed && summary?.failureReason ? (
-        <p className={styles.verifyFailure} role="alert">
-          失败原因：<code>{summary.failureReason}</code>
-        </p>
-      ) : null}
-      {optimization.artifacts.length > 0 ? (
-        <ul className={styles.verifyArtifacts} aria-label="优化产物">
-          {optimization.artifacts.map((artifact) => (
-            <li key={artifact.id}>
-              <span>
-                <a
-                  href={getMigrationOptimizationArtifactDownloadUrl(optimization.id)}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  性能优化结果（optimize_result.json）
-                </a>
-              </span>
-              <span className={styles.verifyArtifactMeta}>{formatDateTime(artifact.createdAt)}</span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </div>
+    <section className={styles.changeCard} aria-label="优化结论">
+      <header className={styles.changeHeader}>
+        <div className={styles.changeIdentity}>
+          <span className={styles.changeIcon} aria-hidden>
+            {optimizeConclusionIcon(optimization.status)}
+          </span>
+          <div>
+            <p
+              className={styles.verifyConclusion}
+              data-status={failed ? 'error' : optimization.status === 'SUCCEEDED' ? 'success' : undefined}
+            >
+              {optimizeStatusLabels[optimization.status]}
+            </p>
+          </div>
+        </div>
+        {downloads.length ? (
+          <Dropdown
+            trigger={['click']}
+            menu={{
+              items: downloads.map(({ key, label }) => ({
+                key,
+                label: (
+                  <a
+                    href={getMigrationOptimizationArtifactDownloadUrl(optimization.id)}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {label}
+                  </a>
+                )
+              }))
+            }}
+          >
+            <Button icon={<DownloadOutlined aria-hidden />}>
+              下载产物 <DownOutlined aria-hidden />
+            </Button>
+          </Dropdown>
+        ) : null}
+      </header>
+      <div className={styles.changeCardBody}>
+        {optimization.status === 'SUCCEEDED' && summary ? (
+          <p className={styles.verifyStats}>
+            共分析 {summary.hotspotCount ?? 0} 个热点
+            {summary.firstHotspot ? `（首个：${summary.firstHotspot}）` : ''}，结果与逐热点回归结论见优化报告。
+          </p>
+        ) : null}
+        {optimization.status === 'SUCCEEDED' && summary?.sourcePublication ? (
+          <PublicationNotice publication={summary.sourcePublication} />
+        ) : null}
+        {ended && failed && summary?.failureReason ? (
+          <p className={styles.verifyFailure} role="alert">
+            失败原因：<code>{summary.failureReason}</code>
+          </p>
+        ) : null}
+      </div>
+    </section>
   )
 }
 
@@ -150,10 +187,26 @@ export default function OptimizationPanel({
   })
   const launchError = launchFailed ? '性能优化发起失败，请稍后重试。' : undefined
   const reviewing = !activeOptimize && view === 'review' && Boolean(latest?.summary?.appliedCommit)
+  const optimizeSucceeded = latest?.status === 'SUCCEEDED' && !activeOptimize
+  // summary 态的变更文件卡：与审查模式同源（optimize-diff 补丁），仅在有落盘时查询
+  const diffQuery = useQuery({
+    queryKey: keys.aiMigrationOptimizeDiff(projectId, latest?.id ?? ''),
+    queryFn: ({ signal }) => getOptimizationDiff(latest!.id, signal),
+    enabled: optimizeSucceeded && Boolean(latest?.summary?.appliedCommit),
+    staleTime: Infinity,
+    retry: false
+  })
+  const optimizePatch =
+    optimizeSucceeded && diffQuery.data?.hasDiff ? summarizeMigrationPatch(parseMigrationPatch(diffQuery.data.patch ?? ''), false) : undefined
   return (
     // panelScope：与 VerificationPanel 同理——宿主无 .root 祖先，共享样式依赖该分支命中。
+    // 审查态下面板收起底部边线（工作区即唯一主体，与第①步审查态一致）。
     <div className={styles.panelScope}>
-      <section className={styles.verification} aria-label="AI 性能优化">
+      <section
+        className={styles.verification}
+        data-review={reviewing || undefined}
+        aria-label="AI 性能优化"
+      >
       <div className={styles.verifyHeader}>
         <h3>AI 性能优化</h3>
         {activeOptimize ? (
@@ -210,7 +263,17 @@ export default function OptimizationPanel({
           />
         </div>
       ) : latest ? (
-        <OptimizeSummary optimization={latest} />
+        <>
+          <OptimizeSummary optimization={latest} />
+          {optimizeSucceeded ? (
+            <ChangeCard
+              patch={optimizePatch}
+              conclusionCount={latest.summary?.hotspotCount ?? 0}
+              canReview={Boolean(latest.summary?.appliedCommit)}
+              onReview={() => setView('review')}
+            />
+          ) : null}
+        </>
       ) : (
         <p className={styles.verifyEmpty}>尚未发起性能优化</p>
       )}

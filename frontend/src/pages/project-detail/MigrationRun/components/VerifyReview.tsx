@@ -1,10 +1,10 @@
 import { useMemo, useRef, useState } from 'react'
-import { Button } from 'antd'
 import { FolderOpenOutlined } from '@ant-design/icons'
+import { Button } from 'antd'
 
+import { useReviewFiles } from '../reviewFiles'
 import FileReview from './FileReview'
 import FileTree from './FileTree'
-import { useReviewFiles } from '../reviewFiles'
 
 import styles from '../index.module.scss'
 
@@ -39,20 +39,26 @@ export default function VerifyReview({ patch, reason, noFix = false }: {
   }
   const file = review.files.find(({ path }) => path === selected) ?? review.files[0]
 
+  // 与第①步审查模式同构：workspace[data-review] 容器（左 FileReview，
+  // 右 FileTree 常驻）；data-flow-review 选择本面板的两栏布局分支
+  // （第②③步无运行流程左栏，文件审阅直接占满左列）。
   return (
-    <>
+    <div className={styles.workspace} data-review data-flow-review aria-label="验证修复工作区">
       <section className={styles.review} aria-label="验证修复审查">
-        <p className={styles.verifyStats} data-status="success">
-          验证修复 {review.files.length} 个文件（迁移缺陷回流修复），发布状态见上方提示。
-        </p>
         <FileReview
           file={file}
           unlinked={review.unlinked}
           showUnlinked={false}
           onlyConclusions={!patch}
-          wide={false}
+          // wide 打开「单列/并排」差异布局切换（与第①步三栏审查同款 Segmented）
+          wide
           resultAvailable={Boolean(reason)}
           diffAvailable={Boolean(patch)}
+          notice={
+            <p className={styles.verifyStats} data-status="success">
+              验证修复 {review.files.length} 个文件（迁移缺陷回流修复），发布状态见上方提示。
+            </p>
+          }
           filePicker={
             <Button
               ref={pickerButton}
@@ -68,12 +74,7 @@ export default function VerifyReview({ patch, reason, noFix = false }: {
           }
         />
       </section>
-      <aside
-        className={styles.files}
-        id="verify-file-picker"
-        hidden={!pickerOpen}
-        aria-label="修复文件列表"
-      >
+      <aside className={styles.files} id="verify-file-picker" aria-label="修复文件列表">
         <FileTree
           files={review.files}
           expandFolders
@@ -81,11 +82,10 @@ export default function VerifyReview({ patch, reason, noFix = false }: {
           selectedPath={file?.path}
           onSelect={(path) => {
             setSelected(path)
-            setPickerOpen(false)
             pickerButton.current?.focus()
           }}
         />
       </aside>
-    </>
+    </div>
   )
 }
