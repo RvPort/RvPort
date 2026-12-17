@@ -55,7 +55,9 @@ public class AiMigrationOptimizePublishService {
      * 发布是优化任务收尾的增强动作，不是终态判定的一部分。
      *
      * @param runRepoPath    迁移 run 仓库路径（.git 在其下，供跨仓库树 SHA 读取）
-     * @param runResultCommit run 仓库优化落盘后的提交（审计锚点，identity JSON 带回）
+     * @param runResultCommit run 仓库优化落盘后的提交（审计锚点 + 快进守卫基准——守卫取其【父提交】的
+     *                        source 树：优化前基线树 == 项目 head 树即快进安全；优化后树含优化改动，
+     *                        与项目 head 必然不同，不可作守卫）
      * @param optimizedSource 优化副本目录（内容 == 期望的项目 source/ 树）
      * @return status=PUBLISHED（含 projectCommit/sourceRevisionId）| FAST_FORWARD_BLOCKED（分叉）
      *         | PUBLISH_FAILED（含 reason）| WORKSPACE_UNAVAILABLE（工作区未初始化/不可用）
@@ -72,12 +74,16 @@ public class AiMigrationOptimizePublishService {
         if (workspace == null) {
             return status(result, "WORKSPACE_UNAVAILABLE", "项目源码工作区未初始化");
         }
-        // 快进守卫：run 优化树 vs 项目 head 树（同内容同 SHA）。读取失败同样降级。
+        // 快进守卫：run【优化前基线树】vs 项目 head 树（同内容同 SHA）。基准取 runResultCommit
+        // 的父提交 source 树——它就是优化生效前的工作区状态（编辑器保存 aiCommit 语义的对齐）；
+        // 若拿优化后树比对，含优化改动必然不等，守卫将永远拒绝。
         String runTree;
         String headTree;
         try {
             Path repository = Path.of(workspace.repositoryPath());
-            runTree = projectGit.runSourceTree(runRepoPath.resolve(".git"), runResultCommit);
+            // requireCommit 拒绝 `^` 后缀——先解析父提交哈希（ManagedSourceGit.parentOf）
+            String parentCommit = projectGit.parentOf(runRepoPath.resolve(".git"), runResultCommit);
+            runTree = projectGit.runSourceTree(runRepoPath.resolve(".git"), parentCommit);
             headTree = projectGit.tree(repository, workspace.headCommit());
         } catch (RuntimeException guardFailure) {
             return status(result, "FAST_FORWARD_BLOCKED", String.valueOf(guardFailure.getMessage()));

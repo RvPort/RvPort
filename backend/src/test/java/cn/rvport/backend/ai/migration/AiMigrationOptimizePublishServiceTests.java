@@ -76,9 +76,10 @@ class AiMigrationOptimizePublishServiceTests {
     void fastForwardPublishesWithOptimizeRepairLease() throws Exception {
         var workspace = readyWorkspace();
         when(workspaces.find(projectId)).thenReturn(java.util.Optional.of(workspace));
-        // 快进守卫：run 优化树 SHA == 项目 head 树 SHA（runSourceTree 读 run 仓库，tree 读项目仓库）
+        // 快进守卫：run【优化前基线树】（落盘 commit 的父提交 source 树）== 项目 head 树 SHA
+        when(projectGit.parentOf(root.resolve("run-repo/.git"), "run-commit")).thenReturn("parent-commit");
+        when(projectGit.runSourceTree(root.resolve("run-repo/.git"), "parent-commit")).thenReturn("tree-1");
         when(projectGit.tree(Path.of(workspace.repositoryPath()), workspace.headCommit())).thenReturn("tree-1");
-        when(projectGit.runSourceTree(root.resolve("run-repo/.git"), "run-commit")).thenReturn("tree-1");
         var session = new SourceRepairSession(UUID.randomUUID(), projectId, taskCreator, taskId, null,
                 SourceRepairSession.Kind.OPTIMIZE_REPAIR, projectHead, 5L, 3L,
                 SourceRepairSession.Status.ACTIVE, java.time.OffsetDateTime.now().plusMinutes(5),
@@ -104,9 +105,10 @@ class AiMigrationOptimizePublishServiceTests {
     void divergedWorkspaceSkipsPublishAndReportsFastForwardBlocked() throws Exception {
         var workspace = readyWorkspace();
         when(workspaces.find(projectId)).thenReturn(java.util.Optional.of(workspace));
-        // 分叉：run 树 != 项目 head 树
+        // 分叉：run 优化前基线树 != 项目 head 树（用户在项目侧推进过源码）
+        when(projectGit.parentOf(root.resolve("run-repo/.git"), "run-commit")).thenReturn("parent-commit");
+        when(projectGit.runSourceTree(root.resolve("run-repo/.git"), "parent-commit")).thenReturn("run-tree");
         when(projectGit.tree(Path.of(workspace.repositoryPath()), workspace.headCommit())).thenReturn("head-tree");
-        when(projectGit.runSourceTree(root.resolve("run-repo/.git"), "run-commit")).thenReturn("run-tree");
 
         Map<String, Object> result = service.publishOptimizedSource(
                 projectId, taskId, taskCreator, root.resolve("run-repo"), "run-commit",
@@ -121,8 +123,9 @@ class AiMigrationOptimizePublishServiceTests {
     void publishFailureIsDowngradedToStatusField() throws Exception {
         var workspace = readyWorkspace();
         when(workspaces.find(projectId)).thenReturn(java.util.Optional.of(workspace));
+        when(projectGit.parentOf(root.resolve("run-repo/.git"), "run-commit")).thenReturn("parent-commit");
+        when(projectGit.runSourceTree(root.resolve("run-repo/.git"), "parent-commit")).thenReturn("tree-1");
         when(projectGit.tree(Path.of(workspace.repositoryPath()), workspace.headCommit())).thenReturn("tree-1");
-        when(projectGit.runSourceTree(root.resolve("run-repo/.git"), "run-commit")).thenReturn("tree-1");
         var session = new SourceRepairSession(UUID.randomUUID(), projectId, taskCreator, taskId, null,
                 SourceRepairSession.Kind.OPTIMIZE_REPAIR, projectHead, 5L, 3L,
                 SourceRepairSession.Status.ACTIVE, java.time.OffsetDateTime.now().plusMinutes(5),

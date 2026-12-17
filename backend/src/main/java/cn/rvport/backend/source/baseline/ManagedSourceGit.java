@@ -77,6 +77,14 @@ public class ManagedSourceGit {
         return text(git.run(repository,null,4096,"rev-parse","--verify",commit+"^{tree}"));
     }
 
+    /** 提交的第一父提交哈希（根提交返回空串）；校验入参与结果均为 40/64 位十六进制。 */
+    public String parentOf(Path repository,String commit) {
+        SourceWorkspace.requireCommit(commit);
+        String parent=text(git.run(repository,null,4096,"rev-parse","--verify",commit+"^"));
+        if(!parent.matches("[0-9a-f]{40}|[0-9a-f]{64}"))return "";
+        return parent;
+    }
+
     /**
      * 把补丁应用到指定目录（git apply，stdin 喂补丁，经 -C 切目录；不经 index/仓库/过滤器）。
      * checkOnly=true 仅 --check 预检不落内容；补丁与目录内容冲突等非零退出统一转
