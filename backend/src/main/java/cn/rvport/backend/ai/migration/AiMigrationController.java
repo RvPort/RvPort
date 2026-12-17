@@ -30,12 +30,14 @@ public class AiMigrationController {
     private final AiMigrationService aiMigrationService;
     private final AiMigrationHistoryService historyService;
     private final AiMigrationVerifyFixService verifyFixService;
+    private final AiMigrationOptimizeDiffService optimizeDiffService;
 
     public AiMigrationController(AiMigrationService aiMigrationService, AiMigrationHistoryService historyService,
-            AiMigrationVerifyFixService verifyFixService) {
+            AiMigrationVerifyFixService verifyFixService, AiMigrationOptimizeDiffService optimizeDiffService) {
         this.aiMigrationService = aiMigrationService;
         this.historyService = historyService;
         this.verifyFixService = verifyFixService;
+        this.optimizeDiffService = optimizeDiffService;
     }
 
     /** 发起构建验证（change add-ai-migration-verification）：仅对 SUCCEEDED 迁移运行放行，返回任务。 */
@@ -118,6 +120,18 @@ public class AiMigrationController {
                 .header("Content-Disposition", "attachment; filename=\"" + artifact.filename() + "\"")
                 .contentType(org.springframework.http.MediaType.parseMediaType(artifact.contentType()))
                 .body(artifact.resource());
+    }
+
+    /** 性能优化 diff 预览（第③步审查）：appliedCommit 相对父提交的改动。归属校验同详情。 */
+    @GetMapping("/api/ai-migrations/optimizations/{optimizeRunId}/optimize-diff")
+    public ApiResponse<AiMigrationOptimizeDiffService.OptimizeDiffView> optimizeDiff(
+            @AuthenticationPrincipal RvPortUserPrincipal principal,
+            @PathVariable UUID optimizeRunId,
+            HttpServletRequest request
+    ) {
+        return ApiResponse.ok(
+                optimizeDiffService.optimizeDiff(optimizeRunId, principal.id(), principal.superAdmin()),
+                TraceIdFilter.currentTraceId(request));
     }
 
     /** 构建验证详情（按 verifyRunId 反查项目归属后走 requireProjectAccess）。 */

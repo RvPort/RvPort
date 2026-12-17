@@ -55,7 +55,8 @@ class AiMigrationVerificationControllerTests {
     final AiMigrationService service = mock(AiMigrationService.class);
     final AiMigrationHistoryService historyService = mock(AiMigrationHistoryService.class);
     final AiMigrationController controller = new AiMigrationController(service, historyService,
-            mock(AiMigrationVerifyFixService.class));
+            mock(AiMigrationVerifyFixService.class),
+            org.mockito.Mockito.mock(cn.rvport.backend.ai.migration.AiMigrationOptimizeDiffService.class));
     final UUID projectId = UUID.randomUUID();
     final UUID migrationRunId = UUID.randomUUID();
     final UUID verifyRunId = UUID.randomUUID();
@@ -123,7 +124,7 @@ class AiMigrationVerificationControllerTests {
     void fixDiffEndpointDelegatesToFixService() {
         // 直接构造的 fixService mock（类字段 mock 的是 Controller 的其余依赖）
         var fixService = mock(AiMigrationVerifyFixService.class);
-        var fixController = new AiMigrationController(service, historyService, fixService);
+        var fixController = new AiMigrationController(service, historyService, fixService, org.mockito.Mockito.mock(cn.rvport.backend.ai.migration.AiMigrationOptimizeDiffService.class));
         when(fixService.fixDiff(verifyRunId, actor, false))
                 .thenReturn(new AiMigrationVerifyFixService.FixDiffView(true, "base", "head", "FAIL: x",
                         List.of("source.c"), "diff --git a/source.c b/source.c"));
@@ -140,7 +141,7 @@ class AiMigrationVerificationControllerTests {
     @Test
     void publishFixEndpointDelegatesToFixServiceAndReturnsPublishResult() throws Exception {
         var fixService = mock(AiMigrationVerifyFixService.class);
-        var fixController = new AiMigrationController(service, historyService, fixService);
+        var fixController = new AiMigrationController(service, historyService, fixService, org.mockito.Mockito.mock(cn.rvport.backend.ai.migration.AiMigrationOptimizeDiffService.class));
         when(fixService.publishFix(verifyRunId, actor, false)).thenReturn(Map.of(
                 "published", Boolean.TRUE, "projectCommit", "c".repeat(40),
                 "sourceRevisionId", UUID.randomUUID().toString()));
@@ -265,7 +266,8 @@ class AiMigrationVerificationControllerTests {
         @Bean
         AiMigrationController aiMigrationController(AiMigrationService aiMigrationService) {
             return new AiMigrationController(aiMigrationService, mock(AiMigrationHistoryService.class),
-                    mock(AiMigrationVerifyFixService.class));
+                    mock(AiMigrationVerifyFixService.class),
+                    org.mockito.Mockito.mock(cn.rvport.backend.ai.migration.AiMigrationOptimizeDiffService.class));
         }
 
         @Bean

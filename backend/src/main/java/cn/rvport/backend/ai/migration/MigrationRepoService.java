@@ -131,6 +131,19 @@ public class MigrationRepoService {
         return git.read(repo, "diff", sinceRef, "HEAD");
     }
 
+    /**
+     * 指定提交相对其父提交的补丁（性能优化 diff 预览：appliedCommit 的改动 = 优化本身）。
+     * 根提交（无父）返回空串。requireCommit 校验入参（40 位哈希）。
+     */
+    String rangePatchFromParent(Path repo, String commit) throws IOException, InterruptedException {
+        cn.rvport.backend.source.baseline.SourceWorkspace.requireCommit(commit);
+        String parent = git.read(repo, "rev-parse", "--verify", commit + "^").trim();
+        if (parent.isBlank() || !parent.matches("[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")) {
+            return "";
+        }
+        return git.read(repo, "diff", parent, commit);
+    }
+
     /** 校验 ref 形态（哈希/分支名白名单，防参数注入）；包内可见供 verify 修复通道入口统一校验。 */
     static void requireSafeRef(String ref) {
         if (ref == null || !ref.matches("[0-9a-fA-F]{6,64}|HEAD|master")) {
