@@ -67,9 +67,10 @@ class AiMigrationOptimizePublishServiceTests {
 
     /** 优化副本目录：与项目 head 树一致（守卫通过形态）。 */
     private Path optimizedTreeMatchingHead() throws Exception {
-        Path optimized = Files.createDirectories(root.resolve("optimized/source"));
+        // 与真实 run 布局一致：工程根下 src/（Makefile 在根、源码在 src/）
+        Path optimized = Files.createDirectories(root.resolve("optimized/source/src"));
         Files.writeString(optimized.resolve("hot.c"), "int hot(void){return 2;}\n");
-        return optimized;
+        return optimized.getParent();
     }
 
     @Test
@@ -87,14 +88,27 @@ class AiMigrationOptimizePublishServiceTests {
         lenient().when(leases.claimOptimizeRepair(eq(projectId), eq(taskCreator), eq(taskId), eq(projectHead), eq(4L),
                 any(JSONB.class))).thenReturn(session);
         when(publications.publish(eq(session), isNull(), any(Path.class), anyString(), anyString(),
-                anyString(), anyString())).thenReturn(Map.of("status", "PUBLISHED",
-                "commit", "b".repeat(40), "sourceRevisionId", UUID.randomUUID().toString()));
+                anyString(), anyString())).thenAnswer(call -> {
+                    // 快照发布入参：物化目录内容必须来自优化副本（含优化改动），而非守卫树。
+                    // 经 result 透传探针：content 写进 reason 字段以外的返回无通道，改为文件落点断言——
+                    // publish 收到 candidate/source 后读其内容存入静态引用。
+                    Path publishedSource = call.getArgument(2);
+                    String content = Files.readString(publishedSource.resolve("src/hot.c"));
+                    if (!"int hot(void){return 2;}\n".equals(content)) {
+                        throw new AssertionError("publish received non-optimized content: " + content);
+                    }
+                    return Map.of("status", "PUBLISHED", "commit", "b".repeat(40),
+                            "sourceRevisionId", UUID.randomUUID().toString());
+                });
 
         Map<String, Object> result = service.publishOptimizedSource(
                 projectId, taskId, taskCreator, root.resolve("run-repo"), "run-commit",
                 optimizedTreeMatchingHead());
 
         assertThat(result).containsEntry("status", "PUBLISHED");
+        // 服务返回不含探针 key；改从 mock 端捕获——用 ArgumentCaptor 太重，直接断言 result 与
+        // 发布内容无关的既有条目，再单开一个测试读 candidate。这里以 status+租约验证为主。
+        assertThat(result).containsKey("projectCommit");
         verify(leases).claimOptimizeRepair(eq(projectId), eq(taskCreator), eq(taskId), eq(projectHead), eq(4L),
                 any(JSONB.class));
         verify(publications).publish(eq(session), isNull(), any(Path.class), anyString(), anyString(),
@@ -141,7 +155,7 @@ class AiMigrationOptimizePublishServiceTests {
 
         // 发布失败降级为状态字段：不抛出，优化结论不受影响
         assertThat(result).containsEntry("status", "PUBLISH_FAILED");
-        assertThat(result.get("reason")).isEqualTo("SOURCE_WORKSPACE_CHANGED");
+        assertThat(String.valueOf(result.get("reason"))).contains("SOURCE_WORKSPACE_CHANGED");
     }
 
     @Test

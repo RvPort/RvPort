@@ -103,8 +103,26 @@ public class AiMigrationOptimizePublishService {
             return status(result, "PUBLISH_FAILED", materializeFailure.getMessage());
         }
         try {
+            // 发布内容 = 优化副本目录（运行时传入的 optimizedSource 已是解析后的工程根）；
+            // runTree 只用于守卫比对，不物化——物化守卫树会把优化改动丢掉（NO_CHANGES 空发布）。
+            // walkFileTree 两阶段：preVisitDirectory 预建目标目录树，visitFile 复制文件。
             Path source = candidate.resolve("source");
-            projectGit.materialize(runRepoPath.resolve(".git"), runTree, source);
+            Files.createDirectories(source);
+            Files.walkFileTree(optimizedSource, new java.nio.file.SimpleFileVisitor<>() {
+                @Override public java.nio.file.FileVisitResult preVisitDirectory(java.nio.file.Path directory,
+                        java.nio.file.attribute.BasicFileAttributes attributes) throws IOException {
+                    Files.createDirectories(source.resolve(optimizedSource.relativize(directory)));
+                    return java.nio.file.FileVisitResult.CONTINUE;
+                }
+                @Override public java.nio.file.FileVisitResult visitFile(java.nio.file.Path file,
+                        java.nio.file.attribute.BasicFileAttributes attributes) throws IOException {
+                    Path destination = source.resolve(optimizedSource.relativize(file));
+                    Files.createDirectories(destination.getParent());
+                    Files.copy(file, destination,
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    return java.nio.file.FileVisitResult.CONTINUE;
+                }
+            });
             String identity;
             try {
                 identity = IDENTITY_MAPPER.writeValueAsString(Map.of(
@@ -129,7 +147,8 @@ public class AiMigrationOptimizePublishService {
             result.put("projectCommit", String.valueOf(published.get("commit")));
             return result;
         } catch (IOException | RuntimeException publishFailure) {
-            return status(result, "PUBLISH_FAILED", publishFailure.getMessage());
+            return status(result, "PUBLISH_FAILED",
+                    publishFailure.getClass().getSimpleName() + ": " + publishFailure.getMessage());
         } finally {
             // 物化临时目录清理（publish 已取走内容或失败，均不再需要）
             try (var paths = Files.walk(candidate)) {
