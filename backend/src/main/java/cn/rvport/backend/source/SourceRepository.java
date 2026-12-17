@@ -19,6 +19,9 @@ import org.springframework.stereotype.Repository;
 public class SourceRepository {
 
     private final DSLContext dsl;
+    private static final org.jooq.Field<org.jooq.JSONB> ORIGIN = DSL.field(
+            "(select payload from source_git_import_manifests where id=source_revisions.git_origin_id and project_id=source_revisions.project_id)",
+            org.jooq.JSONB.class).as("git_origin");
 
     public SourceRepository(DSLContext dsl) {
         this.dsl = dsl;
@@ -32,27 +35,27 @@ public class SourceRepository {
     }
 
     public List<SourceRevisionView> list(UUID projectId, SourceRevisionType revisionType, Boolean active, int page, int pageSize) {
-        return dsl.selectFrom(SOURCE_REVISIONS)
+        return dsl.select(SOURCE_REVISIONS.fields()).select(ORIGIN).from(SOURCE_REVISIONS)
                 .where(filter(projectId, revisionType, active))
                 .orderBy(SOURCE_REVISIONS.CREATED_AT.desc(), SOURCE_REVISIONS.ID.desc())
                 .limit(pageSize)
                 .offset((page - 1) * pageSize)
-                .fetch(SourceRevisionView::from);
+                .fetch(SourceRepository::view);
     }
 
     public Optional<SourceRevisionView> findById(UUID sourceRevisionId) {
-        return dsl.selectFrom(SOURCE_REVISIONS)
+        return dsl.select(SOURCE_REVISIONS.fields()).select(ORIGIN).from(SOURCE_REVISIONS)
                 .where(SOURCE_REVISIONS.ID.eq(sourceRevisionId))
                 .fetchOptional()
-                .map(SourceRevisionView::from);
+                .map(SourceRepository::view);
     }
 
     public Optional<SourceRevisionView> findActive(UUID projectId) {
-        return dsl.selectFrom(SOURCE_REVISIONS)
+        return dsl.select(SOURCE_REVISIONS.fields()).select(ORIGIN).from(SOURCE_REVISIONS)
                 .where(SOURCE_REVISIONS.PROJECT_ID.eq(projectId)
                         .and(SOURCE_REVISIONS.IS_ACTIVE.isTrue()))
                 .fetchOptional()
-                .map(SourceRevisionView::from);
+                .map(SourceRepository::view);
     }
 
     public Optional<SourceRevisionView> findPrevious(UUID projectId, UUID currentSourceRevisionId, OffsetDateTime currentCreatedAt) {
@@ -61,12 +64,12 @@ public class SourceRepository {
         if (currentCreatedAt != null) {
             condition = condition.and(SOURCE_REVISIONS.CREATED_AT.le(currentCreatedAt));
         }
-        return dsl.selectFrom(SOURCE_REVISIONS)
+        return dsl.select(SOURCE_REVISIONS.fields()).select(ORIGIN).from(SOURCE_REVISIONS)
                 .where(condition)
                 .orderBy(SOURCE_REVISIONS.CREATED_AT.desc(), SOURCE_REVISIONS.ID.desc())
                 .limit(1)
                 .fetchOptional()
-                .map(SourceRevisionView::from);
+                .map(SourceRepository::view);
     }
 
     public SourceRevisionView createArchive(
@@ -145,7 +148,8 @@ public class SourceRepository {
                 .set(SOURCE_REVISIONS.GIT_COMMIT,commit).set(SOURCE_REVISIONS.ARCHIVE_PATH,origin.archivePath())
                 .set(SOURCE_REVISIONS.WORKING_COPY_PATH,workingCopyPath).set(SOURCE_REVISIONS.VERSION_NOTE,note)
                 .set(SOURCE_REVISIONS.IS_ACTIVE,active).set(SOURCE_REVISIONS.CREATED_BY,actor).returning().fetchOne();
-        return SourceRevisionView.from(record);
+        new cn.rvport.backend.source.submodule.GitOriginRepository(dsl).attach(origin.projectId(), id, origin.gitOrigin());
+        return SourceRevisionView.from(record).withGitOrigin(origin.gitOrigin());
     }
 
     public SourceRevisionView activate(UUID projectId, UUID sourceRevisionId) {
@@ -209,6 +213,12 @@ public class SourceRepository {
             condition = condition.and(SOURCE_REVISIONS.IS_ACTIVE.eq(active));
         }
         return condition;
+    }
+
+    private static SourceRevisionView view(org.jooq.Record record) {
+        var value = SourceRevisionView.from(record.into(SOURCE_REVISIONS));
+        return value.withGitOrigin(cn.rvport.backend.source.submodule.GitOriginRepository.decode(
+                record.get("git_origin", org.jooq.JSONB.class)));
     }
 
 

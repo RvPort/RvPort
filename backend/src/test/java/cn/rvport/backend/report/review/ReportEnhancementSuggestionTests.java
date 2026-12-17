@@ -92,4 +92,3 @@ class ReportEnhancementSuggestionTests {
         assertThat(s.adjustment().suggestion()).isNull();
     }
 }
-

@@ -64,16 +64,22 @@ public class SourcePublicationService {
         if(operation.state()==SourcePublicationRepository.State.REGISTERED || operation.state()==SourcePublicationRepository.State.RECOVERY_REQUIRED)
             return finish(operation,context);
         if(operation.state()!=SourcePublicationRepository.State.PREPARING) throw SourceWorkspace.conflict("SOURCE_REPAIR_LEASE_LOST");
+        Path unpublishedSnapshot=null;
         try {
             if(context!=null)context.throwIfCancellationRequested();
             var workspace=workspace(expected.projectId());
             Path repository=Path.of(workspace.repositoryPath());
             if(imported!=null && (!imported.projectId().equals(expected.projectId()) || expected.kind()!=SourceRepairSession.Kind.IMPORT))
                 throw SourceWorkspace.conflict("SOURCE_INPUT_SUPERSEDED");
-            var prepared=imported!=null && imported.revisionType()==cn.rvport.backend.source.SourceRevisionType.GIT
+            var prepared=imported!=null && imported.gitOrigin()!=null
+                    ?git.importExpanded(repository,validatedSource,imported.gitCommit(),expected.expectedHead(),imported.gitOrigin(),
+                            sources.findById(workspace.headRevisionId()).orElseThrow(),
+                            workspaces.commit(workspace.projectId(),expected.expectedHead()).map(c -> "IMPORT".equals(c.origin())).orElse(false))
+                    :imported!=null && imported.revisionType()==cn.rvport.backend.source.SourceRevisionType.GIT
                     ?git.importCommit(repository,validatedSource,imported.gitCommit(),expected.expectedHead())
                     :git.prepare(repository,validatedSource,expected.expectedHead(),summary);
             UUID revision=UUID.randomUUID();Path fixed=repository.getParent().resolve("revisions").resolve(revision.toString());
+            unpublishedSnapshot=fixed;
             if(prepared.changed()) { Files.createDirectories(fixed.getParent());git.materialize(repository,prepared.commit(),fixed); }
             var preparedPayload=json(Map.of("commit",prepared.commit(),"tree",prepared.tree(),"changed",prepared.changed(),
                     "revisionId",revision,"snapshotPath",fixed.toString()));
@@ -85,7 +91,9 @@ public class SourcePublicationService {
                 if(prepared.changed()) {
                     var origin=imported==null?sources.findById(current.headRevisionId()).orElseThrow(()->SourceWorkspace.conflict("SOURCE_INPUT_SUPERSEDED")):imported;
                     if(!origin.projectId().equals(expected.projectId()))throw SourceWorkspace.conflict("SOURCE_INPUT_SUPERSEDED");
-                    sources.createManaged(revision,origin,prepared.commit(),fixed.toString(),summary,false,session.actorId());
+                    var persistedOrigin=imported!=null && origin.gitOrigin()!=null
+                            ?origin.withGitOrigin(origin.gitOrigin().published(prepared.commit(),prepared.tree())):origin;
+                    sources.createManaged(revision,persistedOrigin,prepared.commit(),fixed.toString(),summary,false,session.actorId());
                     workspaces.recordCommit(current.projectId(),prepared.commit(),session.expectedHead(),prepared.tree(),revision,
                             session.kind().name(),session.actorId(),session.taskId(),summary,summaryEn);
                     if(!workspaces.advanceHead(current,prepared.commit(),revision,session.leaseGeneration())) throw SourceWorkspace.conflict("SOURCE_WORKSPACE_CHANGED");
@@ -108,6 +116,10 @@ public class SourcePublicationService {
             return registered.state()==SourcePublicationRepository.State.COMPLETED?response(registered):finish(registered,context);
         } catch(IOException|RuntimeException failure) {
             try { abortUnregistered(operation,expected,context); } catch(RuntimeException recovery) { failure.addSuppressed(recovery); }
+            try {
+                if(operations.find(operation.projectId(),operation.id()).map(o -> o.state()==SourcePublicationRepository.State.ABORTED).orElse(false))
+                    cn.rvport.backend.source.submodule.ImportFiles.discard(unpublishedSnapshot);
+            } catch(RuntimeException unavailable) { /* 无法证明未发布时保留给恢复器，不删除已登记快照。 */ }
             throw failure;
         }
     }

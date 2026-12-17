@@ -13,6 +13,8 @@ public class TaskRetryPolicy {
             "REPORT_AI_REVIEW_INCOMPLETE", "REPORT_AI_EVIDENCE_INVALID", "REPORT_AI_READER_UNAVAILABLE",
             "REPORT_AI_SANDBOX_UNAVAILABLE", "REPORT_SOURCE_PATH_UNSAFE", "SOURCE_CONTENT_CHANGED",
             "SOURCE_INPUT_SUPERSEDED",
+            "SOURCE_IMPORT_DIVERGED", "SOURCE_SUBMODULE_CONFIG_INVALID", "SOURCE_SUBMODULE_INPUT_REJECTED",
+            "SOURCE_SUBMODULE_COMMIT_UNAVAILABLE", "SOURCE_SUBMODULE_AUTH_REQUIRED", "SOURCE_SUBMODULE_LIMIT_EXCEEDED",
             "SOURCE_BASELINE_PENDING",
             "SOURCE_VALIDATION_BASELINE_REQUIRED",
             "SOURCE_VALIDATION_SOURCE_MISMATCH", "SOURCE_VALIDATION_SUPERSEDED",
@@ -54,6 +56,7 @@ public class TaskRetryPolicy {
         return errorCode == null || !NON_RETRYABLE_CODES.contains(errorCode);
     }
     public boolean shouldRetry(String errorCode, Throwable failure) {
+        if (failure instanceof cn.rvport.backend.source.submodule.SubmoduleFailure submodule) return shouldRetry(errorCode) && submodule.retryable();
         var execution=reportFailure(failure);
         return shouldRetry(errorCode) && (execution==null || execution.retryable() && execution.budgetAvailable());
     }
