@@ -8,6 +8,8 @@ import OptimizationPanel from '../../MigrationRun/components/OptimizationPanel'
 import VerificationPanel from '../../MigrationRun/components/VerificationPanel'
 import AiMigration from '../AiMigration'
 
+import FileReview from '../../MigrationRun/components/FileReview'
+void FileReview
 import styles from './aiFlow.module.scss'
 
 interface AiMigrationFlowProps {

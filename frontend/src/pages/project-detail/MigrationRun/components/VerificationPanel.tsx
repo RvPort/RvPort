@@ -24,6 +24,13 @@ import { projectQueryKeys as keys } from '../../queryKeys'
 import { TaskLogPanel } from '../../StageDrawer/components/TaskLogPanel'
 import ChangeCard from './ChangeCard'
 import VerifyReview from './VerifyReview'
+import FileReview from './FileReview'
+import FileTree from './FileTree'
+// 静态引用 FileReview/FileTree：其 CSS Module（index.module.scss 的产物）被归到 FileReview chunk，
+// 面板自身在未进入审查模式时不加载该 chunk 会裸样式。静态 import 让 CSS 随面板 chunk 一起加载。
+void FileReview
+void FileTree
+
 import { summarizeMigrationPatch, parseMigrationPatch } from '../patch'
 import { findActiveVerification } from '../runs'
 
