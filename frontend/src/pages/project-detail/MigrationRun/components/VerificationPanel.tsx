@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button } from 'antd'
 import { isAxiosError } from 'axios'
@@ -21,7 +22,9 @@ import { formatDateTime } from '@/utils/display'
 
 import { projectQueryKeys as keys } from '../../queryKeys'
 import { TaskLogPanel } from '../../StageDrawer/components/TaskLogPanel'
+import ChangeCard from './ChangeCard'
 import VerifyReview from './VerifyReview'
+import { summarizeMigrationPatch, parseMigrationPatch } from '../patch'
 import { findActiveVerification } from '../runs'
 
 import styles from '../index.module.scss'
@@ -53,12 +56,19 @@ function artifactLabel(artifactType: string) {
  * 自动发布状态提示（修订 2）：验证修复收尾自动发布进项目源码管理。
  * PUBLISHED → 已发布待基线确认；NO_FIX 不渲染；其余降级状态给自然语言原因。
  */
-export function PublishNotice({ publication }: { publication: AiMigrationSourcePublication }) {
+export function PublishNotice({ publication, projectId }: {
+  publication: AiMigrationSourcePublication
+  projectId?: string
+}) {
   if (publication.status === 'PUBLISHED') {
     return (
       <p className={styles.verifyStats} data-status="success">
-        验证修复已自动发布到项目源码（{publication.projectCommit?.slice(0, 8) ?? ''}
-        ），请在源码管理确认基线后生效。
+        已生成新的源码提交（{publication.projectCommit?.slice(0, 8) ?? ''}），
+        需确认新的分析基线。{projectId ? (
+          <Link to={`/projects/${projectId}/workflow/assets`}>前往源码管理</Link>
+        ) : (
+          '请在源码管理确认基线后生效。'
+        )}
       </p>
     )
   }
@@ -104,7 +114,7 @@ function VerifySummary({ verification }: { verification: AiMigrationVerification
         </p>
       ) : null}
       {!ended && summary?.sourcePublication ? (
-        <PublishNotice publication={summary.sourcePublication} />
+        <PublishNotice publication={summary.sourcePublication} projectId={verification.projectId} />
       ) : null}
       {ended && summary?.failureReason ? (
         <p className={styles.verifyFailure} role="alert">
@@ -338,16 +348,27 @@ export default function VerificationPanel({
         <>
           <VerifySummary verification={latest} />
           {showFix && fixDiff ? (
-            <VerifyFix
-              projectId={projectId}
-              verification={latest}
-              fixDiff={fixDiff}
-              onPublished={() => {
-                void client.invalidateQueries({
-                  queryKey: keys.aiMigrationVerifications(projectId, run.id)
-                })
-              }}
-            />
+            <>
+              <ChangeCard
+                patch={summarizeMigrationPatch(
+                  parseMigrationPatch(fixDiff.patch ?? ''),
+                  false
+                )}
+                conclusionCount={fixDiff.files?.length ?? 0}
+                canReview
+                onReview={() => setView('review')}
+              />
+              <VerifyFix
+                projectId={projectId}
+                verification={latest}
+                fixDiff={fixDiff}
+                onPublished={() => {
+                  void client.invalidateQueries({
+                    queryKey: keys.aiMigrationVerifications(projectId, run.id)
+                  })
+                }}
+              />
+            </>
           ) : null}
         </>
       ) : (
