@@ -154,10 +154,13 @@ function OptimizeSummary({ optimization }: { optimization: AiMigrationOptimizati
 
 export default function OptimizationPanel({
   projectId,
-  migrationRun: run
+  migrationRun: run,
+  onOpenEditor
 }: {
   projectId: string
   migrationRun: AiMigrationRun
+  /** 打开人工编辑器（导航到 run 详情页 ?view=editor）；未传则不显示编辑入口 */
+  onOpenEditor?: () => void
 }) {
   const client = useQueryClient()
   const optimizationsQuery = useQuery({
@@ -225,6 +228,11 @@ export default function OptimizationPanel({
               {latest?.summary?.appliedCommit ? (
                 <Button size="small" type="text" onClick={() => setView('review')}>
                   查看审查
+                </Button>
+              ) : null}
+              {onOpenEditor ? (
+                <Button size="small" type="text" onClick={onOpenEditor}>
+                  编辑修复结果
                 </Button>
               ) : null}
               <Button

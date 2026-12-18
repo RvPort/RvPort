@@ -226,10 +226,13 @@ function VerifyFix({ fixDiff }: { fixDiff: AiMigrationFixDiff }) {
 
 export default function VerificationPanel({
   projectId,
-  migrationRun: run
+  migrationRun: run,
+  onOpenEditor
 }: {
   projectId: string
   migrationRun: AiMigrationRun
+  /** 打开人工编辑器（导航到 run 详情页 ?view=editor）；未传则不显示编辑入口 */
+  onOpenEditor?: () => void
 }) {
   const client = useQueryClient()
   const verificationsQuery = useQuery({
@@ -292,6 +295,11 @@ export default function VerificationPanel({
               {showFix ? (
                 <Button size="small" type="text" onClick={() => setView(view === 'review' ? 'summary' : 'review')}>
                   {view === 'review' ? '退出审查' : '查看审查'}
+                </Button>
+              ) : null}
+              {onOpenEditor ? (
+                <Button size="small" type="text" onClick={onOpenEditor}>
+                  编辑修复结果
                 </Button>
               ) : null}
               <Button

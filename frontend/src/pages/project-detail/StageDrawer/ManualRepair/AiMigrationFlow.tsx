@@ -4,11 +4,10 @@ import { Steps } from 'antd'
 import type { ProjectWorkflowStageStatus } from '@/types/project'
 import type { AiMigrationRun } from '@/types/project/ai-migration'
 
+import FileReview from '../../MigrationRun/components/FileReview'
 import OptimizationPanel from '../../MigrationRun/components/OptimizationPanel'
 import VerificationPanel from '../../MigrationRun/components/VerificationPanel'
 import AiMigration from '../AiMigration'
-
-import FileReview from '../../MigrationRun/components/FileReview'
 void FileReview
 import styles from './aiFlow.module.scss'
 
@@ -101,7 +100,11 @@ export default function AiMigrationFlow({
         ) : null}
         {current === 1 && !showHistory ? (
           succeededRun ? (
-            <VerificationPanel projectId={projectId} migrationRun={succeededRun} />
+            <VerificationPanel
+              projectId={projectId}
+              migrationRun={succeededRun}
+              onOpenEditor={() => onOpenRun(succeededRun.id, false)}
+            />
           ) : (
             <p className={styles.emptyHint} role="status">
               请先完成第①步 AI 迁移，迁移成功后即可发起 AI 构建验证。
@@ -110,7 +113,11 @@ export default function AiMigrationFlow({
         ) : null}
         {current === 2 && !showHistory ? (
           succeededRun ? (
-            <OptimizationPanel projectId={projectId} migrationRun={succeededRun} />
+            <OptimizationPanel
+              projectId={projectId}
+              migrationRun={succeededRun}
+              onOpenEditor={() => onOpenRun(succeededRun.id, false)}
+            />
           ) : (
             <p className={styles.emptyHint} role="status">
               请先完成第①②步（AI 迁移与构建验证成功）后发起性能优化。
