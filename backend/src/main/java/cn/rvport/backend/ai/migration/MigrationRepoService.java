@@ -102,6 +102,35 @@ public class MigrationRepoService {
         return (hash == null || hash.isBlank()) ? null : hash.trim();
     }
 
+    /**
+     * run 仓库是否存在 source 子树与给定树 SHA 相等的提交（编辑器发布快进判定，修订 4）。
+     * 三步流程（迁移→验证→优化）推进仓库后，项目 head 对应的是最近一次发布提交（如 optimize-apply）
+     * 的 source 树而非 aiCommit 子树——以"项目 head 树能在 run 仓库中找到同树提交"作为快进合法判据，
+     * 语义为"项目 head 来自本 run 的发布"。提交个位数个，遍历成本可忽略。
+     */
+    boolean hasCommitWithSourceTree(Path repo, String treeSha) throws IOException, InterruptedException {
+        String hashes = git.read(repo, "log", "--all", "--format=%H");
+        if (hashes == null || hashes.isBlank()) {
+            return false;
+        }
+        for (String hash : hashes.split("\n")) {
+            String candidate = hash.trim();
+            if (candidate.isEmpty()) {
+                continue;
+            }
+            String sourceTree;
+            try {
+                sourceTree = git.read(repo, "rev-parse", candidate + ":source").trim();
+            } catch (RuntimeException noSourcePath) {
+                continue;
+            }
+            if (sourceTree.equals(treeSha)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** git show ref:path —— 读取指定版本的文件文本；路径非法或文件不存在返回 null。 */
     String showFile(Path repo, String ref, String path) throws IOException, InterruptedException {
         requireSafePath(path);

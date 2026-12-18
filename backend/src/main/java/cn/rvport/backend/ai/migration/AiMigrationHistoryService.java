@@ -420,16 +420,14 @@ public class AiMigrationHistoryService {
         String commit = repo.commit(repoPath, "manual", "end", "rvport-agent", "editor-save", false);
         String runHead = repo.headHashOrThrow(repoPath);
         if (workspace != null && projectGit != null && leases != null && publications != null) {
-            // 快进校验（spec §4.1，对齐 AI 链语义）：分叉判定看【运行仓库 base 树】是否等于项目 head 树——
-            // base 树即 AI 提交时的工作区状态；编辑内容（runHead 树）与项目 head 不同是发布的正常前提。
-            // 实现：比较 aiCommit 的 source 子树 SHA vs 项目 head 树 SHA（跨仓库同内容同 SHA，直接字符串比较）。
-            String aiCommit = repo.aiCommitHash(repoPath);
-            String runBaseTree = repo.gitRead(repoPath, "rev-parse",
-                    (aiCommit != null ? aiCommit : "HEAD") + ":source").trim();
+            // 快进校验（spec §4.1，修订 4）：项目 head 来自本 run 的发布 → 编辑是合法快进。
+            // 判据：项目 head 树能在 run 仓库中找到同 source 树的提交（迁移完成 / 验证修复 /
+            // 优化落盘 / 历次编辑保存均可充当基准）。旧判定用 aiCommit 子树——三步流程推进仓库后
+            // 项目 head 已是优化提交树，恒不等 → 编辑保存被误判分叉永不发布（实测项目 b5cbbf2d）。
             String projectHeadTree = projectGit.tree(
                     java.nio.file.Path.of(workspace.repositoryPath()), workspace.headCommit());
-            if (!runBaseTree.equals(projectHeadTree)) {
-                // 分叉：项目 head 已被推进（spec §2 仅快进）。运行仓库提交保留，runHead 供前端续传。
+            if (!repo.hasCommitWithSourceTree(repoPath, projectHeadTree)) {
+                // 真分叉：项目 head 与运行仓库完全无关（外部推进）。运行仓库提交保留，runHead 供前端续传。
                 return new java.util.LinkedHashMap<String, Object>(Map.of(
                         "baseCommit", head, "commit", commit,
                         "published", "false", "runHead", runHead));

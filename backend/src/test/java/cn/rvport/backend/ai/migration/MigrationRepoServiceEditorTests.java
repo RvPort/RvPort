@@ -5,6 +5,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.List;
 import java.nio.file.Path;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -146,4 +148,43 @@ class MigrationRepoServiceEditorTests {
         }
     }
 
+
+    @Test
+    void hasCommitWithSourceTreeMatchesAndMissesCorrectly() throws Exception {
+        // 编辑器发布快进判据：命中（提交 source 子树 == 给定树）/未命中（树不存在于任何提交）
+        String head = repo.headHashOrThrow(repoPath);
+        String headTree = repo.gitRead(repoPath, "rev-parse", head + ":source").trim();
+        assertThat(repo.hasCommitWithSourceTree(repoPath, headTree)).isTrue();
+        assertThat(repo.hasCommitWithSourceTree(repoPath, "f".repeat(40))).isFalse();
+    }
+
+    @Test
+    void hasCommitWithSourceTreeSkipsCommitsWithoutSourceDir() throws Exception {
+        // 提交无 source 路径（根级文件提交）→ continue 跳过，不误报
+        Files.writeString(repoPath.resolve("root-only.txt"), "no source dir");
+        gitRaw(repoPath, "add", "-A");
+        gitRaw(repoPath, "commit", "-q", "-m", "root only");
+        String rootTree = repo.gitRead(repoPath, "rev-parse", "HEAD^{tree}").trim();
+        // 树 SHA 是根树不是 source 子树——查不到任何 source 子树等于它的提交 → false 且不抛
+        assertThat(repo.hasCommitWithSourceTree(repoPath, rootTree)).isFalse();
+    }
+
+    @Test
+    void hasCommitWithSourceTreeFalseWhenLogEmpty() throws Exception {
+        // unborn 仓库（无提交）：log 输出空 → false
+        Path fresh = tempDir.resolve("fresh");
+        repo.initialize(fresh);
+        assertThat(repo.hasCommitWithSourceTree(fresh, "f".repeat(40))).isFalse();
+    }
+
+    /** 裸 git 命令（临时提交身份）。 */
+    private void gitRaw(Path repo, String... args) throws Exception {
+        List<String> command = new ArrayList<>(List.of("git", "-c", "user.name=t", "-c", "user.email=t@t"));
+        command.addAll(List.of(args));
+        Process process = new ProcessBuilder(command).directory(repo.toFile())
+                .redirectErrorStream(true).start();
+        if (process.waitFor() != 0) {
+            throw new IllegalStateException("git " + String.join(" ", args) + " failed");
+        }
+    }
 }

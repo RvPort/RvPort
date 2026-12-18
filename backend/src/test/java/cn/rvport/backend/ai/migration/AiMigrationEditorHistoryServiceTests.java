@@ -257,6 +257,54 @@ class AiMigrationEditorHistoryServiceTests {
     }
 
     @Test
+    void saveEditsPublishesWhenProjectHeadMatchesLaterRunCommitTree() throws Exception {
+        // 三步走完形态（verifyEndHead 同族 bug 回归）：项目 head 树不等于 aiCommit 子树（迁移完成树），
+        // 但等于 run 仓库中某次后续提交（如 optimize-apply / editor-save 链上的提交）的 source 子树
+        // ——说明项目 head 来自本 run 的发布 → 编辑是合法快进，应发布而非误判分叉。
+        // 构造：迁移完成后追加一次 optimize-apply 提交（b.c 内容改），项目 head 树动态桩返回该提交子树。
+        Files.writeString(repoPath.resolve("source/b.c"), "optimized b\n");
+        repo.commit(repoPath, "ai", "end", "rvport-optimize", "optimize-apply", false);
+        String optimizeCommit = repo.headHashOrThrow(repoPath);
+        String optimizeTree = repo.gitRead(repoPath, "rev-parse", optimizeCommit + ":source").trim();
+        // 项目 head 树 = 优化提交树（真实发布语义：项目内容 == 上一次发布的 run 提交内容）
+        when(projectGit.tree(any(), any())).thenReturn(optimizeTree);
+
+        var session = new cn.rvport.backend.source.baseline.SourceRepairSession(
+                UUID.randomUUID(), project, actor, null, null,
+                cn.rvport.backend.source.baseline.SourceRepairSession.Kind.MANUAL_REPAIR,
+                optimizeTree, 3, 2,
+                cn.rvport.backend.source.baseline.SourceRepairSession.Status.ACTIVE,
+                java.time.OffsetDateTime.now().plusMinutes(15),
+                tempDir.resolve("candidate-3step").toString());
+        when(leases.claimManual(any(), any(), any(), org.mockito.ArgumentMatchers.anyLong(), any()))
+                .thenReturn(session);
+        when(publications.publish(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(Map.of("status", "PUBLISHED", "commit", "q".repeat(40),
+                        "sourceRevisionId", UUID.randomUUID().toString()));
+
+        var result = service.saveEdits(runId, actor, false, optimizeCommit,
+                List.of(Map.of("path", "source/a.c", "content", "edited after optimize\n")));
+
+        assertThat(result.get("published")).isEqualTo("true");
+        assertThat(result.get("projectCommit")).isEqualTo("q".repeat(40));
+    }
+
+    @Test
+    void saveEditsRejectsWhenProjectHeadTreeMatchesNoRunCommit() throws Exception {
+        // 真分叉：项目 head 树在 run 仓库任何提交中都找不到（外部推进）→ 不发布
+        when(projectGit.tree(any(), any())).thenReturn("t-foreign-tree");
+        // 打一个真实提交让 reflog 有内容（判定遍历走真 git）
+        service.saveEdits(runId, actor, false, aiCommit,
+                List.of(Map.of("path", "source/a.c", "content", "will not publish\n")));
+        // 上面那次因分叉保留 commit；再次编辑仍分叉
+        var result = service.saveEdits(runId, actor, false, repo.headHashOrThrow(repoPath),
+                List.of(Map.of("path", "source/a.c", "content", "second try\n")));
+
+        assertThat(result.get("published")).isEqualTo("false");
+        assertThat(result.get("runHead")).isNotNull();
+    }
+
+    @Test
     void saveEditsNoChangesStillSucceedsAndReportsPublished() throws Exception {
         // publish 返回 NO_CHANGES：请求成功、published=true，无 projectCommit 推进断言
         when(leases.claimManual(any(), any(), any(), org.mockito.ArgumentMatchers.anyLong(), any())).thenReturn(

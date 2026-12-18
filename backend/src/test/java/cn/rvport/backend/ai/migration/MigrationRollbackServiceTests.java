@@ -269,4 +269,13 @@ class MigrationRollbackServiceTests {
         when(operations.find(runId,actor,"race")).thenReturn(Optional.empty(),Optional.of(conflicting));
         assertThatThrownBy(()->service.rollback(run,path,request("hard"),actor,"race")).extracting("code").isEqualTo("SOURCE_IDEMPOTENCY_CONFLICT");
     }
+
+    @Test void rollbackStatusesWithoutProjectionSkipsAllEntries()throws Exception {
+        // run.summary 无 projectedItemIds → projected 集合空 → 全部条目 matchId=null 跳过
+        String marker=repo.commitAgentFinish(path);
+        var scoped=new AiMigrationRunView(runId,project,task,null,revision,"SUCCEEDED",Map.of(),1,1,0,0,null,null,null,null,null);
+        List<MigrationStatusWriter.StatusEntry> result=org.springframework.test.util.ReflectionTestUtils
+                .invokeMethod(service,"rollbackStatuses",scoped,path,base,marker);
+        assertThat(result).isEmpty();
+    }
 }

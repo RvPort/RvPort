@@ -513,4 +513,28 @@ class AiMigrationVerifyResultValidatorTests {
         assertThat(byToolName.failureReason()).isEqualTo("AI_MIGRATION_VERIFY_INTERRUPTED");
         assertThat(byAssistant.failureReason()).isEqualTo("AI_MIGRATION_VERIFY_INTERRUPTED");
     }
+
+    @Test
+    void truncatedPiStreamScannerCoversNullPrefixAndMarkerFallback() {
+        // 私有扫描器分支直测：null 行、非 {"type": 前缀、完整 JSON 无 pi 键、半截 JSON 键扫描
+        Boolean nullLine = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                validator, "isTruncatedPiStream", (String) null);
+        Boolean nonJsonPrefix = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                validator, "isTruncatedPiStream", "DONE");
+        Boolean completeNoKey = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                validator, "isTruncatedPiStream", "{\"type\":\"unknown\"}");
+        Boolean completeWithToolName = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                validator, "isTruncatedPiStream", "{\"type\":\"tool_execution_end\",\"toolName\":\"read\"}");
+        Boolean truncatedWithToolName = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                validator, "isTruncatedPiStream", "{\"type\":\"tool_execution_end\",\"toolName\":\"rea");
+        Boolean truncatedNoKey = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                validator, "isTruncatedPiStream", "{\"type\":\"half\"");
+
+        assertThat(nullLine).isFalse();
+        assertThat(nonJsonPrefix).isFalse();
+        assertThat(completeNoKey).isFalse();
+        assertThat(completeWithToolName).isTrue();
+        assertThat(truncatedWithToolName).isTrue();
+        assertThat(truncatedNoKey).isFalse();
+    }
 }

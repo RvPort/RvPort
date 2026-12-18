@@ -270,4 +270,97 @@ class AiMigrationOptimizeRepositoryTests {
         }
     }
 
+
+    @Test
+    void findRunToleratesMalformedSummaryJson() throws Exception {
+        // fromJsonb 容错分支：summary 非法 JSON → 空 Map，不抛错
+        try (JooqMockDatabase database = new JooqMockDatabase()) {
+            var table = cn.rvport.backend.jooq.tables.AiMigrationOptimizeRuns.AI_MIGRATION_OPTIMIZE_RUNS;
+            var fields = table.fields();
+            var byName = new java.util.HashMap<org.jooq.Field<?>, Object>();
+            byName.put(table.ID, UUID.randomUUID());
+            byName.put(table.PROJECT_ID, UUID.randomUUID());
+            byName.put(table.TASK_ID, UUID.randomUUID());
+            byName.put(table.MIGRATION_RUN_ID, UUID.randomUUID());
+            byName.put(table.VERIFY_RUN_ID, UUID.randomUUID());
+            byName.put(table.STATUS, "SUCCEEDED");
+            byName.put(table.SUMMARY, JSONB.valueOf("{not-valid-json"));
+            byName.put(table.CREATED_AT, OffsetDateTime.now());
+            byName.put(table.STARTED_AT, OffsetDateTime.now());
+            byName.put(table.FINISHED_AT, OffsetDateTime.now());
+            Object[] values = new Object[fields.length];
+            for (int i = 0; i < fields.length; i++) {
+                values[i] = byName.get(fields[i]);
+            }
+            database.enqueueRecord(database.result(fields, values).get(0));
+
+            var view = repository(database).findRun((UUID) values[0]);
+
+            assertThat(view).isPresent();
+            assertThat(view.get().summary()).isEmpty();
+            database.verifyComplete();
+        }
+    }
+
+    @Test
+    void findRunToleratesBlankSummary() throws Exception {
+        // fromJsonb 空白分支：summary 为空串/空白 → 空 Map
+        try (JooqMockDatabase database = new JooqMockDatabase()) {
+            var table = cn.rvport.backend.jooq.tables.AiMigrationOptimizeRuns.AI_MIGRATION_OPTIMIZE_RUNS;
+            var fields = table.fields();
+            var byName = new java.util.HashMap<org.jooq.Field<?>, Object>();
+            byName.put(table.ID, UUID.randomUUID());
+            byName.put(table.PROJECT_ID, UUID.randomUUID());
+            byName.put(table.TASK_ID, UUID.randomUUID());
+            byName.put(table.MIGRATION_RUN_ID, UUID.randomUUID());
+            byName.put(table.VERIFY_RUN_ID, UUID.randomUUID());
+            byName.put(table.STATUS, "PENDING");
+            byName.put(table.SUMMARY, JSONB.valueOf("   "));
+            byName.put(table.CREATED_AT, OffsetDateTime.now());
+            byName.put(table.STARTED_AT, OffsetDateTime.now());
+            byName.put(table.FINISHED_AT, OffsetDateTime.now());
+            Object[] values = new Object[fields.length];
+            for (int i = 0; i < fields.length; i++) {
+                values[i] = byName.get(fields[i]);
+            }
+            database.enqueueRecord(database.result(fields, values).get(0));
+
+            var view = repository(database).findRun((UUID) values[0]);
+
+            assertThat(view).isPresent();
+            assertThat(view.get().summary()).isEmpty();
+            database.verifyComplete();
+        }
+    }
+
+    @Test
+    void findRunToleratesNullSummary() throws Exception {
+        // fromJsonb null 分支：summary JSONB 引用为 null → 空 Map
+        try (JooqMockDatabase database = new JooqMockDatabase()) {
+            var table = cn.rvport.backend.jooq.tables.AiMigrationOptimizeRuns.AI_MIGRATION_OPTIMIZE_RUNS;
+            var fields = table.fields();
+            var byName = new java.util.HashMap<org.jooq.Field<?>, Object>();
+            byName.put(table.ID, UUID.randomUUID());
+            byName.put(table.PROJECT_ID, UUID.randomUUID());
+            byName.put(table.TASK_ID, UUID.randomUUID());
+            byName.put(table.MIGRATION_RUN_ID, UUID.randomUUID());
+            byName.put(table.VERIFY_RUN_ID, UUID.randomUUID());
+            byName.put(table.STATUS, "PENDING");
+            byName.put(table.SUMMARY, null);
+            byName.put(table.CREATED_AT, OffsetDateTime.now());
+            byName.put(table.STARTED_AT, OffsetDateTime.now());
+            byName.put(table.FINISHED_AT, OffsetDateTime.now());
+            Object[] values = new Object[fields.length];
+            for (int i = 0; i < fields.length; i++) {
+                values[i] = byName.get(fields[i]);
+            }
+            database.enqueueRecord(database.result(fields, values).get(0));
+
+            var view = repository(database).findRun((UUID) values[0]);
+
+            assertThat(view).isPresent();
+            assertThat(view.get().summary()).isEmpty();
+            database.verifyComplete();
+        }
+    }
 }
