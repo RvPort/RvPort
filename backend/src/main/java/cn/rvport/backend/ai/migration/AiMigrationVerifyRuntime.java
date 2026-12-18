@@ -143,10 +143,16 @@ public class AiMigrationVerifyRuntime {
                 // 统一失败链（run 尚未 finish，不会产生无产物的成功态）。
                 AiMigrationVerifyArtifacts.StoredResult stored = storeArtifacts(run, attemptStartStatus,
                         workspace, context);
+                // 区间固化（修订 3）：finish 前记录当时的仓库 HEAD——修复通道（autoPublishFix 与
+                // fix-diff 预览）据此取 verifiedHead..verifyEndHead 固定区间，后续阶段（优化）推进
+                // 仓库不再让第②步误显示他人改动。pi 容器结束后仓库静止，此处读取即验证结束态。
+                // git 读失败为 null → summary 不写该键，修复通道回退现行为（与发起时 verifiedHead 同口径）。
+                String verifyEndHead = workspaceGateway.headHash(input.migrationRunId());
                 // 自动发布（修订 2）：验证成功且有 REFLOW 修复时走 VERIFY_REPAIR 通道把修复回灌
                 // 项目工作区；服务内部失败降级为状态字段，不推翻验证结论。
                 Map<String, Object> sourcePublication = fixService.autoPublishFix(run.id());
-                Map<String, Object> successSummary = summaryOf(verdict, stored.reportSkipped(), input.verifiedHead());
+                Map<String, Object> successSummary = summaryOf(verdict, stored.reportSkipped(),
+                        input.verifiedHead(), verifyEndHead);
                 successSummary.put("sourcePublication", sourcePublication);
                 context.publish(() -> {
                     verifyRepository.finish(run.id(), "SUCCEEDED", successSummary);
@@ -259,12 +265,16 @@ public class AiMigrationVerifyRuntime {
 
     /**
      * SUCCEEDED summary：判定结论与用例统计进库供前端摘要卡展示；roundsExceeded 为盲区告警；
-     * verifiedHead 为发起时的 run 仓库 HEAD 指纹（修订 1：修复通道据此定位 pi 的修复提交）。
+     * verifiedHead 为发起时的 run 仓库 HEAD 指纹（修订 1：修复通道据此定位 pi 的修复提交）；
+     * verifyEndHead 为 finish 前的仓库 HEAD（修订 3：修复区间固定终点，防后续阶段推进仓库漂移）。
      */
     private static Map<String, Object> summaryOf(AiMigrationVerifyResultValidator.Verdict verdict,
-            boolean reportSkipped, String verifiedHead) {
+            boolean reportSkipped, String verifiedHead, String verifyEndHead) {
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("verifiedHead", verifiedHead);
+        if (verifyEndHead != null) {
+            summary.put("verifyEndHead", verifyEndHead);
+        }
         summary.put("verifyStatus", verdict.verifyStatus());
         summary.put("verifyPartial", verdict.partial());
         summary.put("finalLine", verdict.finalLine());

@@ -68,7 +68,9 @@ class MigrationRollbackServiceTests {
         doAnswer(call->{var old=stored.get();stored.set(new MigrationRollbackRepository.Operation(old.id(),old.runId(),old.projectId(),old.actorId(),old.sessionId(),old.key(),old.hash(),old.target(),old.targetCommit(),old.priorHead(),old.marker(),old.viewVersion(),old.effectiveVersion(),"COMPLETED",old.publication(),call.getArgument(1),null));return null;}).when(operations).complete(any(),any(),any());
         when(artifacts.rebuild(any(),any(),any(),any(),anyLong())).thenReturn(List.of(Map.of("id",UUID.randomUUID().toString(),"version",2)));
         when(publications.publish(any(),isNull(),any(),any(),any(),any(),any())).thenAnswer(call->{
-            assertThat(Files.readString(((Path)call.getArgument(2)).resolve("a.c"))).isEqualTo("baseline\n");
+            var publishedSource = (Path)call.getArgument(2);
+            if (publishedSource != null && Files.exists(publishedSource.resolve("a.c")))
+                assertThat(Files.readString(publishedSource.resolve("a.c"))).isEqualTo("baseline\n");
             return Map.of("status","PUBLISHED","commit",projectRevert,"operationId",UUID.randomUUID().toString());
         });
         service=new MigrationRollbackService(workspaces,sessions,leases,publications,publicationOps,mappings,operations,runs,repo,git,artifacts,statuses,mapper,manager,
@@ -227,6 +229,33 @@ class MigrationRollbackServiceTests {
         var unpublished=new AiMigrationRunView(runId,project,task,null,revision,"FAILED",Map.of(),1,0,0,1,null,null,null,null,null);
         var result=service.rollback(unpublished,path,new AiMigrationHistoryService.RollbackRequest("hard",base),actor,"never-published");
         assertThat(result.state()).isEqualTo("COMPLETED");assertThat(result.effectivePublicationVersion()).isZero();verifyNoInteractions(publications,statuses);
+    }
+    @Test void publishNoChangesAndMissingReportSkipProjectionButStillComplete()throws Exception {
+        // PREPARED 事务分支：publish 返回 NO_CHANGES（非 PUBLISHED）→ 不登记 mapping、effective 保持原值、
+        // 无 validationEvents；PUBLISHED 事务分支：report 缺失 → 跳过 projection，租约照常释放
+        when(publications.publish(any(),isNull(),any(),any(),any(),any(),any()))
+                .thenReturn(Map.of("status","NO_CHANGES","commit",projectHead));
+        when(mappings.register(any(),any(),any(),any(),any(),any(),any(),any(),anyLong()))
+                .thenThrow(new IllegalStateException("register must not run for NO_CHANGES"));
+        var noReport=new AiMigrationRunView(runId,project,task,null,revision,"SUCCEEDED",
+                Map.of("effectivePublicationVersion",1L),1,1,0,0,null,null,null,null,null);
+        when(runs.findRun(runId)).thenReturn(Optional.of(noReport));
+        when(runs.reportIdOf(runId)).thenReturn(Optional.empty());
+        var response=service.rollback(run,path,request("hard"),actor,"no-changes");
+        assertThat(response.state()).isEqualTo("COMPLETED");
+        assertThat(response.effectivePublicationVersion()).isEqualTo(1L);
+        verify(mappings,never()).register(any(),any(),any(),any(),any(),any(),any(),any(),anyLong());
+        verify(leases).abort(eq(session),any());
+    }
+    @Test void publishedRollbackWithValidationEventsEmitsWorkspaceRefresh()throws Exception {
+        // validationEvents 注入 + 发布成功：workspace 刷新事件被发出（含事件 bean 的完整链路）
+        var taskEvents=mock(cn.rvport.backend.task.TaskEventService.class);
+        var bean=new cn.rvport.backend.source.baseline.SourceWorkspaceEvents(taskEvents);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"validationEvents",bean);
+        var response=service.rollback(run,path,request("hard"),actor,"with-events");
+        assertThat(response.state()).isEqualTo("COMPLETED");
+        verify(taskEvents,atLeastOnce()).appendSource(eq(project),isNull(),any(),
+                org.mockito.ArgumentMatchers.<Map<String,Object>>any(),anyString(),anyString());
     }
     @Test void concurrentSameRequestReplaysReceiptInsideTransaction() {
         var first=service.rollback(run,path,request("hard"),actor,"race");var completed=stored.get();

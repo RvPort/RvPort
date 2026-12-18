@@ -116,6 +116,18 @@ public class MigrationRepoService {
         return out == null ? List.of() : out.lines().filter(l -> !l.isBlank()).toList();
     }
 
+    /**
+     * 固定区间的变更文件清单（sinceRef..untilRef）：verify 修复通道在验证结束后仓库仍会
+     * 被后续阶段（优化）推进，用固化终点替代 HEAD 防止区间漂移。
+     */
+    List<String> changedFilesBetween(Path repo, String sinceRef, String untilRef)
+            throws IOException, InterruptedException {
+        requireSafeRef(sinceRef);
+        requireSafeRef(untilRef);
+        String out = git.read(repo, "diff", "--name-only", sinceRef, untilRef);
+        return out == null ? List.of() : out.lines().filter(l -> !l.isBlank()).toList();
+    }
+
     /** 指定提交的补丁文本（git show 该提交的 diff）。 */
     String commitPatch(Path repo, String commit) throws IOException, InterruptedException {
         requireSafeRef(commit);
@@ -129,6 +141,14 @@ public class MigrationRepoService {
     String rangePatch(Path repo, String sinceRef) throws IOException, InterruptedException {
         requireSafeRef(sinceRef);
         return git.read(repo, "diff", sinceRef, "HEAD");
+    }
+
+    /** 固定区间（sinceRef..untilRef）的完整补丁（与 {@link #changedFilesBetween} 同语义）。 */
+    String rangePatchBetween(Path repo, String sinceRef, String untilRef)
+            throws IOException, InterruptedException {
+        requireSafeRef(sinceRef);
+        requireSafeRef(untilRef);
+        return git.read(repo, "diff", sinceRef, untilRef);
     }
 
     /**

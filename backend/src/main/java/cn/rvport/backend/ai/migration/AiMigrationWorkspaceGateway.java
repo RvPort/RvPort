@@ -145,12 +145,30 @@ public class AiMigrationWorkspaceGateway {
         }
         MigrationRepoService.requireSafeRef(verifiedHead);
         Path repo = repoPath(run.migrationRunId());
-        String head = migrationRepoService.headHashOrThrow(repo);
+        // 区间终点优先取 verifyEndHead（验证 finish 时固化的仓库 HEAD，修订 3）：验证的修复
+        // 区间不随后续阶段（如第③步优化）推进仓库而漂移——否则优化改动会被误判为验证修复。
+        // 历史 run 无该键 → 回退当前 HEAD（旧行为）。
+        Object endRaw = run.summary() == null ? null : run.summary().get("verifyEndHead");
+        String verifyEndHead = endRaw == null ? "" : String.valueOf(endRaw).trim();
+        String head;
+        boolean fixedRange;
+        if (verifyEndHead.isEmpty() || "null".equals(verifyEndHead)) {
+            head = migrationRepoService.headHashOrThrow(repo);
+            fixedRange = false;
+        } else {
+            MigrationRepoService.requireSafeRef(verifyEndHead);
+            head = verifyEndHead;
+            fixedRange = true;
+        }
         if (head.equals(verifiedHead)) {
             return AiMigrationVerifyFixService.FixDiffView.noFixes();
         }
-        List<String> files = migrationRepoService.changedFiles(repo, verifiedHead);
-        String patch = migrationRepoService.rangePatch(repo, verifiedHead);
+        List<String> files = fixedRange
+                ? migrationRepoService.changedFilesBetween(repo, verifiedHead, verifyEndHead)
+                : migrationRepoService.changedFiles(repo, verifiedHead);
+        String patch = fixedRange
+                ? migrationRepoService.rangePatchBetween(repo, verifiedHead, verifyEndHead)
+                : migrationRepoService.rangePatch(repo, verifiedHead);
         if (files.isEmpty()) {
             return AiMigrationVerifyFixService.FixDiffView.noFixes();
         }

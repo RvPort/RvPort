@@ -32,6 +32,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -266,6 +267,58 @@ class AiMigrationVerifyRuntimeTests {
                 .doesNotContainKey("roundsExceeded");
         // 修订 1：发起时的 run 仓库 HEAD 指纹从任务输入透传进 summary
         assertThat(summaryCaptor.getValue()).containsEntry("verifiedHead", "f".repeat(40));
+        // 修订 3：仓库非 git 布局时 headHash 为 null → summary 不写 verifyEndHead（回退口径）
+        assertThat(summaryCaptor.getValue()).doesNotContainKey("verifyEndHead");
+    }
+
+    /** 修订 3：真 git 仓库下 finish 前固化 verifyEndHead 进 summary（修复区间固定终点）。 */
+    @Test
+    void succeededVerifyPinsVerifyEndHeadFromRepoHead() throws Exception {
+        when(verifyRepository.findByTaskId(taskId)).thenReturn(Optional.of(verifyRun));
+        when(migrationRepository.findRun(migrationRunId)).thenReturn(Optional.of(succeededRun));
+        Path repo = workspaceRoot.resolve("runs").resolve(migrationRunId.toString());
+        Files.createDirectories(repo.resolve("output").resolve("verify"));
+        Files.createDirectories(repo.resolve("input"));
+        Files.writeString(repo.resolve("input/scan_result.json"), "{}");
+        Files.writeString(repo.resolve("output/migration_result.json"),
+                "{\"entries\":[{\"id\":\"seed-1\",\"status\":\"DONE\",\"changeSummary\":\"seed\"}]}");
+        // 真 git 仓库：init + 初始提交（headHash 才有值）
+        git(repo, "init", "-q");
+        git(repo, "add", "-A");
+        git(repo, "commit", "-q", "--allow-empty", "-m", "init");
+        Files.writeString(repo.resolve("output/verify/verify_result.json"), T1_VERIFY_RESULT, StandardCharsets.UTF_8);
+        when(containers.executeAttempt(eq(taskId), any(Path.class), any(Path.class), any(), any(), any(),
+                eq(attemptId), any(Path.class), any(), any(Path.class), any()))
+                .thenReturn(new ExecutorContainerResult(0, false, "pi events...\nDONE", "", "pi events...\nDONE"));
+
+        runtime.verify(input("f".repeat(40)), context);
+
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        ArgumentCaptor<Map<String, Object>> summaryCaptor = ArgumentCaptor.forClass((Class) Map.class);
+        verify(verifyRepository).finish(eq(verifyRunId), eq("SUCCEEDED"), summaryCaptor.capture());
+        // 真 git 仓库：verifyEndHead 固化为 finish 前的仓库 HEAD（40 位哈希，非发起时的 f*40）
+        assertThat(summaryCaptor.getValue()).containsEntry("verifiedHead", "f".repeat(40));
+        Object endHead = summaryCaptor.getValue().get("verifyEndHead");
+        assertThat(endHead).isNotNull().isNotEqualTo("f".repeat(40));
+        assertThat(String.valueOf(endHead)).hasSize(40);
+    }
+
+    /** git 命令助手（临时提交身份）。 */
+    private void git(Path repo, String... args) throws IOException, InterruptedException {
+        List<String> command = new ArrayList<>(List.of("git", "--no-pager",
+                "-c", "user.name=t", "-c", "user.email=t@t"));
+        command.addAll(List.of(args));
+        ProcessBuilder builder = new ProcessBuilder(command);
+        builder.directory(repo.toFile());
+        builder.redirectErrorStream(true);
+        Process process = builder.start();
+        String output;
+        try (var in = process.getInputStream()) {
+            output = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        }
+        if (process.waitFor() != 0) {
+            throw new IllegalStateException("git " + String.join(" ", args) + " failed: " + output);
+        }
     }
 
     /** 验证成功且有修复：自动发布（VERIFY_REPAIR 通道），summary 携带 sourcePublication。 */
