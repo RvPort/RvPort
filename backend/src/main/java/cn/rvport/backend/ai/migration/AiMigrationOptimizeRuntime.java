@@ -356,11 +356,18 @@ public class AiMigrationOptimizeRuntime {
     /** SUCCEEDED summary：热点数、兜底退出标记、verifiedHead（发起时的 run 仓库 HEAD 指纹）。 */
     private Map<String, Object> summaryOf(JsonNode result, String verifiedHead) {
         Map<String, Object> summary = new LinkedHashMap<>();
-        summary.put("verifiedHead", verifiedHead);
+        // verifiedHead null 容忍（与 VerifyRuntime 的 verifyEndHead 同口径）：发起快照缺失时
+        // 不写入该键——Map.copyOf 拒绝 null 值，写入会在产物入库时 NPE（项目 42fe9410 实测卡住形态）。
+        if (verifiedHead != null) {
+            summary.put("verifiedHead", verifiedHead);
+        }
         summary.put("hotspotCount", result.path("hotspots").size());
         JsonNode first = result.path("hotspots").path(0);
         if (!first.isMissingNode()) {
-            summary.put("firstHotspot", first.path("hotspot").asText(null));
+            String firstHotspot = first.path("hotspot").asText(null);
+            if (firstHotspot != null) {
+                summary.put("firstHotspot", firstHotspot);
+            }
         }
         return summary;
     }
