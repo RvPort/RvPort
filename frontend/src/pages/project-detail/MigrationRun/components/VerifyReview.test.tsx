@@ -28,4 +28,13 @@ describe('VerifyReview layout parity with step-1 review', () => {
     expect(aside).not.toHaveAttribute('hidden')
     expect(aside.closest(`.${runStyles.workspace}`)).not.toBeNull()
   })
+
+  it('renders the conclusion form immediately for no-fix runs without a loading loop', async () => {
+    // 回归：无修复（patch 为空）时 noFix 形态直接渲染结论视图，不再卡"正在读取修复改动…"
+    render(<VerifyReview patch="" noFix />)
+    await screen.findByRole('region', { name: '验证修复审查' })
+    expect(screen.queryByText('正在读取修复改动…')).not.toBeInTheDocument()
+    // 无补丁 → 结论视图（无代码差异切换）
+    expect(screen.queryByRole('button', { name: /代码差异/ })).not.toBeInTheDocument()
+  })
 })

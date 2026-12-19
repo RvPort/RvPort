@@ -2,6 +2,8 @@ import { useMemo, useRef, useState } from 'react'
 import { FolderOpenOutlined } from '@ant-design/icons'
 import { Button } from 'antd'
 
+import type { AiMigrationResultEntry } from '@/types/project/ai-migration'
+
 import { useReviewFiles } from '../reviewFiles'
 import FileReview from './FileReview'
 import FileTree from './FileTree'
@@ -30,14 +32,20 @@ export default function VerifyReview({ patch, reason, noFix = false }: {
   const [pickerOpen, setPickerOpen] = useState(false)
   const pickerButton = useRef<HTMLButtonElement>(null)
 
-  if (!review) {
+  // 无修复（验证通过未改源码）：无补丁可解析，直接以结论形态渲染——
+  // 不走"正在读取"分支（那是有修复但补丁未就绪时的形态）。
+  const effective =
+    review ?? (noFix
+      ? { files: [], unlinked: [] as AiMigrationResultEntry[] }
+      : null)
+  if (!effective) {
     return (
       <section className={styles.review} aria-label="验证修复审查">
         <p className={styles.verifyEmpty} role="status">正在读取修复改动…</p>
       </section>
     )
   }
-  const file = review.files.find(({ path }) => path === selected) ?? review.files[0]
+  const file = effective.files.find(({ path }) => path === selected) ?? effective.files[0]
 
   // 与第①步审查模式同构：workspace[data-review] 容器（左 FileReview，
   // 右 FileTree 常驻）；data-flow-review 选择本面板的两栏布局分支
@@ -47,7 +55,7 @@ export default function VerifyReview({ patch, reason, noFix = false }: {
       <section className={styles.review} aria-label="验证修复审查">
         <FileReview
           file={file}
-          unlinked={review.unlinked}
+          unlinked={effective.unlinked}
           showUnlinked={false}
           onlyConclusions={!patch}
           // wide 打开「单列/并排」差异布局切换（与第①步三栏审查同款 Segmented）
@@ -56,7 +64,9 @@ export default function VerifyReview({ patch, reason, noFix = false }: {
           diffAvailable={Boolean(patch)}
           notice={
             <p className={styles.verifyStats} data-status="success">
-              验证修复 {review.files.length} 个文件（迁移缺陷回流修复），发布状态见上方提示。
+              {noFix
+                ? '构建验证通过，本次未修改源码；用例统计与报告见验证产物下载。'
+                : `验证修复 ${effective.files.length} 个文件（迁移缺陷回流修复），发布状态见上方提示。`}
             </p>
           }
           filePicker={
@@ -76,7 +86,7 @@ export default function VerifyReview({ patch, reason, noFix = false }: {
       </section>
       <aside className={styles.files} id="verify-file-picker" aria-label="修复文件列表">
         <FileTree
-          files={review.files}
+          files={effective.files}
           expandFolders
           unlinked={0}
           selectedPath={file?.path}
