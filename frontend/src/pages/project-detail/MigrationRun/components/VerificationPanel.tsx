@@ -275,6 +275,9 @@ export default function VerificationPanel({
   const noFixCard = latestSucceeded && fixDiff && fixDiff.hasFixes === false
     ? { files: new Map(), complete: true }
     : undefined
+  // 查看审查入口：有修复走补丁审查；无修复（验证通过未改源码）也可进入审查视图，
+  // FileReview 以逐条结论/产物说明形态展示（patch 为空 → onlyConclusions）。
+  const canReview = latestSucceeded && Boolean(latest) && (showFix || noFixCard)
   return (
     // panelScope：宿主（三步流程 stepBody）没有 MigrationRun 的 .root 祖先，
     // 共享样式依赖该分支命中；包裹层同时提供与第①步一致的纵向布局与滚动上下文。
@@ -292,7 +295,7 @@ export default function VerificationPanel({
         ) : !verificationsQuery.isPending ? (
           run.status === 'SUCCEEDED' ? (
             <>
-              {showFix ? (
+              {canReview ? (
                 <Button size="small" type="text" onClick={() => setView(view === 'review' ? 'summary' : 'review')}>
                   {view === 'review' ? '退出审查' : '查看审查'}
                 </Button>

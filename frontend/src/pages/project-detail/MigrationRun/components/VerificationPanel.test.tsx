@@ -89,6 +89,19 @@ function render(runStatus: 'SUCCEEDED' | 'RUNNING' = 'SUCCEEDED') {
   )
 }
 
+it('offers review entry even when verification passed without source changes', async () => {
+  // 验证通过且无修复（hasFixes=false）：查看审查按钮仍可见，进入后展示逐条结论形态
+  const user = userEvent.setup()
+  api.list.mockResolvedValue([makeVerification()])
+  api.fixDiff.mockResolvedValue({ hasFixes: false })
+  render()
+  const reviewButton = await screen.findByRole('button', { name: '查看审查' })
+  await user.click(reviewButton)
+  expect(await screen.findByRole('region', { name: '验证修复审查' })).toBeInTheDocument()
+  // 无补丁 → 结论视图（逐条结论标题），不展示代码差异
+  expect(screen.queryByRole('button', { name: /代码差异/ })).not.toBeInTheDocument()
+})
+
 it('launches a verification from a succeeded run without an active one', async () => {
   render()
   const launch = await screen.findByRole('button', { name: '发起 AI 构建验证' })
