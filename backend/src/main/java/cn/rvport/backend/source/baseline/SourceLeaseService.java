@@ -60,6 +60,11 @@ public class SourceLeaseService {
         return claim(project,actor,task,null,SourceRepairSession.Kind.VERIFY_REPAIR,head,version,identity);
     }
 
+    /** OPTIMIZE_REPAIR：性能优化收尾发布（task 溯源 optimize 任务，attempt 空——发布在任务收尾段执行）。 */
+    public SourceRepairSession claimOptimizeRepair(UUID project,UUID actor,UUID task,String head,long version,JSONB identity) {
+        return claim(project,actor,task,null,SourceRepairSession.Kind.OPTIMIZE_REPAIR,head,version,identity);
+    }
+
     public SourceRepairSession prepareManual(SourceRepairSession session) throws IOException {
         if(session.kind()!=SourceRepairSession.Kind.MANUAL_REPAIR || session.taskId()!=null)
             throw SourceWorkspace.conflict("SOURCE_REPAIR_LEASE_LOST");
@@ -74,7 +79,8 @@ public class SourceLeaseService {
 
     /** AI 已在独立运行目录物化固定源码，只需原子领取写权限，不重复复制项目树。 */
     public SourceRepairSession claimTask(TaskExecutionContext context,SourceRepairSession.Kind kind,String head,long version,JSONB identity) {
-        if(kind==SourceRepairSession.Kind.MANUAL_REPAIR || kind==SourceRepairSession.Kind.VERIFY_REPAIR)
+        if(kind==SourceRepairSession.Kind.MANUAL_REPAIR || kind==SourceRepairSession.Kind.VERIFY_REPAIR
+                || kind==SourceRepairSession.Kind.OPTIMIZE_REPAIR)
             throw new IllegalArgumentException("SOURCE_TASK_KIND_INVALID");
         context.throwIfCancellationRequested();UUID attempt=context.attemptId();
         return context.publish(()->claim(context.task().projectId(),context.task().createdBy(),context.task().id(),attempt,kind,head,version,identity));

@@ -5,7 +5,8 @@ import type { PageResponse } from '@/types'
 import type {
   AiMigrationDownloadKind,
   AiMigrationRun,
-  AiMigrationVerification
+  AiMigrationVerification,
+  AiMigrationOptimization
 } from '@/types/project/ai-migration'
 import type { SourceWorkspaceState } from '@/types/project/source-workspace'
 import type { ProjectTask } from '@/types/project/task'
@@ -23,6 +24,12 @@ export function isActiveMigration(status?: string) {
 const ACTIVE_VERIFY_STATUSES = new Set(['PENDING', 'RUNNING'])
 
 /** 最新一条进行中的构建验证；列表按 createdAt 倒序返回，首个命中即为 active。 */
+export function findActiveOptimization(
+  optimizations: AiMigrationOptimization[] | undefined
+): AiMigrationOptimization | undefined {
+  return optimizations?.find(({ status }) => status === 'PENDING' || status === 'RUNNING')
+}
+
 export function findActiveVerification(
   verifications: AiMigrationVerification[] | undefined
 ): AiMigrationVerification | undefined {

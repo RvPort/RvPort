@@ -5,6 +5,7 @@ package cn.rvport.backend.jooq;
 
 
 import cn.rvport.backend.jooq.tables.AgentRuntimes;
+import cn.rvport.backend.jooq.tables.AiMigrationOptimizeRuns;
 import cn.rvport.backend.jooq.tables.AiMigrationRuns;
 import cn.rvport.backend.jooq.tables.AiMigrationVerifyRuns;
 import cn.rvport.backend.jooq.tables.ArchiveCandidates;
@@ -68,6 +69,7 @@ import cn.rvport.backend.jooq.tables.TestRuns;
 import cn.rvport.backend.jooq.tables.ToolRuns;
 import cn.rvport.backend.jooq.tables.UserActionTokens;
 import cn.rvport.backend.jooq.tables.Users;
+import cn.rvport.backend.jooq.tables.ValidationBuildBatches;
 import cn.rvport.backend.jooq.tables.WorkerInstances;
 
 import org.jooq.Index;
@@ -88,6 +90,8 @@ public class Indexes {
 
     public static final Index AGENT_RUNTIMES_ENABLED_IDX = Internal.createIndex(DSL.name("agent_runtimes_enabled_idx"), AgentRuntimes.AGENT_RUNTIMES, new OrderField[] { AgentRuntimes.AGENT_RUNTIMES.ENABLED }, false);
     public static final Index AGENT_RUNTIMES_TYPE_UIDX = Internal.createIndex(DSL.name("agent_runtimes_type_uidx"), AgentRuntimes.AGENT_RUNTIMES, new OrderField[] { AgentRuntimes.AGENT_RUNTIMES.AGENT_TYPE }, true);
+    public static final Index AI_MIGRATION_OPTIMIZE_RUNS_MIGRATION_RUN_IDX = Internal.createIndex(DSL.name("ai_migration_optimize_runs_migration_run_idx"), AiMigrationOptimizeRuns.AI_MIGRATION_OPTIMIZE_RUNS, new OrderField[] { AiMigrationOptimizeRuns.AI_MIGRATION_OPTIMIZE_RUNS.MIGRATION_RUN_ID, AiMigrationOptimizeRuns.AI_MIGRATION_OPTIMIZE_RUNS.CREATED_AT.desc() }, false);
+    public static final Index AI_MIGRATION_OPTIMIZE_RUNS_PROJECT_CREATED_IDX = Internal.createIndex(DSL.name("ai_migration_optimize_runs_project_created_idx"), AiMigrationOptimizeRuns.AI_MIGRATION_OPTIMIZE_RUNS, new OrderField[] { AiMigrationOptimizeRuns.AI_MIGRATION_OPTIMIZE_RUNS.PROJECT_ID, AiMigrationOptimizeRuns.AI_MIGRATION_OPTIMIZE_RUNS.CREATED_AT.desc() }, false);
     public static final Index AI_MIGRATION_RUNS_PROJECT_CREATED_IDX = Internal.createIndex(DSL.name("ai_migration_runs_project_created_idx"), AiMigrationRuns.AI_MIGRATION_RUNS, new OrderField[] { AiMigrationRuns.AI_MIGRATION_RUNS.PROJECT_ID, AiMigrationRuns.AI_MIGRATION_RUNS.CREATED_AT.desc() }, false);
     public static final Index AI_MIGRATION_RUNS_SCAN_RUN_IDX = Internal.createIndex(DSL.name("ai_migration_runs_scan_run_idx"), AiMigrationRuns.AI_MIGRATION_RUNS, new OrderField[] { AiMigrationRuns.AI_MIGRATION_RUNS.SCAN_RUN_ID }, false);
     public static final Index AI_MIGRATION_VERIFY_RUNS_MIGRATION_RUN_IDX = Internal.createIndex(DSL.name("ai_migration_verify_runs_migration_run_idx"), AiMigrationVerifyRuns.AI_MIGRATION_VERIFY_RUNS, new OrderField[] { AiMigrationVerifyRuns.AI_MIGRATION_VERIFY_RUNS.MIGRATION_RUN_ID, AiMigrationVerifyRuns.AI_MIGRATION_VERIFY_RUNS.CREATED_AT.desc() }, false);
@@ -253,6 +257,7 @@ public class Indexes {
     public static final Index SOURCE_DEPLOY_RUNS_REVISION_ENV_CONFIG_IDX = Internal.createIndex(DSL.name("source_deploy_runs_revision_env_config_idx"), SourceDeployRuns.SOURCE_DEPLOY_RUNS, new OrderField[] { SourceDeployRuns.SOURCE_DEPLOY_RUNS.SOURCE_REVISION_ID, SourceDeployRuns.SOURCE_DEPLOY_RUNS.ENVIRONMENT_CONFIG_VERSION, SourceDeployRuns.SOURCE_DEPLOY_RUNS.ENVIRONMENT_ID, SourceDeployRuns.SOURCE_DEPLOY_RUNS.CREATED_AT.desc() }, false);
     public static final Index SOURCE_DEPLOY_RUNS_SOURCE_ENV_CREATED_AT_IDX = Internal.createIndex(DSL.name("source_deploy_runs_source_env_created_at_idx"), SourceDeployRuns.SOURCE_DEPLOY_RUNS, new OrderField[] { SourceDeployRuns.SOURCE_DEPLOY_RUNS.SOURCE_REVISION_ID, SourceDeployRuns.SOURCE_DEPLOY_RUNS.ENVIRONMENT_ID, SourceDeployRuns.SOURCE_DEPLOY_RUNS.CREATED_AT.desc() }, false);
     public static final Index SOURCE_DEPLOY_RUNS_STATUS_CREATED_AT_IDX = Internal.createIndex(DSL.name("source_deploy_runs_status_created_at_idx"), SourceDeployRuns.SOURCE_DEPLOY_RUNS, new OrderField[] { SourceDeployRuns.SOURCE_DEPLOY_RUNS.STATUS, SourceDeployRuns.SOURCE_DEPLOY_RUNS.CREATED_AT.desc() }, false);
+    public static final Index SOURCE_DEPLOY_VALIDATION_BUILD_IDX = Internal.createIndex(DSL.name("source_deploy_validation_build_idx"), SourceDeployRuns.SOURCE_DEPLOY_RUNS, new OrderField[] { SourceDeployRuns.SOURCE_DEPLOY_RUNS.VALIDATION_BUILD_RUN_ID }, true);
     public static final Index SOURCE_IMPORTS_PROJECT_CREATED_IDX = Internal.createIndex(DSL.name("source_imports_project_created_idx"), SourceImports.SOURCE_IMPORTS, new OrderField[] { SourceImports.SOURCE_IMPORTS.PROJECT_ID, SourceImports.SOURCE_IMPORTS.CREATED_AT.desc() }, false);
     public static final Index SOURCE_IMPORTS_TASK_IDX = Internal.createIndex(DSL.name("source_imports_task_idx"), SourceImports.SOURCE_IMPORTS, new OrderField[] { SourceImports.SOURCE_IMPORTS.TASK_ID }, false);
     public static final Index SOURCE_ONE_WRITER = Internal.createIndex(DSL.name("source_one_writer"), SourceRepairSessions.SOURCE_REPAIR_SESSIONS, new OrderField[] { SourceRepairSessions.SOURCE_REPAIR_SESSIONS.PROJECT_ID }, true);
@@ -325,4 +330,5 @@ public class Indexes {
     public static final Index USERS_STATUS_IDX = Internal.createIndex(DSL.name("users_status_idx"), Users.USERS, new OrderField[] { Users.USERS.STATUS }, false);
     public static final Index USERS_SUPER_ADMIN_IDX = Internal.createIndex(DSL.name("users_super_admin_idx"), Users.USERS, new OrderField[] { Users.USERS.IS_SUPER_ADMIN }, false);
     public static final Index USERS_USERNAME_UIDX = Internal.createIndex(DSL.name("users_username_uidx"), Users.USERS, new OrderField[] { Users.USERS.USERNAME }, true);
+    public static final Index VALIDATION_BUILD_SOURCE_IDX = Internal.createIndex(DSL.name("validation_build_source_idx"), ValidationBuildBatches.VALIDATION_BUILD_BATCHES, new OrderField[] { ValidationBuildBatches.VALIDATION_BUILD_BATCHES.PROJECT_ID, ValidationBuildBatches.VALIDATION_BUILD_BATCHES.SOURCE_IDENTITY, ValidationBuildBatches.VALIDATION_BUILD_BATCHES.CREATED_AT.desc() }, false);
 }

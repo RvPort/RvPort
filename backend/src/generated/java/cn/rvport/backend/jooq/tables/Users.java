@@ -39,6 +39,8 @@ import cn.rvport.backend.jooq.tables.TaskScriptPayloads.TaskScriptPayloadsPath;
 import cn.rvport.backend.jooq.tables.TaskSecretPayloads.TaskSecretPayloadsPath;
 import cn.rvport.backend.jooq.tables.Tasks.TasksPath;
 import cn.rvport.backend.jooq.tables.UserActionTokens.UserActionTokensPath;
+import cn.rvport.backend.jooq.tables.ValidationBuildBatches.ValidationBuildBatchesPath;
+import cn.rvport.backend.jooq.tables.ValidationTestBatches.ValidationTestBatchesPath;
 import cn.rvport.backend.jooq.tables.records.UsersRecord;
 
 import java.time.OffsetDateTime;
@@ -726,6 +728,32 @@ public class Users extends TableImpl<UsersRecord> {
             _userActionTokensUserIdFkey = new UserActionTokensPath(this, null, Keys.USER_ACTION_TOKENS__USER_ACTION_TOKENS_USER_ID_FKEY.getInverseKey());
 
         return _userActionTokensUserIdFkey;
+    }
+
+    private transient ValidationBuildBatchesPath _validationBuildBatches;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.validation_build_batches</code> table
+     */
+    public ValidationBuildBatchesPath validationBuildBatches() {
+        if (_validationBuildBatches == null)
+            _validationBuildBatches = new ValidationBuildBatchesPath(this, null, Keys.VALIDATION_BUILD_BATCHES__VALIDATION_BUILD_BATCHES_ACTOR_ID_FKEY.getInverseKey());
+
+        return _validationBuildBatches;
+    }
+
+    private transient ValidationTestBatchesPath _validationTestBatches;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.validation_test_batches</code> table
+     */
+    public ValidationTestBatchesPath validationTestBatches() {
+        if (_validationTestBatches == null)
+            _validationTestBatches = new ValidationTestBatchesPath(this, null, Keys.VALIDATION_TEST_BATCHES__VALIDATION_TEST_BATCHES_ACTOR_ID_FKEY.getInverseKey());
+
+        return _validationTestBatches;
     }
 
     @Override

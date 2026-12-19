@@ -325,12 +325,12 @@ public class SourceRepairSessions extends TableImpl<SourceRepairSessionsRecord> 
     @Override
     public List<Check<SourceRepairSessionsRecord>> getChecks() {
         return Arrays.asList(
-            Internal.createCheck(this, DSL.name("source_repair_sessions_check"), "(((task_id IS NULL) = (attempt_id IS NULL)))", true),
-            Internal.createCheck(this, DSL.name("source_repair_sessions_check1"), "(((kind <> 'AI_REPAIR'::text) OR (task_id IS NOT NULL)))", true),
             Internal.createCheck(this, DSL.name("source_repair_sessions_expected_version_check"), "((expected_version > 0))", true),
-            Internal.createCheck(this, DSL.name("source_repair_sessions_kind_check"), "((kind = ANY (ARRAY['MANUAL_REPAIR'::text, 'AI_REPAIR'::text, 'AI_REVERT'::text, 'IMPORT'::text])))", true),
+            Internal.createCheck(this, DSL.name("source_repair_sessions_kind_check"), "((kind = ANY (ARRAY['MANUAL_REPAIR'::text, 'AI_REPAIR'::text, 'AI_REVERT'::text, 'IMPORT'::text, 'VERIFY_REPAIR'::text])))", true),
             Internal.createCheck(this, DSL.name("source_repair_sessions_lease_generation_check"), "((lease_generation > 0))", true),
-            Internal.createCheck(this, DSL.name("source_repair_sessions_status_check"), "((status = ANY (ARRAY['ACTIVE'::text, 'PUBLISHING'::text, 'PUBLISHED'::text, 'ABORTED'::text, 'EXPIRED'::text, 'RECOVERY_REQUIRED'::text])))", true)
+            Internal.createCheck(this, DSL.name("source_repair_sessions_status_check"), "((status = ANY (ARRAY['ACTIVE'::text, 'PUBLISHING'::text, 'PUBLISHED'::text, 'ABORTED'::text, 'EXPIRED'::text, 'RECOVERY_REQUIRED'::text])))", true),
+            Internal.createCheck(this, DSL.name("source_repair_sessions_task_attempt_check"), "((((kind = 'VERIFY_REPAIR'::text) AND (task_id IS NOT NULL)) OR ((kind <> 'VERIFY_REPAIR'::text) AND ((task_id IS NULL) = (attempt_id IS NULL)))))", true),
+            Internal.createCheck(this, DSL.name("source_repair_sessions_task_required_check"), "(((kind <> ALL (ARRAY['AI_REPAIR'::text, 'VERIFY_REPAIR'::text])) OR (task_id IS NOT NULL)))", true)
         );
     }
 

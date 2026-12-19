@@ -7,6 +7,7 @@ package cn.rvport.backend.jooq.tables;
 import cn.rvport.backend.jooq.Indexes;
 import cn.rvport.backend.jooq.Keys;
 import cn.rvport.backend.jooq.Public;
+import cn.rvport.backend.jooq.tables.AiMigrationOptimizeRuns.AiMigrationOptimizeRunsPath;
 import cn.rvport.backend.jooq.tables.AiMigrationRuns.AiMigrationRunsPath;
 import cn.rvport.backend.jooq.tables.AiMigrationVerifyRuns.AiMigrationVerifyRunsPath;
 import cn.rvport.backend.jooq.tables.ArchiveCandidates.ArchiveCandidatesPath;
@@ -53,6 +54,8 @@ import cn.rvport.backend.jooq.tables.TestComparisonRuns.TestComparisonRunsPath;
 import cn.rvport.backend.jooq.tables.TestRuns.TestRunsPath;
 import cn.rvport.backend.jooq.tables.ToolRuns.ToolRunsPath;
 import cn.rvport.backend.jooq.tables.Users.UsersPath;
+import cn.rvport.backend.jooq.tables.ValidationBuildBatches.ValidationBuildBatchesPath;
+import cn.rvport.backend.jooq.tables.ValidationTestBatches.ValidationTestBatchesPath;
 import cn.rvport.backend.jooq.tables.records.ProjectsRecord;
 
 import java.time.OffsetDateTime;
@@ -259,6 +262,19 @@ public class Projects extends TableImpl<ProjectsRecord> {
             _users = new UsersPath(this, Keys.PROJECTS__PROJECTS_CREATED_BY_FKEY, null);
 
         return _users;
+    }
+
+    private transient AiMigrationOptimizeRunsPath _aiMigrationOptimizeRuns;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.ai_migration_optimize_runs</code> table
+     */
+    public AiMigrationOptimizeRunsPath aiMigrationOptimizeRuns() {
+        if (_aiMigrationOptimizeRuns == null)
+            _aiMigrationOptimizeRuns = new AiMigrationOptimizeRunsPath(this, null, Keys.AI_MIGRATION_OPTIMIZE_RUNS__AI_MIGRATION_OPTIMIZE_RUNS_PROJECT_ID_FKEY.getInverseKey());
+
+        return _aiMigrationOptimizeRuns;
     }
 
     private transient AiMigrationRunsPath _aiMigrationRuns;
@@ -843,6 +859,32 @@ public class Projects extends TableImpl<ProjectsRecord> {
             _toolRuns = new ToolRunsPath(this, null, Keys.TOOL_RUNS__TOOL_RUNS_PROJECT_ID_FKEY.getInverseKey());
 
         return _toolRuns;
+    }
+
+    private transient ValidationBuildBatchesPath _validationBuildBatches;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.validation_build_batches</code> table
+     */
+    public ValidationBuildBatchesPath validationBuildBatches() {
+        if (_validationBuildBatches == null)
+            _validationBuildBatches = new ValidationBuildBatchesPath(this, null, Keys.VALIDATION_BUILD_BATCHES__VALIDATION_BUILD_BATCHES_PROJECT_ID_FKEY.getInverseKey());
+
+        return _validationBuildBatches;
+    }
+
+    private transient ValidationTestBatchesPath _validationTestBatches;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.validation_test_batches</code> table
+     */
+    public ValidationTestBatchesPath validationTestBatches() {
+        if (_validationTestBatches == null)
+            _validationTestBatches = new ValidationTestBatchesPath(this, null, Keys.VALIDATION_TEST_BATCHES__VALIDATION_TEST_BATCHES_PROJECT_ID_FKEY.getInverseKey());
+
+        return _validationTestBatches;
     }
 
     @Override

@@ -78,6 +78,61 @@ class MigrationRepoServiceTests {
         assertThat(svc.headHash(repo)).isEmpty();
     }
 
+    @Test
+    void commitOptimizeApplyAppliesOptimizedSourceAndCommitsWithDedicatedReason() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(realGitAvailable(), "unit-test 镜像无 git");
+        var svc = service();
+        Path repo = temp.resolve("optimize-apply");
+        Files.createDirectories(repo.resolve("source/src"));
+        Files.writeString(repo.resolve("source/src/hot.c"), "int hot(void){return 1;}\n");
+        svc.initialize(repo);
+        svc.commitFirstInit(repo);
+
+        // 优化副本：改一个已有文件 + 新增一个文件（slicing 查表头文件形态）。
+        // 副本内容直接映射仓库 source/（optimized_source 的 src/ == 仓库的 source/src/）。
+        Path optimized = temp.resolve("optimized-source");
+        Files.createDirectories(optimized.resolve("src"));
+        Files.createDirectories(optimized.resolve("include"));
+        Files.writeString(optimized.resolve("src/hot.c"), "int hot(void){return 2;}\n");
+        Files.writeString(optimized.resolve("include/hot_tab.h"), "static const int T0[]={0};\n");
+
+        String commit = svc.commitOptimizeApply(repo, optimized);
+
+        // 仓库 source/ 已与优化副本一致（覆盖 + 新增都生效）
+        assertThat(Files.readString(repo.resolve("source/src/hot.c"))).isEqualTo("int hot(void){return 2;}\n");
+        assertThat(Files.readString(repo.resolve("source/include/hot_tab.h"))).isEqualTo("static const int T0[]={0};\n");
+        // 提交协议：专用 reason，前端可显示（display 为中文标签「性能优化落盘」）
+        var history = svc.history(repo, 5);
+        assertThat(history).isNotEmpty();
+        assertThat(history.getFirst().label().structured()).isTrue();
+        assertThat(history.getFirst().label().reason()).isEqualTo("optimize-apply");
+        assertThat(history.getFirst().label().display()).isEqualTo("性能优化落盘");
+        // commit hash 可用（采纳点可审计/可回滚）
+        assertThat(commit).isNotBlank();
+        assertThat(svc.headHash(repo)).contains(commit);
+    }
+
+    @Test
+    void commitOptimizeApplyWithIdenticalTreeSkipsCommitButReturnsHead() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(realGitAvailable(), "unit-test 镜像无 git");
+        var svc = service();
+        Path repo = temp.resolve("optimize-apply-noop");
+        Files.createDirectories(repo.resolve("source"));
+        Files.writeString(repo.resolve("source/same.c"), "int same;\n");
+        svc.initialize(repo);
+        svc.commitFirstInit(repo);
+        String before = svc.headHash(repo).orElseThrow();
+
+        Path optimized = temp.resolve("optimized-same");
+        Files.createDirectories(optimized);
+        Files.writeString(optimized.resolve("same.c"), "int same;\n");
+
+        String commit = svc.commitOptimizeApply(repo, optimized);
+        assertThat(commit).isEqualTo(before);
+        // 无新提交：历史仍只有 first-init
+        assertThat(svc.history(repo, 10)).hasSize(1);
+    }
+
     // ---- 以下为真实 git 分支（无 git 的镜像自动跳过） ----
 
     @Test

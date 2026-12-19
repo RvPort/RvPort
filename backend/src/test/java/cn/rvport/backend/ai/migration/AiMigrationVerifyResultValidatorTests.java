@@ -433,4 +433,108 @@ class AiMigrationVerifyResultValidatorTests {
         assertThat(verdict.success()).isFalse();
         assertThat(verdict.failureReason()).isNotEqualTo("AI_MIGRATION_VERIFY_INTERRUPTED");
     }
+
+    @Test
+    void judgeDoneAggregatesMultipleTargetsAndSkipsMissingCaseStats() throws Exception {
+        // judgeDone 分支补测：多 target 聚合 + caseStats 缺失/非对象跳过 + reflow 缺省 0 轮
+        var multi = """
+                {
+                  "status": "PASS",
+                  "partial": false,
+                  "targets": [
+                    {
+                      "name": "a",
+                      "caseStats": { "total": 3, "passed": 2, "failed": 1, "skipped": 0 },
+                      "reflow": { "rounds": 2 }
+                    },
+                    { "name": "no-stats" },
+                    { "name": "bad-stats", "caseStats": "not-an-object" }
+                  ],
+                  "skipped": []
+                }
+                """;
+        var verdict = validate(false, "DONE", multi);
+
+        assertThat(verdict.success()).isTrue();
+        assertThat(verdict.targetCount()).isEqualTo(3);
+        assertThat(verdict.passedCases()).isEqualTo(2);
+        assertThat(verdict.failedCases()).isEqualTo(1);
+        assertThat(verdict.skippedCases()).isZero();
+        assertThat(verdict.roundsExceeded()).isFalse();
+    }
+
+    @Test
+    void judgeDoneFromConclusionSkipsMissingCaseStatsAndFlagsRounds() throws Exception {
+        // 结论文件主通道同分支：caseStats 缺失聚合为 0、多 target reflow 超 5 轮告警
+        var multi = """
+                {
+                  "status": "PASS",
+                  "partial": true,
+                  "targets": [
+                    { "name": "a", "caseStats": { "total": 1, "passed": 1, "failed": 0, "skipped": 0 },
+                      "reflow": { "rounds": 6 } },
+                    { "name": "b" }
+                  ],
+                  "skipped": []
+                }
+                """;
+        var verdict = validate(false, "garbage tail line", multi);
+
+        assertThat(verdict.success()).isTrue();
+        assertThat(verdict.verifyStatus()).isEqualTo("PASS");
+        assertThat(verdict.partial()).isTrue();
+        assertThat(verdict.targetCount()).isEqualTo(2);
+        assertThat(verdict.passedCases()).isEqualTo(1);
+        assertThat(verdict.failedCases()).isZero();
+        assertThat(verdict.roundsExceeded()).isTrue();
+    }
+
+    @Test
+    void judgeDoneWithNullStatusNodeFailsAsInvalidOutput() throws Exception {
+        // status 键存在但为 JSON null → status=null → 非 PASS/PARTIAL → OUTPUT_INVALID
+        var verdict = validate(false, "DONE", "{ \"status\": null, \"targets\": [] }");
+
+        assertThat(verdict.success()).isFalse();
+        assertThat(verdict.failureReason()).isEqualTo(TaskErrorCode.AI_MIGRATION_VERIFY_OUTPUT_INVALID);
+    }
+
+    @Test
+    void truncatedPiStreamFallsBackToMarkerScanOnEachEventType() throws Exception {
+        // 退化扫描分支：半截 JSON 时按原文键名扫描——toolCallId/toolName/assistantMessageEvent
+        // 三类键各自命中 INTERRUPTED
+        var byToolCallId = validate(false,
+                "...\n{\"type\":\"tool_execution_start\",\"toolCallId\":\"call_1\",\"toolNa", null);
+        var byToolName = validate(false,
+                "...\n{\"type\":\"tool_execution_start\",\"toolName\":\"rea", null);
+        var byAssistant = validate(false,
+                "...\n{\"type\":\"message_update\",\"assistantMessageEvent\":{", null);
+
+        assertThat(byToolCallId.failureReason()).isEqualTo("AI_MIGRATION_VERIFY_INTERRUPTED");
+        assertThat(byToolName.failureReason()).isEqualTo("AI_MIGRATION_VERIFY_INTERRUPTED");
+        assertThat(byAssistant.failureReason()).isEqualTo("AI_MIGRATION_VERIFY_INTERRUPTED");
+    }
+
+    @Test
+    void truncatedPiStreamScannerCoversNullPrefixAndMarkerFallback() {
+        // 私有扫描器分支直测：null 行、非 {"type": 前缀、完整 JSON 无 pi 键、半截 JSON 键扫描
+        Boolean nullLine = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                validator, "isTruncatedPiStream", (String) null);
+        Boolean nonJsonPrefix = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                validator, "isTruncatedPiStream", "DONE");
+        Boolean completeNoKey = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                validator, "isTruncatedPiStream", "{\"type\":\"unknown\"}");
+        Boolean completeWithToolName = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                validator, "isTruncatedPiStream", "{\"type\":\"tool_execution_end\",\"toolName\":\"read\"}");
+        Boolean truncatedWithToolName = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                validator, "isTruncatedPiStream", "{\"type\":\"tool_execution_end\",\"toolName\":\"rea");
+        Boolean truncatedNoKey = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                validator, "isTruncatedPiStream", "{\"type\":\"half\"");
+
+        assertThat(nullLine).isFalse();
+        assertThat(nonJsonPrefix).isFalse();
+        assertThat(completeNoKey).isFalse();
+        assertThat(completeWithToolName).isTrue();
+        assertThat(truncatedWithToolName).isTrue();
+        assertThat(truncatedNoKey).isFalse();
+    }
 }

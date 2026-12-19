@@ -11,7 +11,10 @@
   font-family: var(--ant-font-family-code);
 }
 
-.root {
+// .panelScope：三步流程第②③步面板（无 .root 祖先的宿主）复用本文件的样式分支。
+// 面板组件用 panelScope 包裹层自带该类；与 .root 分组后全部嵌套规则同时命中两种宿主。
+.root,
+.panelScope {
   display: flex;
   min-width: 0;
   min-height: 0;
@@ -269,6 +272,39 @@
 
       &[data-layout='single'] {
         grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    // 第②③步审查容器（VerifyReview/OptimizeReview 宿主）：无运行流程左栏，
+    // 直接两栏等高——左 FileReview 右 FileTree 常驻。宿主（panelScope）高度由
+    // 内容决定，flex:1 在其中塌陷为 0，因此显式给视口相对高度（与第①步审查态
+    // 的 calc(100dvh - 88px) 同思路）。
+    &[data-review][data-flow-review] {
+      flex: none;
+      height: calc(100dvh - 260px);
+      min-height: 420px;
+      grid-template-columns: minmax(0, 1fr) clamp(220px, 26%, 320px);
+      grid-template-rows: minmax(0, 1fr);
+
+      .review {
+        grid-column: 1;
+        grid-row: 1;
+
+        > * {
+          flex: none;
+        }
+
+        > :last-child {
+          flex: 1 1 0;
+          min-height: 0;
+        }
+      }
+
+      .files {
+        grid-column: 2;
+        grid-row: 1;
+        overflow: auto;
+        border-radius: var(--ant-border-radius-lg);
       }
     }
 
@@ -647,6 +683,14 @@
     color: var(--ant-color-text-secondary);
   }
 
+  // 结论卡（第②③步验证/优化结论复用入口卡容器）的详情体：头部下方纵向内容区。
+  .changeCardBody {
+    display: grid;
+    gap: 4px;
+    margin: 0;
+    padding: 4px 16px 12px;
+  }
+
   .review,
   .fileReview {
     display: flex;
@@ -908,6 +952,11 @@
     flex: none;
     padding-block: 4px 12px;
     border-block-end: 1px solid var(--ant-color-border-secondary);
+
+    &[data-review] {
+      border-block-end: 0;
+      padding-block-end: 0;
+    }
   }
 
   .verifyHeader {
@@ -942,6 +991,7 @@
   }
 
   .verifyConclusion {
+    @include mixins.section-title;
     margin: 0;
     font-weight: 600;
 
@@ -1044,5 +1094,39 @@
   .verifyPublished {
     margin: 0;
     color: var(--ant-color-success-text);
+  }
+
+  // 验证报告卡片：目标行按钮（展开报告原文）与原文预览
+  .reportTargetButton {
+    @include mixins.helper-text;
+    padding: 2px 0;
+    border: 0;
+    background: none;
+    color: var(--ant-color-text);
+    font-family: var(--ant-font-family-code);
+    text-align: start;
+    cursor: pointer;
+
+    &:hover,
+    &[aria-expanded='true'] {
+      color: var(--ant-color-primary-text);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--ant-color-primary);
+      outline-offset: 2px;
+    }
+  }
+
+  .reportPreview {
+    max-height: 320px;
+    margin: 6px 0 0;
+    padding: var(--ant-padding-sm);
+    overflow: auto;
+    white-space: pre-wrap;
+    border-radius: var(--ant-border-radius);
+    background: var(--ant-color-fill-quaternary);
+    font-family: var(--ant-font-family-code);
+    font-size: var(--ant-font-size-sm);
   }
 }

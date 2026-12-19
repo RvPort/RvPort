@@ -235,6 +235,88 @@ class AiMigrationVerifyFixServiceTests {
     }
 
     @Test
+    void extractFixUsesFixedVerifyEndHeadRangeIgnoringLaterRepoAdvance() throws Exception {
+        // 区间漂移防护：verifyEndHead 固化后，第③步优化推进仓库不改变验证修复区间
+        String verifiedHead = commitRealRepo(migrationRunId);
+        // 模拟验证期间的 pi 修复提交（verifyEndHead 指向它）
+        Path repo = tempDir.resolve("runs").resolve(migrationRunId.toString());
+        Files.writeString(repo.resolve("fix2.txt"), "second fix\n");
+        git(repo, "add", "-A");
+        git(repo, "commit", "-q", "-m", "fix: verify reflow");
+        String verifyEndHead = git(repo, "rev-parse", "HEAD").trim();
+        // 验证结束后，第③步优化又推进了仓库 HEAD
+        Files.writeString(repo.resolve("optimize.txt"), "optimize change\n");
+        git(repo, "add", "-A");
+        git(repo, "commit", "-q", "-m", "optimize: apply hot spot tuning");
+
+        AiMigrationVerifyRunView run = run(Map.of("verifiedHead", verifiedHead,
+                "verifyEndHead", verifyEndHead), "SUCCEEDED");
+
+        FixDiffView view = gateway.reflowFixPatch(run);
+
+        // 区间固定为 verifiedHead..verifyEndHead，不含优化的 optimize.txt
+        assertThat(view.hasFixes()).isTrue();
+        assertThat(view.baseRef()).isEqualTo(verifiedHead);
+        assertThat(view.headRef()).isEqualTo(verifyEndHead);
+        assertThat(view.files()).containsExactlyInAnyOrder("source.c", "fix.txt", "fix2.txt");
+        assertThat(view.patch()).doesNotContain("optimize.txt");
+    }
+
+    @Test
+    void extractFixFallsBackToCurrentHeadWhenVerifyEndHeadMissing() throws Exception {
+        // 历史兼容：旧 run 无 verifyEndHead 键，回退 verifiedHead..当前 HEAD 现行为
+        String verifiedHead = commitRealRepo(migrationRunId);
+
+        AiMigrationVerifyRunView run = run(Map.of("verifiedHead", verifiedHead), "FAILED");
+
+        FixDiffView view = gateway.reflowFixPatch(run);
+        assertThat(view.hasFixes()).isTrue();
+        assertThat(view.baseRef()).isEqualTo(verifiedHead);
+        assertThat(view.headRef()).isNotEqualTo(verifiedHead).hasSize(40);
+    }
+
+    @Test
+    void extractFixTreatsVerifyEndHeadEqualsVerifiedHeadAsNoFix() throws Exception {
+        // 验证期间 pi 未修改源码：verifyEndHead == verifiedHead → NO_FIX，
+        // 即使之后优化推进了仓库也不再误判（本 bug 的复现场景）
+        String verifiedHead = commitRealRepo(migrationRunId);
+        AiMigrationVerifyRunView run = run(Map.of("verifiedHead", verifiedHead,
+                "verifyEndHead", verifiedHead), "SUCCEEDED");
+
+        FixDiffView view = gateway.reflowFixPatch(run);
+
+        assertThat(view.hasFixes()).isFalse();
+    }
+
+    @Test
+    void extractFixFallsBackWhenVerifyEndHeadIsNullOrUnsafe() throws Exception {
+        // "null" 字符串（JSON 往返防御）→ 回退当前 HEAD 行为；unsafe ref 不在预览侧炸出，
+        // 与 verifiedHead 同口径处理（fail-open 预览侧）
+        String verifiedHead = commitRealRepo(migrationRunId);
+
+        FixDiffView nullString = gateway.reflowFixPatch(run(Map.of("verifiedHead", verifiedHead,
+                "verifyEndHead", "null"), "FAILED"));
+        assertThat(nullString.hasFixes()).isTrue(); // 回退现行为：verifiedHead..HEAD 有修复提交
+        assertThat(nullString.headRef()).isNotEqualTo(verifiedHead).hasSize(40);
+
+        FixDiffView unsafe = gateway.reflowFixPatch(run(Map.of("verifiedHead", verifiedHead,
+                "verifyEndHead", "HEAD; rm -rf"), "FAILED"));
+        assertThat(unsafe.hasFixes()).isFalse(); // 预览侧 fail-open：读不出区间即无修复
+    }
+
+    @Test
+    void requireFixPatchRejectsUnsafeVerifyEndHeadExplicitly() throws Exception {
+        // 发布资格判定（不 fail-open）对 unsafe verifyEndHead 同样显式 409
+        String verifiedHead = commitRealRepo(migrationRunId);
+        AiMigrationVerifyRunView run = run(Map.of("verifiedHead", verifiedHead,
+                "verifyEndHead", "HEAD; rm -rf"), "SUCCEEDED");
+
+        assertThatThrownBy(() -> gateway.requireFixPatch(run))
+                .isInstanceOf(ApiException.class)
+                .extracting("code").isEqualTo("AI_MIGRATION_VERIFY_FIX_UNAVAILABLE");
+    }
+
+    @Test
     void requireFixPatchRejectsUnsafeVerifiedHeadBeforeGitAccess() {
         // Task 3 交接约束②：verifiedHead 入 git 前统一 requireSafeRef——损坏 summary 上的注入形态
         // 在发布通道收敛为 409 FIX_UNAVAILABLE（与仓库不可用同一显式报错口径）
@@ -414,5 +496,96 @@ class AiMigrationVerifyFixServiceTests {
                 .isInstanceOf(ApiException.class)
                 .extracting("code").isEqualTo("AI_MIGRATION_VERIFY_FIX_UNAVAILABLE");
         verify(leases, never()).claimVerifyRepair(any(), any(), any(), any(), anyLong(), any());
+    }
+
+    // ---------- autoPublishFix（任务内收尾通道，修订 2/3） ----------
+
+    @Test
+    void autoPublishFixReturnsNoFixForMissingOrNonSucceededRun() {
+        // run 缺失 / 状态非 SUCCEEDED / 无任务引用：三形态一律 NO_FIX，不触发布链
+        when(verifyRepository.findRun(verifyRunId)).thenReturn(Optional.empty());
+        assertThat(service.autoPublishFix(verifyRunId)).containsEntry("status", "NO_FIX");
+
+        when(verifyRepository.findRun(verifyRunId)).thenReturn(Optional.of(
+                run(Map.of("verifiedHead", "a".repeat(40)), "FAILED")));
+        assertThat(service.autoPublishFix(verifyRunId)).containsEntry("status", "NO_FIX");
+
+        assertThat(service.autoPublishFix(UUID.randomUUID())).containsEntry("status", "NO_FIX");
+        verify(leases, never()).claimVerifyRepair(any(), any(), any(), any(), anyLong(), any());
+    }
+
+    @Test
+    void autoPublishFixReturnsNoFixWhenFixDiffHasNoFixes() throws Exception {
+        // verifyEndHead == verifiedHead（验证未修改源码）：NO_FIX，仓库未被读取即返回
+        String verifiedHead = commitRealRepo(migrationRunId);
+        when(verifyRepository.findRun(verifyRunId)).thenReturn(Optional.of(
+                run(Map.of("verifiedHead", verifiedHead, "verifyEndHead", verifiedHead), "SUCCEEDED")));
+
+        assertThat(service.autoPublishFix(verifyRunId)).containsEntry("status", "NO_FIX");
+        verify(leases, never()).claimVerifyRepair(any(), any(), any(), any(), anyLong(), any());
+        verify(publications, never()).publish(any(), any(), any(), anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void autoPublishFixPublishesThroughVerifyRepairAndReturnsPublished() throws Exception {
+        // 有修复：走 VERIFY_REPAIR 租约 + 发布链（与 publishFix 同一 publishFixInternal 主体）
+        String verifiedHead = commitRunRepoWithSourceTree(migrationRunId, "original\n", "fixed\n");
+        SourceWorkspace workspace = workspace();
+        mockHappyPath(verifiedHead, workspace);
+        SourceRepairSession claimed = new SourceRepairSession(UUID.randomUUID(), projectId, taskCreatorId,
+                verifyTaskId, null, SourceRepairSession.Kind.VERIFY_REPAIR, baselineCommit, 4, 3,
+                SourceRepairSession.Status.ACTIVE, OffsetDateTime.now().plusMinutes(15), "unused");
+        when(leases.claimVerifyRepair(eq(projectId), eq(taskCreatorId), eq(verifyTaskId),
+                eq(baselineCommit), eq(3L), any())).thenReturn(claimed);
+        when(publications.publish(eq(claimed), any(), any(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(Map.of("status", "PUBLISHED", "commit", "d".repeat(40),
+                        "sourceRevisionId", UUID.randomUUID().toString()));
+
+        Map<String, Object> result = service.autoPublishFix(verifyRunId);
+
+        assertThat(result.get("status")).isEqualTo("PUBLISHED");
+        assertThat(result.get("published")).isEqualTo(Boolean.TRUE);
+        assertThat(result.get("projectCommit")).isEqualTo("d".repeat(40));
+        assertThat(result.get("sourceRevisionId")).isNotNull();
+    }
+
+    @Test
+    void autoPublishFixDowngradesDivergenceToFastForwardBlocked() throws Exception {
+        // 项目 head 与补丁基线分叉：发布链 409 → 降级 FAST_FORWARD_BLOCKED（不推翻验证结论）
+        String verifiedHead = commitRunRepoWithSourceTree(migrationRunId, "original\n", "fixed\n");
+        Path importSource = Files.createTempDirectory(tempDir, "diverged-auto-");
+        Files.createDirectories(importSource.resolve("source"));
+        Files.writeString(importSource.resolve("source/a.c"), "manually edited\n");
+        String diverged = projectGit.prepare(projectRepo, importSource.resolve("source"), baselineCommit,
+                "人工编辑 / manual edit").commit();
+        SourceWorkspace workspace = new SourceWorkspace(projectId, "ARCHIVE", baselineCommit, baselineCommit,
+                diverged, UUID.randomUUID(), UUID.randomUUID(), SourceWorkspace.State.BASELINE_PENDING, 4, 1, 2,
+                projectRepo.toString());
+        mockHappyPath(verifiedHead, workspace);
+
+        Map<String, Object> result = service.autoPublishFix(verifyRunId);
+
+        assertThat(result.get("status")).isEqualTo("FAST_FORWARD_BLOCKED");
+        verify(leases, never()).claimVerifyRepair(any(), any(), any(), any(), anyLong(), any());
+    }
+
+    @Test
+    void autoPublishFixDowngradesPublishFailureWithReason() throws Exception {
+        // 发布服务异常：降级 PUBLISH_FAILED 并携带 reason（不推翻验证结论）
+        String verifiedHead = commitRunRepoWithSourceTree(migrationRunId, "original\n", "fixed\n");
+        SourceWorkspace workspace = workspace();
+        mockHappyPath(verifiedHead, workspace);
+        SourceRepairSession claimed = new SourceRepairSession(UUID.randomUUID(), projectId, taskCreatorId,
+                verifyTaskId, null, SourceRepairSession.Kind.VERIFY_REPAIR, baselineCommit, 4, 3,
+                SourceRepairSession.Status.ACTIVE, OffsetDateTime.now().plusMinutes(15), "unused");
+        when(leases.claimVerifyRepair(eq(projectId), eq(taskCreatorId), eq(verifyTaskId),
+                eq(baselineCommit), eq(3L), any())).thenReturn(claimed);
+        when(publications.publish(eq(claimed), any(), any(), anyString(), anyString(), anyString(), anyString()))
+                .thenThrow(new RuntimeException("publish down"));
+
+        Map<String, Object> result = service.autoPublishFix(verifyRunId);
+
+        assertThat(result.get("status")).isEqualTo("PUBLISH_FAILED");
+        assertThat(result.get("reason")).isEqualTo("publish down");
     }
 }

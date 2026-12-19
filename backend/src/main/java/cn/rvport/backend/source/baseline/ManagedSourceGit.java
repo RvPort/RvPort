@@ -77,6 +77,14 @@ public class ManagedSourceGit {
         return text(git.run(repository,null,4096,"rev-parse","--verify",commit+"^{tree}"));
     }
 
+    /** 提交的第一父提交哈希（根提交返回空串）；校验入参与结果均为 40/64 位十六进制。 */
+    public String parentOf(Path repository,String commit) {
+        SourceWorkspace.requireCommit(commit);
+        String parent=text(git.run(repository,null,4096,"rev-parse","--verify",commit+"^"));
+        if(!parent.matches("[0-9a-f]{40}|[0-9a-f]{64}"))return "";
+        return parent;
+    }
+
     /** 平台提交与上游提交分别验证，不能将展开提交与远端作直接快进比较。 */
     public Prepared importExpanded(Path repository, Path fetched, String commit, String parent,
             cn.rvport.backend.source.submodule.GitOrigin incoming,

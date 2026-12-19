@@ -7,6 +7,7 @@ package cn.rvport.backend.jooq.tables;
 import cn.rvport.backend.jooq.Indexes;
 import cn.rvport.backend.jooq.Keys;
 import cn.rvport.backend.jooq.Public;
+import cn.rvport.backend.jooq.tables.AiMigrationOptimizeRuns.AiMigrationOptimizeRunsPath;
 import cn.rvport.backend.jooq.tables.AiMigrationRuns.AiMigrationRunsPath;
 import cn.rvport.backend.jooq.tables.AiMigrationVerifyRuns.AiMigrationVerifyRunsPath;
 import cn.rvport.backend.jooq.tables.Archives.ArchivesPath;
@@ -41,6 +42,8 @@ import cn.rvport.backend.jooq.tables.TestComparisonRuns.TestComparisonRunsPath;
 import cn.rvport.backend.jooq.tables.TestRuns.TestRunsPath;
 import cn.rvport.backend.jooq.tables.ToolRuns.ToolRunsPath;
 import cn.rvport.backend.jooq.tables.Users.UsersPath;
+import cn.rvport.backend.jooq.tables.ValidationArtifactLeases.ValidationArtifactLeasesPath;
+import cn.rvport.backend.jooq.tables.ValidationTestRequests.ValidationTestRequestsPath;
 import cn.rvport.backend.jooq.tables.records.TasksRecord;
 
 import java.time.OffsetDateTime;
@@ -334,6 +337,19 @@ public class Tasks extends TableImpl<TasksRecord> {
             _projects = new ProjectsPath(this, Keys.TASKS__TASKS_PROJECT_ID_FKEY, null);
 
         return _projects;
+    }
+
+    private transient AiMigrationOptimizeRunsPath _aiMigrationOptimizeRuns;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.ai_migration_optimize_runs</code> table
+     */
+    public AiMigrationOptimizeRunsPath aiMigrationOptimizeRuns() {
+        if (_aiMigrationOptimizeRuns == null)
+            _aiMigrationOptimizeRuns = new AiMigrationOptimizeRunsPath(this, null, Keys.AI_MIGRATION_OPTIMIZE_RUNS__AI_MIGRATION_OPTIMIZE_RUNS_TASK_ID_FKEY.getInverseKey());
+
+        return _aiMigrationOptimizeRuns;
     }
 
     private transient AiMigrationRunsPath _aiMigrationRuns;
@@ -768,6 +784,32 @@ public class Tasks extends TableImpl<TasksRecord> {
         return _toolRuns;
     }
 
+    private transient ValidationArtifactLeasesPath _validationArtifactLeases;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.validation_artifact_leases</code> table
+     */
+    public ValidationArtifactLeasesPath validationArtifactLeases() {
+        if (_validationArtifactLeases == null)
+            _validationArtifactLeases = new ValidationArtifactLeasesPath(this, null, Keys.VALIDATION_ARTIFACT_LEASES__VALIDATION_ARTIFACT_LEASES_TASK_ID_FKEY.getInverseKey());
+
+        return _validationArtifactLeases;
+    }
+
+    private transient ValidationTestRequestsPath _validationTestRequests;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.validation_test_requests</code> table
+     */
+    public ValidationTestRequestsPath validationTestRequests() {
+        if (_validationTestRequests == null)
+            _validationTestRequests = new ValidationTestRequestsPath(this, null, Keys.VALIDATION_TEST_REQUESTS__VALIDATION_TEST_REQUESTS_TASK_ID_FKEY.getInverseKey());
+
+        return _validationTestRequests;
+    }
+
     @Override
     public List<Check<TasksRecord>> getChecks() {
         return Arrays.asList(
@@ -775,7 +817,7 @@ public class Tasks extends TableImpl<TasksRecord> {
             Internal.createCheck(this, DSL.name("tasks_retry_count_chk"), "((retry_count >= 0))", true),
             Internal.createCheck(this, DSL.name("tasks_status_chk"), "((status = ANY (ARRAY['PENDING'::text, 'QUEUED'::text, 'RUNNING'::text, 'SUCCEEDED'::text, 'FAILED'::text, 'CANCELLED'::text, 'TIMEOUT'::text])))", true),
             Internal.createCheck(this, DSL.name("tasks_timeout_seconds_chk"), "(((timeout_seconds IS NULL) OR (timeout_seconds > 0)))", true),
-            Internal.createCheck(this, DSL.name("tasks_type_chk"), "((type = ANY (ARRAY['SOURCE_GIT_SYNC'::text, 'SOURCE_DEPLOY'::text, 'ENV_TEST_CONNECTION'::text, 'ENV_COLLECT'::text, 'ENV_RUN_SCRIPT'::text, 'DEPENDENCY_ANALYSIS'::text, 'DEPENDENCY_AUTO_FIX'::text, 'KB_SCAN'::text, 'REPORT_GENERATE'::text, 'REPORT_COMPARE'::text, 'RECHECK_DIFF'::text, 'BUILD_VALIDATION'::text, 'AUTOMATED_TEST'::text, 'TEST_LOG_COMPARE'::text, 'ARCHIVE_PROJECT'::text, 'FLOATING_POINT_ANALYSIS'::text, 'MEMORY_ORDER_ANALYSIS'::text, 'AI_MIGRATION'::text, 'AI_MIGRATION_VERIFY'::text])))", true)
+            Internal.createCheck(this, DSL.name("tasks_type_chk"), "((type = ANY (ARRAY['SOURCE_GIT_SYNC'::text, 'SOURCE_DEPLOY'::text, 'ENV_TEST_CONNECTION'::text, 'ENV_COLLECT'::text, 'ENV_RUN_SCRIPT'::text, 'DEPENDENCY_ANALYSIS'::text, 'DEPENDENCY_AUTO_FIX'::text, 'KB_SCAN'::text, 'REPORT_GENERATE'::text, 'REPORT_COMPARE'::text, 'RECHECK_DIFF'::text, 'BUILD_VALIDATION'::text, 'AUTOMATED_TEST'::text, 'TEST_LOG_COMPARE'::text, 'ARCHIVE_PROJECT'::text, 'FLOATING_POINT_ANALYSIS'::text, 'MEMORY_ORDER_ANALYSIS'::text, 'AI_MIGRATION'::text, 'AI_MIGRATION_VERIFY'::text, 'AI_MIGRATION_OPTIMIZE'::text])))", true)
         );
     }
 
