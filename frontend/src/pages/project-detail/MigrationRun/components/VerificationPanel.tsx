@@ -30,6 +30,7 @@ import { TaskLogPanel } from '../../StageDrawer/components/TaskLogPanel'
 import ChangeCard from './ChangeCard'
 import FileReview from './FileReview'
 import FileTree from './FileTree'
+import VerifyReportCard from './VerifyReportCard'
 import VerifyReview from './VerifyReview'
 // 静态引用 FileReview/FileTree：其 CSS Module（index.module.scss 的产物）被归到 FileReview chunk，
 // 面板自身在未进入审查模式时不加载该 chunk 会裸样式。静态 import 让 CSS 随面板 chunk 一起加载。
@@ -350,8 +351,12 @@ export default function VerificationPanel({
           />
         </div>
       ) : view === 'review' && latest && latestSucceeded && (showFix || noFixCard) ? (
-        <VerifyReview patch={showFix && fixDiff ? (fixDiff.patch ?? '') : ''}
-          reason={fixDiff?.reason ?? undefined} noFix={!showFix} />
+        <VerifyReview
+          patch={showFix && fixDiff ? (fixDiff.patch ?? '') : ''}
+          reason={fixDiff?.reason ?? undefined}
+          noFix={!showFix}
+          reports={reports}
+        />
       ) : latest ? (
         <>
           <VerifySummary verification={latest} />
@@ -375,41 +380,6 @@ export default function VerificationPanel({
         <p className={styles.verifyEmpty}>尚未发起 AI 构建验证</p>
       )}
       </section>
-    </div>
-  )
-}
-
-/** 验证报告卡片（修订 5）：展示 docs/verification/<目标>/ 已发布的目标列表，可展开报告原文。 */
-function VerifyReportCard({ reports }: {
-  reports: { target: string; report: string | null; coverage: string | null }[]
-}) {
-  const [openTarget, setOpenTarget] = useState<string>()
-  const open = reports.find(({ target }) => target === openTarget)
-  return (
-    <div className={styles.verifyFix} aria-label="验证报告">
-      <h4 className={styles.verifyFixTitle}>验证报告</h4>
-      <ul className={styles.verifyFixFiles} aria-label="验证报告目标">
-        {reports.map(({ target }) => (
-          <li key={target}>
-            <button
-              type="button"
-              aria-expanded={openTarget === target}
-              onClick={() => setOpenTarget(openTarget === target ? undefined : target)}
-            >
-              docs/verification/{target}/report.md
-            </button>
-          </li>
-        ))}
-      </ul>
-      {open?.report ? (
-        <pre className={styles.reportPreview}>{open.report}</pre>
-      ) : null}
-      {open?.coverage ? (
-        <details className={styles.verifyFixPatch}>
-          <summary>覆盖率明细（coverage.txt）</summary>
-          <pre>{open.coverage}</pre>
-        </details>
-      ) : null}
     </div>
   )
 }

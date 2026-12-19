@@ -7,6 +7,7 @@ import type { AiMigrationResultEntry } from '@/types/project/ai-migration'
 import { useReviewFiles } from '../reviewFiles'
 import FileReview from './FileReview'
 import FileTree from './FileTree'
+import VerifyReportCard from './VerifyReportCard'
 
 import styles from '../index.module.scss'
 
@@ -14,10 +15,12 @@ import styles from '../index.module.scss'
  * 第②步审查模式：与第①步同构的 FileReview + FileTree 布局。
  * 数据 = fix-diff 补丁（verifiedHead..HEAD 的修复改动）；结论视图为修复说明单条目。
  */
-export default function VerifyReview({ patch, reason, noFix = false }: {
+export default function VerifyReview({ patch, reason, noFix = false, reports = [] }: {
   patch: string
   reason?: string
   noFix?: boolean
+  /** 已发布进源码树的验证报告（docs/verification/<目标>/）；noFix 时右栏展示 */
+  reports?: { target: string; report: string | null; coverage: string | null }[]
 }) {
   const review = useReviewFiles(patch, useMemo(() => (noFix || reason ? [{
     id: noFix ? 'verify-pass' : 'verify-reflow',
@@ -85,16 +88,20 @@ export default function VerifyReview({ patch, reason, noFix = false }: {
         />
       </section>
       <aside className={styles.files} id="verify-file-picker" aria-label="修复文件列表">
-        <FileTree
-          files={effective.files}
-          expandFolders
-          unlinked={0}
-          selectedPath={file?.path}
-          onSelect={(path) => {
-            setSelected(path)
-            pickerButton.current?.focus()
-          }}
-        />
+        {noFix && reports.length ? (
+          <VerifyReportCard reports={reports} compact />
+        ) : (
+          <FileTree
+            files={effective.files}
+            expandFolders
+            unlinked={0}
+            selectedPath={file?.path}
+            onSelect={(path) => {
+              setSelected(path)
+              pickerButton.current?.focus()
+            }}
+          />
+        )}
       </aside>
     </div>
   )
