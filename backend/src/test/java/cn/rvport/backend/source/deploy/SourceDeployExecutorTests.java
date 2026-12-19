@@ -96,6 +96,8 @@ class SourceDeployExecutorTests {
         UUID taskId = UUID.randomUUID();
         SourceRevisionView revision = revision(projectId, tempDir);
         Files.writeString(tempDir.resolve("main.c"), "int main(void) { return 0; }\n");
+        Files.createDirectories(tempDir.resolve("vendor/nested"));
+        Files.writeString(tempDir.resolve("vendor/nested/dependency.h"), "#define DEPENDENCY_REPAIRED 1\n");
         EnvironmentView environment = environment(projectId, "/workspace");
         SourceDeployRunView pending = run(UUID.randomUUID(), projectId, taskId, revision.id(), environment.id(), "/workspace/rvport-sources/" + revision.id(), TaskStatus.PENDING);
         when(context.task()).thenReturn(task(taskId, projectId));
@@ -107,14 +109,25 @@ class SourceDeployExecutorTests {
         when(toolRunRepository.create(eq(projectId), eq(taskId), any(), any(), any(), eq(TaskStatus.RUNNING), any())).thenReturn(UUID.randomUUID());
         lenient().when(credentialService.sshRuntimeCredential(environment.credentialId(), projectId))
                 .thenReturn(new CredentialService.SshRuntimeCredential(environment.credentialId(), CredentialKind.SSH_KEY, "root", null, "key", null));
-        when(sshClientAdapter.execute(any(SshCommandRequest.class))).thenReturn(new SshCommandResult(0, "SOURCE_DEPLOY=ok\n", "", Duration.ofMillis(20)));
+        when(sshClientAdapter.execute(any(SshCommandRequest.class))).thenAnswer(call -> {
+            SshCommandRequest command=call.getArgument(0);
+            var contents=new java.util.HashMap<String,String>();
+            try(var archive=new org.apache.commons.compress.archivers.tar.TarArchiveInputStream(
+                    new java.util.zip.GZIPInputStream(command.stdinStream()))) {
+                org.apache.commons.compress.archivers.tar.TarArchiveEntry entry;
+                while((entry=archive.getNextEntry())!=null)if(entry.isFile())contents.put(entry.getName(),new String(archive.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8));
+            }
+            assertThat(contents).containsEntry("vendor/nested/dependency.h","#define DEPENDENCY_REPAIRED 1\n");
+            assertThat(contents.keySet()).noneMatch(path->path.contains(".git"));
+            return new SshCommandResult(0,"SOURCE_DEPLOY=ok\n","",Duration.ofMillis(20));
+        });
         lenient().when(sourceDeployRepository.findById(pending.id())).thenReturn(Optional.of(pending));
 
         SourceDeployRunView result = executor().ensureDeployed(request(projectId, taskId, revision.id(), environment.id(), 3L, null), context);
 
         assertThat(result.id()).isEqualTo(pending.id());
         verify(sourceDeployRepository).markRunning(pending.id());
-        verify(sourceDeployRepository).markFinished(eq(pending.id()), eq(TaskStatus.SUCCEEDED), eq(1), any(), eq(0), any());
+        verify(sourceDeployRepository).markFinished(eq(pending.id()), eq(TaskStatus.SUCCEEDED), eq(2), any(), eq(0), any());
         verify(sshClientAdapter).execute(any(SshCommandRequest.class));
     }
 

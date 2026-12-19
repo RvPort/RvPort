@@ -928,4 +928,49 @@ class AiMigrationVerifyRuntimeTests {
         verify(context, atLeastOnce()).log(eq(cn.rvport.backend.task.TaskLogType.STDERR),
                 org.mockito.ArgumentMatchers.contains("VERIFY_RESULT_STORE_FAILURE"));
     }
+
+    @Test
+    void hostWorkspaceTranslatesRootPrefixWhenHostRootDiffers() throws Exception {
+        // hostWorkspace 分支：workspaceHostRoot 与 workspaceRoot 不同 → 前缀替换
+        var hostRoot = Files.createDirectories(workspaceRoot.resolve("host-root"));
+        var props = AiMigrationExecutorProperties.forMode("container", workspaceRoot.toString(), hostRoot.toString());
+        var runtimeHost = new AiMigrationVerifyRuntime(verifyRepository, migrationRepository,
+                new AiMigrationWorkspaceGateway(props), models, props, containers,
+                new AiMigrationVerifyArtifacts(artifactStorage, artifactRepository), mapper, fixService,
+                mock(VerifyReportPublisher.class));
+        Path nested = workspaceRoot.resolve("runs").resolve("abc");
+        Path translated = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                runtimeHost, "hostWorkspace", nested);
+        assertThat(translated).isEqualTo(hostRoot.resolve("runs").resolve("abc"));
+    }
+
+
+    @Test
+    void logExecutorOutcomeToleratesNullStreamsAndHostWorkspaceReturnsNonRootPath() throws Exception {
+        // logExecutorOutcome 剩余分支：stdout/stderr 均为 null（非空字符串变体之外）→ 直接 return
+        var nullStreams = new ExecutorContainerResult(0, false, null, null, null);
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                runtime, "logExecutorOutcome", context, nullStreams);
+
+        // hostWorkspace 剩余分支：路径不在 workspaceRoot 下（系统临时目录）→ 原样返回
+        Path outside = Files.createDirectories(Path.of("/tmp/host-ws-outside")).resolve(UUID.randomUUID().toString());
+        Path translated = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                runtime, "hostWorkspace", outside);
+        assertThat(translated).isEqualTo(outside);
+    }
+
+
+    @Test
+    void logExecutorOutcomeCoversStderrOnlyVariant() throws Exception {
+        // logExecutorOutcome 最后分支：stdout 空、stderr 非空（反向变体）
+        var stderrOnly = new ExecutorContainerResult(1, false, "", "error trace", "");
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                runtime, "logExecutorOutcome", context, stderrOnly);
+        // 日志行含 stderr 长度信息（stderrChars=12 = "error trace" 长度）
+        org.mockito.ArgumentCaptor<String> logCaptor =
+                org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(context, atLeastOnce()).log(eq(cn.rvport.backend.task.TaskLogType.STDOUT),
+                logCaptor.capture());
+        assertThat(logCaptor.getValue()).contains("stderrChars=11");
+    }
 }

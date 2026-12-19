@@ -156,4 +156,32 @@ class AiMigrationOptimizeDiffServiceTests {
 
         assertThat(view.hasDiff()).isFalse();
     }
+
+    @Test
+    void optimizeDiffToleratesNullSummaryMapAndBlankAppliedCommit() throws Exception {
+        // optimizeDiff 分支：summary 为 null（键缺失形态）与 appliedCommit 为空白字符串 → 均 noDiff
+        when(optimizeRepository.findRun(optimizeRunId)).thenReturn(Optional.of(run(null)));
+        assertThat(service.optimizeDiff(optimizeRunId, actorId, false).hasDiff()).isFalse();
+        when(optimizeRepository.findRun(optimizeRunId)).thenReturn(Optional.of(run(Map.of("appliedCommit", "  "))));
+        assertThat(service.optimizeDiff(optimizeRunId, actorId, false).hasDiff()).isFalse();
+    }
+
+    @Test
+    void optimizeDiffEmptyPatchFromAllowEmptyCommitReturnsNoDiff() throws Exception {
+        // --allow-empty 优化提交：appliedCommit 有值但相对父提交 patch 为空 → noDiff
+        Path repo = Files.createDirectories(tempDir.resolve("runs").resolve(migrationRunId.toString()));
+        var repoService = new MigrationRepoService(new MigrationRepoService.ProcessGitCli());
+        repoService.initialize(repo);
+        Files.createDirectories(repo.resolve("source"));
+        Files.writeString(repo.resolve("source/a.c"), "same\n");
+        repoService.commit(repo, "manual", "init", "rvport-init", "first-init", false);
+        repoService.commit(repo, "ai", "end", "rvport-optimize", "optimize-apply", true);
+        String applied = repoService.headHashOrThrow(repo);
+        when(optimizeRepository.findRun(optimizeRunId)).thenReturn(Optional.of(
+                run(Map.of("appliedCommit", applied))));
+
+        var view = service.optimizeDiff(optimizeRunId, actorId, false);
+
+        assertThat(view.hasDiff()).isFalse();
+    }
 }

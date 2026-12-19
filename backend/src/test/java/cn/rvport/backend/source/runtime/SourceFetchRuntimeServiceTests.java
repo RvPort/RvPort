@@ -43,6 +43,15 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
 class SourceFetchRuntimeServiceTests {
+    @Test void totalWindowHonorsRemainingTaskDeadline() {
+        var now=java.time.Instant.parse("2026-12-11T00:00:00Z");
+        for(Integer seconds:new Integer[]{null,0,20,600}) {
+            var task=new TaskView(UUID.randomUUID(),UUID.randomUUID(),"SOURCE_GIT_SYNC",TaskStatus.RUNNING,0,null,UUID.randomUUID(),
+                    null,null,OffsetDateTime.ofInstant(now.minusSeconds(10),java.time.ZoneOffset.UTC),null,seconds,null,null,0);
+            assertThat(SourceFetchRuntimeService.deadline(task,now,300)).isEqualTo(now.plusSeconds(seconds!=null && seconds==20?10:300));
+        }
+        assertThat(SourceFetchRuntimeService.deadline(context(UUID.randomUUID(),UUID.randomUUID(),UUID.randomUUID()).task(),now,0)).isEqualTo(now.plusSeconds(1));
+    }
 
     @Mock
     private SourceRepository sourceRepository;
@@ -62,7 +71,12 @@ class SourceFetchRuntimeServiceTests {
     @Mock
     private TaskEventService taskEventService;
     @Mock private cn.rvport.backend.source.baseline.SourceImportService imports;
+    @Mock private cn.rvport.backend.source.submodule.GitOriginRepository origins;
+    @Mock private cn.rvport.backend.source.submodule.GitSubmoduleResolver submodules;
+
     @org.junit.jupiter.api.BeforeEach void importedResult() throws Exception {
+        org.mockito.Mockito.lenient().when(submodules.budget(any(),any(),any())).thenAnswer(call -> new cn.rvport.backend.source.submodule.GitImportBudget(call.getArgument(0), 1000000, call.getArgument(1), call.getArgument(2)));
+        org.mockito.Mockito.lenient().when(submodules.resolve(any(),any(),any(),anyBoolean(),any(),any())).thenAnswer(call -> new cn.rvport.backend.source.submodule.GitSubmoduleResolver.Result(call.getArgument(1),null));
         org.mockito.Mockito.lenient().when(imports.preflight(any(),anyBoolean())).thenReturn(new cn.rvport.backend.source.baseline.SourceImportService.Expected(null,null));
         org.mockito.Mockito.lenient().when(imports.publish(any(),any(),any(),any())).thenAnswer(call->{
             TaskExecutionContext execution=call.getArgument(3);return execution.publish(()->(SourceRevisionView)call.getArgument(0));
@@ -80,12 +94,36 @@ class SourceFetchRuntimeServiceTests {
         assertThat(runtime.sync(input(project,importId,null,null,false),execution)).isSameAs(revision);
         verify(imports,never()).preflight(any(),anyBoolean());org.mockito.Mockito.verifyNoInteractions(toolRunRepository,sourceRepository);
     }
+    @Test void retryFetchesFrozenCommitButKeepsRequestedBranchForAudit()throws Exception {
+        UUID project=UUID.randomUUID(),task=UUID.randomUUID(),id=UUID.randomUUID();String frozen="a".repeat(40);
+        var execution=context(task,project,UUID.randomUUID());
+        when(projectRepository.findById(project)).thenReturn(java.util.Optional.of(project(project,UUID.randomUUID(),null)));
+        when(origins.pinned(eq(project),eq(task),eq(id),any())).thenReturn(frozen);
+        var runtime=service(command->{assertThat(command.gitBranch()).isNull();assertThat(command.gitCommit()).isEqualTo(frozen);
+            writeFile(command.worktreeDir(),"candidate.txt","fixed");return new GitSyncResult(0,"","",frozen,Duration.ZERO);});
+        runtime.sync(input(project,id,"main",null,false),execution);
+        var captor=ArgumentCaptor.forClass(GitSyncCommand.class);
+        verify(submodules).resolve(captor.capture(),eq(frozen),eq(id),eq(false),any(),eq(execution));
+        assertThat(captor.getValue().gitBranch()).isEqualTo("main");
+        verify(origins).pin(eq(project),eq(task),eq(id),any(),eq(frozen));
+        try(var paths=Files.list(tempDir.resolve(project.toString()))){assertThat(paths).isEmpty();}
+    }
     @Test void changedExpectedWorkspaceStopsBeforeGitOrToolRun() {
         UUID project=UUID.randomUUID(),actor=UUID.randomUUID();
         when(imports.preflight(project,false)).thenReturn(new cn.rvport.backend.source.baseline.SourceImportService.Expected("a".repeat(40),2L));
         var runtime=service(command->{throw new AssertionError("stale import fetched");});
         assertThatThrownBy(()->runtime.sync(input(project,UUID.randomUUID(),null,null,false),context(UUID.randomUUID(),project,actor))).extracting("code").isEqualTo("SOURCE_INPUT_SUPERSEDED");
         org.mockito.Mockito.verifyNoInteractions(toolRunRepository,sourceRepository);
+    }
+
+    @Test void cancellationDuringFetchKeepsCancellationAndNeverPublishesFailureOnInterruptedThread() {
+        UUID project=UUID.randomUUID(),actor=UUID.randomUUID();var execution=context(UUID.randomUUID(),project,actor);
+        when(projectRepository.findById(project)).thenReturn(java.util.Optional.of(project(project,actor,null)));
+        var runtime=service(command->{throw new cn.rvport.backend.worker.TaskCancelledException("取消");});
+        assertThatThrownBy(()->runtime.sync(input(project,UUID.randomUUID(),null,null,false),execution))
+                .isInstanceOf(cn.rvport.backend.worker.TaskCancelledException.class);
+        org.mockito.Mockito.verifyNoInteractions(sourceRepository);
+        verify(toolRunRepository,never()).finish(any(),any(),any(),any());
     }
 
     @Test
@@ -147,10 +185,10 @@ class SourceFetchRuntimeServiceTests {
 
         assertThatThrownBy(() -> service.sync(input(projectId, importId, null, null, true), context))
                 .isInstanceOf(TaskExecutionException.class)
-                .hasMessage("Git 同步失败");
+                .extracting("errorCode").isEqualTo("SOURCE_SUBMODULE_FETCH_FAILED");
 
         assertThat(tempDir.resolve(projectId.toString()).resolve(".tmp-" + taskId)).doesNotExist();
-        verify(sourceRepository).failImport(importId, "Git 同步失败");
+        verify(sourceRepository).failImport(eq(importId), org.mockito.ArgumentMatchers.contains("MAIN_FETCH"));
         verify(sourceRepository, never()).createGit(any(), any(), any(), any(), any(), any(), any(), any(), anyBoolean(), any());
         verify(sourceRepository, never()).clearActive(projectId);
         verify(toolRunRepository).finish(eq(toolRunId), eq(TaskStatus.FAILED), eq(1), any());
@@ -275,7 +313,7 @@ class SourceFetchRuntimeServiceTests {
         RvPortProperties defaults = new RvPortProperties(null, null, new RvPortProperties.Worker(false));
         SourceFetchRuntimeService defaultService = new SourceFetchRuntimeService(
                 sourceRepository, projectRepository, credentialService, command -> null, toolRunRepository,
-                defaults, optimizationCycleService, taskEventService,imports);
+                defaults, optimizationCycleService, taskEventService,imports,origins,submodules);
         Path root = ReflectionTestUtils.invokeMethod(defaultService, "sourceRoot");
         assertThat(root).isAbsolute().isEqualTo(Path.of("runtime", "sources").toAbsolutePath().normalize());
         assertThat((String) ReflectionTestUtils.invokeMethod(defaultService, "blankToNull", (String) null)).isNull();
@@ -288,7 +326,7 @@ class SourceFetchRuntimeServiceTests {
                 new RvPortProperties.Runtime("logs", "archives", "uploads", " "), null, new RvPortProperties.Worker(false));
         SourceFetchRuntimeService blankService = new SourceFetchRuntimeService(
                 sourceRepository, projectRepository, credentialService, command -> null, toolRunRepository,
-                blankRuntime, optimizationCycleService, taskEventService,imports);
+                blankRuntime, optimizationCycleService, taskEventService,imports,origins,submodules);
         assertThat((Path) ReflectionTestUtils.invokeMethod(blankService, "sourceRoot"))
                 .isEqualTo(root);
     }
@@ -315,7 +353,7 @@ class SourceFetchRuntimeServiceTests {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<java.util.Map<String, Object>> summary = ArgumentCaptor.forClass(java.util.Map.class);
         verify(toolRunRepository).finish(eq(toolRunId), eq(TaskStatus.FAILED), eq(4), summary.capture());
-        assertThat(summary.getValue()).containsEntry("hasCredential", true);
+        assertThat(summary.getValue()).containsEntry("phase", "MAIN_FETCH").containsEntry("retryable",false).containsEntry("reason","UNKNOWN");
     }
 
     private SourceFetchRuntimeService service(GitClientAdapter adapter) {
@@ -327,7 +365,7 @@ class SourceFetchRuntimeServiceTests {
                 toolRunRepository,
                 new RvPortProperties(new RvPortProperties.Runtime("logs", "archives", "uploads", tempDir.toString()), null, new RvPortProperties.Worker(false)),
                 optimizationCycleService,
-                taskEventService,imports
+                taskEventService,imports,origins,submodules
         );
     }
 

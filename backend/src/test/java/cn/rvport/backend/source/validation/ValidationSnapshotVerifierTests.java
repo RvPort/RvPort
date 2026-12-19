@@ -16,6 +16,7 @@ class ValidationSnapshotVerifierTests {
         var verifier=new ValidationSnapshotVerifier(workspaces,git);
         Path repo=root.resolve("managed.git"),source=Files.createDirectory(root.resolve("source"));
         git.initialize(repo);Files.writeString(source.resolve("main.c"),"BEFORE\n");
+        Files.createDirectories(source.resolve("vendor/nested"));Files.writeString(source.resolve("vendor/nested/dep.h"),"DEPENDENCY_BEFORE\n");
         Files.writeString(source.resolve("test.sh"),"#!/bin/sh\necho AFTER\n");
         Files.setPosixFilePermissions(source.resolve("test.sh"),PosixFilePermissions.fromString("rwxr-xr-x"));
         var commit=git.prepare(repo,source,null,"initial");var project=UUID.randomUUID();var revision=UUID.randomUUID();
@@ -25,6 +26,9 @@ class ValidationSnapshotVerifierTests {
         var snapshot=new ValidationSourceSnapshot(project,revision,commit.commit(),commit.tree(),"BASELINE",null,null,null,
                 "identity",ValidationSourceSnapshot.Mode.CURRENT,1,List.of());
         Path fixed=root.resolve("fixed");git.materialize(repo,commit.commit(),fixed);verifier.verify(snapshot,fixed);
+        Files.writeString(fixed.resolve("vendor/nested/dep.h"),"DEPENDENCY_AFTER\n");
+        assertThatThrownBy(()->verifier.verify(snapshot,fixed)).hasMessageContaining("发布");
+        Files.writeString(fixed.resolve("vendor/nested/dep.h"),"DEPENDENCY_BEFORE\n");verifier.verify(snapshot,fixed);
         Files.writeString(fixed.resolve("main.c"),"AFTER\n");assertThatThrownBy(()->verifier.verify(snapshot,fixed)).hasMessageContaining("发布");
         Files.writeString(fixed.resolve("main.c"),"BEFORE\n");verifier.verify(snapshot,fixed);
         Files.writeString(fixed.resolve("extra"),"unexpected");assertThatThrownBy(()->verifier.verify(snapshot,fixed)).hasMessageContaining("发布");

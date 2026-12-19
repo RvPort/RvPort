@@ -347,4 +347,81 @@ class AiMigrationEditorHistoryServiceTests {
                 .isInstanceOf(cn.rvport.backend.common.error.ApiException.class)
                 .hasMessageContaining("编辑路径非法");
     }
+
+    @Test
+    void repoFileReadsAndRejectsPathAndScopeViolations() throws Exception {
+        // repoFile 分支：正常读取 source/ 文件；空白路径、.. 逃逸、非 source/baseline 范围、运行合同目录逐个拒绝
+        assertThat(service.repoFile(runId, "source/a.c", aiCommit, actor, false)).contains("migrated a");
+        // baseline 读取分支：fixture 无 baseline/ 文件 → 404 FILE_NOT_FOUND（同不存在文件分支）
+        assertThatThrownBy(() -> service.repoFile(runId, "  ", aiCommit, actor, false))
+                .isInstanceOf(cn.rvport.backend.common.error.ApiException.class);
+        assertThatThrownBy(() -> service.repoFile(runId, "../escape.c", aiCommit, actor, false))
+                .isInstanceOf(cn.rvport.backend.common.error.ApiException.class);
+        assertThatThrownBy(() -> service.repoFile(runId, "input/items.json", aiCommit, actor, false))
+                .extracting("code").isEqualTo("AI_MIGRATION_FILE_PATH_UNSAFE");
+        assertThatThrownBy(() -> service.repoFile(runId, "output/result.json", aiCommit, actor, false))
+                .extracting("code").isEqualTo("AI_MIGRATION_FILE_PATH_UNSAFE");
+        // 不存在的文件 → 404 FILE_NOT_FOUND
+        assertThatThrownBy(() -> service.repoFile(runId, "source/ghost.c", aiCommit, actor, false))
+                .extracting("code").isEqualTo("AI_MIGRATION_FILE_NOT_FOUND");
+    }
+
+    @Test
+    void editorWorkspaceRejectsRepositoryWithoutGitLayout() throws Exception {
+        // 无 .git 布局的 run 仓库 → requireRepository 冲突
+        var bareRun = java.util.Optional.of(new AiMigrationRunView(
+                UUID.randomUUID(), project, null, null, null, "SUCCEEDED", java.util.Map.of(),
+                0, 0, 0, 0, null, null, null, null, null));
+        // 直接构造无 git 的仓库目录
+        Path noGit = Files.createDirectories(tempDir.resolve("runs").resolve(UUID.randomUUID().toString()));
+        // editorWorkspace 用 locate(runId)，runId 固定 → repoPath 固定；改用不存在 runId 会 404。
+        // 用现有 runId 但删除 .git 触发 requireRepository：
+        java.nio.file.Files.move(repoPath.resolve(".git"), tempDir.resolve("moved-git"));
+        assertThatThrownBy(() -> service.editorWorkspace(runId, actor, false))
+                .isInstanceOf(cn.rvport.backend.common.error.ApiException.class);
+    }
+
+    @Test
+    void historyReturnsEntriesWithCurrentFlag() throws Exception {
+        // history 分支：reflog 解析后条目带 current 标记（agent-finish 为最新 current）
+        var history = service.history(runId, actor, false);
+        assertThat(history).isNotEmpty();
+        assertThat(history).anyMatch(h -> h.current());
+        assertThat(history).anyMatch(h -> "ai".equals(h.type()));
+    }
+
+    @Test
+    void editorCommitHistoryReturnsManualEntriesOnly() throws Exception {
+        // editorCommitHistory 过滤 manual 类型
+        service.saveEdits(runId, actor, false, aiCommit,
+                List.of(Map.of("path", "source/a.c", "content", "editor v1")));
+        var manualHistory = service.editorCommitHistory(runId, actor, false);
+        assertThat(manualHistory).allMatch(h -> "manual".equals(h.type()));
+    }
+
+
+    @Test
+    void editorWorkspaceReportsEmptyAiCommitWhenNoAgentFinishExists() throws Exception {
+        // editorWorkspace 分支：仓库无 agent-finish 提交（只有 first-init）→ aiCommit 为空串、since=firstInit
+        // 构造新仓库：init 后直接保存（无 agent 提交）
+        var freshRun = UUID.randomUUID();
+        Path freshRepo = Files.createDirectories(tempDir.resolve("runs").resolve(freshRun.toString()));
+        var freshRepoService = new MigrationRepoService(new MigrationRepoService.ProcessGitCli());
+        freshRepoService.initialize(freshRepo);
+        Files.createDirectories(freshRepo.resolve("source"));
+        Files.writeString(freshRepo.resolve("source/a.c"), "base\n");
+        freshRepoService.commit(freshRepo, "manual", "init", "rvport-init", "first-init", false);
+        // saveEdits 需要该 run 存在
+        var freshRunView = new AiMigrationRunView(freshRun, project, null, null, null, "SUCCEEDED",
+                Map.of(), 0, 0, 0, 0, null, null, null, null, null);
+        when(repository.findRun(freshRun)).thenReturn(Optional.of(freshRunView));
+        String savedBase = freshRepoService.headHashOrThrow(freshRepo);
+
+        var ws = service.editorWorkspace(freshRun, actor, false);
+
+        // 无 AI 提交 → aiCommit 空串、files 相对 firstInit 计算
+        assertThat(ws.get("aiCommit")).isEqualTo("");
+        assertThat((List<?>) ws.get("files")).isEmpty();
+        assertThat(String.valueOf(ws.get("head"))).isNotBlank();
+    }
 }

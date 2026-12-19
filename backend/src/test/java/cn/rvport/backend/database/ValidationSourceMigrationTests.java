@@ -103,7 +103,7 @@ class ValidationSourceMigrationTests {
     }
 
     @Test void actualAiPublicationRecoveryAndForwardRevertSelectPublishedContent() throws Exception {
-        upgrade();var manager=new DataSourceTransactionManager(dataSource);var tx=new TransactionTemplate(manager);
+        upgrade();migrate("classpath:db/changelog/changes/0146-source-git-origins.sql");var manager=new DataSourceTransactionManager(dataSource);var tx=new TransactionTemplate(manager);
         var dsl=DSL.using(new TransactionAwareDataSourceProxy(dataSource),org.jooq.SQLDialect.POSTGRES);
         var workspaces=new SourceWorkspaceRepository(dsl);var sessions=new SourceRepairRepository(dsl);
         var operations=new SourcePublicationRepository(dsl);var sources=new SourceRepository(dsl);
@@ -114,10 +114,17 @@ class ValidationSourceMigrationTests {
         var resolver=new ValidationSourceResolver(workspaces,sources,new ValidationSourceRepository(dsl),
                 new cn.rvport.backend.project.runtime.ProjectRuntimeEnvironmentRepository(dsl),new cn.rvport.backend.environment.EnvironmentRepository(dsl,mapper));
         Path candidate=Files.createDirectory(root.resolve("initial")),repository=root.resolve("project/repository.git"),fixed=root.resolve("project/revisions/initial");
-        Files.writeString(candidate.resolve("main.c"),"BEFORE\n");git.initialize(repository);var a=git.prepare(repository,candidate,null,"initial");
+        Files.writeString(candidate.resolve("main.c"),"BEFORE\n");Files.createDirectory(candidate.resolve("vendor"));Files.writeString(candidate.resolve("vendor/dep.h"),"DEPENDENCY_BEFORE\n");
+        git.initialize(repository);var a=git.prepare(repository,candidate,null,"initial");
         Files.createDirectories(fixed.getParent());git.materialize(repository,a.commit(),fixed);git.alignHead(repository,a.commit());
-        db.update("update source_revisions set git_commit=?,working_copy_path=? where id=?",a.commit(),fixed.toString(),revision);
-        tx.executeWithoutResult(s->workspaces.initialize(new SourceWorkspace(project,"ARCHIVE",a.commit(),a.commit(),a.commit(),revision,revision,SourceWorkspace.State.READY,1,1,0,repository.toString()),a.tree(),actor,"初始","Initial"));
+        db.update("update source_revisions set revision_type='GIT',git_url='https://example.org/root',git_commit=?,working_copy_path=? where id=?",a.commit(),fixed.toString(),revision);
+        UUID sourceImport=UUID.randomUUID(),sourceTask=task("SOURCE_GIT_SYNC");
+        db.update("insert into source_imports(id,project_id,task_id,input_type,status) values(?,?,?,'GIT','SUCCEEDED')",sourceImport,project,sourceTask);
+        var originRepository=new cn.rvport.backend.source.submodule.GitOriginRepository(dsl);
+        var origin=new cn.rvport.backend.source.submodule.GitOrigin(sourceImport,"flatten-v1","https://example.org/root","dev",a.commit(),a.commit(),a.tree(),null,
+                List.of(new cn.rvport.backend.source.submodule.GitOrigin.Module("vendor","","https://example.org/dep",a.commit())));
+        tx.executeWithoutResult(s->{originRepository.pin(project,sourceTask,sourceImport,origin.repositoryUrl(),a.commit());originRepository.attach(project,revision,origin);});
+        tx.executeWithoutResult(s->workspaces.initialize(new SourceWorkspace(project,"GIT",a.commit(),a.commit(),a.commit(),revision,revision,SourceWorkspace.State.READY,1,1,0,repository.toString()),a.tree(),actor,"初始","Initial"));
         var initial=resolver.current(project);assertThat(initial.canBuild()).isTrue();
         UUID task=task("AI_MIGRATION"),run=UUID.randomUUID(),report=UUID.randomUUID(),profile=UUID.randomUUID();
         UUID runtime=db.queryForObject("select id from agent_runtimes order by id limit 1",UUID.class);
@@ -134,8 +141,9 @@ class ValidationSourceMigrationTests {
                 AiMigrationExecutorProperties.forMode("process",root.toString(),root.toString()),manager);
         var session=ai.begin(input,context);assertThat(resolver.current(project).canBuild()).isFalse();
         Path runRepository=root.resolve("runs/"+run+"/.git"),runFiles=Files.createDirectories(root.resolve("run-files/source"));
-        Files.writeString(runFiles.resolve("main.c"),"BEFORE\n");git.initialize(runRepository);var runA=git.prepare(runRepository,runFiles.getParent(),null,"run initial");
-        Files.writeString(runFiles.resolve("main.c"),"AFTER\n");var runB=git.prepare(runRepository,runFiles.getParent(),runA.commit(),"run repair");
+        Files.writeString(runFiles.resolve("main.c"),"BEFORE\n");Files.createDirectory(runFiles.resolve("vendor"));Files.writeString(runFiles.resolve("vendor/dep.h"),"DEPENDENCY_BEFORE\n");
+        git.initialize(runRepository);var runA=git.prepare(runRepository,runFiles.getParent(),null,"run initial");
+        Files.writeString(runFiles.resolve("main.c"),"AFTER\n");Files.writeString(runFiles.resolve("vendor/dep.h"),"DEPENDENCY_AFTER\n");var runB=git.prepare(runRepository,runFiles.getParent(),runA.commit(),"run repair");
         var result=new AiMigrationResultValidator.Result(1,List.of(new AiMigrationResultValidator.Entry("fixture","DONE","修复",List.of("main.c"),null)),List.of(),List.of(),0,1,0,0);
         ai.checkpoint(input,context,session,new AiMigrationAgentRuntime.Executed(result,new byte[]{1},new byte[]{2},new byte[]{3},new AiMigrationAgentRuntime.RunSource(runRepository.toString(),runA.commit(),runB.commit())));
         // 真实登记后注入 Git ref 收尾失败，不能将不完整发布作为构建目标。
@@ -147,6 +155,9 @@ class ValidationSourceMigrationTests {
         var selected=resolver.current(project);assertThat(selected.canBuild()).isTrue();assertThat(selected.baselineConfirmationRequired()).isTrue();
         assertThat(selected.source().sourceRevisionId()).isEqualTo(repaired);assertThat(selected.source().migrationRunId()).isEqualTo(run);
         assertThat(Files.readString(Path.of(sources.findById(repaired).orElseThrow().workingCopyPath()).resolve("main.c"))).isEqualTo("AFTER\n");
+        assertThat(Files.readString(Path.of(sources.findById(repaired).orElseThrow().workingCopyPath()).resolve("vendor/dep.h"))).isEqualTo("DEPENDENCY_AFTER\n");
+        assertThat(sources.findById(repaired).orElseThrow().gitOrigin()).isEqualTo(origin);
+        assertThat(Files.readString(fixed.resolve("vendor/dep.h"))).isEqualTo("DEPENDENCY_BEFORE\n");
         assertThat(ai.publish(input,context)).isEqualTo(published);
         db.update("update tasks set status='FAILED' where id=?",task);db.update("update ai_migration_runs set status='FAILED' where id=?",run);
         assertThat(resolver.current(project).source()).isEqualTo(selected.source());

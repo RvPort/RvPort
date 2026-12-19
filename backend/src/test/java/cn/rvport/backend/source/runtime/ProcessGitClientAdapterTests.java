@@ -26,6 +26,46 @@ import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
 class ProcessGitClientAdapterTests {
+    @Test void joinedOutputBudgetUsesUtf8BytesAcrossMultipleCommands() {
+        var adapter=new ProcessGitClientAdapter();
+        String text=ReflectionTestUtils.invokeMethod(adapter,"boundedJoin",List.of("中".repeat(20000),"文".repeat(20000)));
+        assertThat(text.getBytes(StandardCharsets.UTF_8).length).isLessThan(65560);
+        assertThat(text).endsWith("\n[output truncated]").doesNotContain("\ufffd");
+    }
+    @Test void redactionExpansionCannotEscapeOutputBudget()throws Exception {
+        var credential=new CredentialService.GitRuntimeCredential(UUID.randomUUID(),CredentialKind.GIT_TOKEN,"user","abc");
+        var noisy=process(1,"abc".repeat(21000),"");
+        var adapter=new ProcessGitClientAdapter((args,env)->noisy);
+        var result=adapter.sync(new GitSyncCommand("https://example.org/a",null,null,Path.of("copy"),credential,Duration.ofSeconds(1),null,true));
+        assertThat(result.stdout()).doesNotContain("abc").endsWith("[output truncated]");
+        assertThat(result.stdout().getBytes(StandardCharsets.UTF_8).length).isLessThan(65560);
+    }
+    @Test void objectOnlyFetchUsesPinnedShaFallbackAndNeverChecksOut()throws Exception {
+        String sha="a".repeat(40);var calls=new java.util.ArrayList<List<String>>();
+        var queue=new java.util.ArrayDeque<Process>(List.of(process(0,"",""),process(128,"","missing"),process(0,"",""),process(0,sha+"\n","")));
+        var adapter=new ProcessGitClientAdapter((args,env)->{calls.add(args);return queue.remove();});
+        var result=adapter.sync(new GitSyncCommand("https://example.org/a",null,sha,Path.of("copy"),null,Duration.ofSeconds(2),null,true));
+        assertThat(result.exitCode()).isZero();assertThat(result.actualCommit()).isEqualTo(sha);
+        assertThat(calls.getFirst()).contains("--no-checkout");assertThat(calls.get(2)).contains("fetch",sha);
+        assertThat(calls.stream().flatMap(List::stream)).doesNotContain("checkout");
+        var denied=new java.util.ArrayDeque<Process>(List.of(process(0,"",""),process(128,"","missing"),process(128,"","not our ref")));
+        assertThat(new ProcessGitClientAdapter((args,env)->denied.remove()).sync(new GitSyncCommand("https://example.org/a",null,sha,Path.of("copy"),null,Duration.ofSeconds(2),null,true)).exitCode()).isEqualTo(128);
+    }
+
+    @Test void boundedStreamsAndTruncatedSecretPrefixesAreSanitizedBeforeReturning()throws Exception {
+        String secret="sensitive-password";
+        var credential=new CredentialService.GitRuntimeCredential(UUID.randomUUID(),CredentialKind.GIT_TOKEN,"user",secret);
+        var noisy=process(1,"a".repeat(65530)+secret+"tail".repeat(10000),
+                "Authorization: Bearer private\nhttps://user:pass@example.org/a?token=private\n"+"b".repeat(90000));
+        var adapter=new ProcessGitClientAdapter((args,env)->noisy);
+        var result=adapter.sync(new GitSyncCommand("https://example.org/a",null,null,Path.of("copy"),credential,Duration.ofSeconds(3),null,true));
+        assertThat(result.stdout()).endsWith("****\n[output truncated]").doesNotContain("sensit");
+        assertThat(result.stderr()).doesNotContain("Bearer private","user:pass","token=private").contains("[output truncated]");
+        assertThat(result.stdout().length()).isLessThan(65600);assertThat(result.stderr().length()).isLessThan(65600);
+        assertThatThrownBy(()->adapter.sync(new GitSyncCommand("-evil",null,null,Path.of("copy"),null,Duration.ofSeconds(1),null,true))).hasMessageContaining("地址");
+        var quiet=process(0,"","");var success=new ProcessGitClientAdapter((args,env)->quiet);
+        assertThatThrownBy(()->success.sync(new GitSyncCommand("https://example.org/a",null,"-evil",Path.of("copy"),null,Duration.ofSeconds(1),null,true))).hasMessageContaining("提交");
+    }
 
     @Test
     void clonesBranchChecksOutCommitAndResolvesHead() throws Exception {
@@ -219,7 +259,7 @@ class ProcessGitClientAdapterTests {
                 throw new IOException("broken");
             }
         };
-        assertThat((String) ReflectionTestUtils.invokeMethod(adapter, "readAll", failing)).isEmpty();
+        assertThat((String) ReflectionTestUtils.invokeMethod(adapter, "readAll", failing)).isEqualTo("[output collection failed]");
         ReflectionTestUtils.invokeMethod(adapter, "deleteQuietly", (Path) null);
         ReflectionTestUtils.invokeMethod(adapter, "deleteQuietly", script);
         assertThat(script).doesNotExist();

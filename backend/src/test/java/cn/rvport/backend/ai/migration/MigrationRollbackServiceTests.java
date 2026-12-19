@@ -278,4 +278,19 @@ class MigrationRollbackServiceTests {
                 .invokeMethod(service,"rollbackStatuses",scoped,path,base,marker);
         assertThat(result).isEmpty();
     }
+
+
+    @Test void rollbackStatusesToleratesInvalidPathCharacters()throws Exception {
+        // rollbackPath 的 InvalidPathException catch 分支：含 NUL/非法字符的 filePath 归一化失败 → null → MIGRATION_PENDING
+        String marker=repo.commitAgentFinish(path);
+        var items=new java.util.ArrayList<java.util.Map<String,Object>>();
+        items.add(Map.of("originalSnapshot",Map.of("filePath","bad\u0000path.c","evidence",Map.of("scannerFindingId","finding:bad"))));
+        when(runs.reportItemsFor(report)).thenReturn(items);
+        var scoped=new AiMigrationRunView(runId,project,task,null,revision,"SUCCEEDED",
+                Map.of("projectedItemIds",List.of("finding:bad")),1,1,0,0,null,null,null,null,null);
+        List<MigrationStatusWriter.StatusEntry> result=org.springframework.test.util.ReflectionTestUtils
+                .invokeMethod(service,"rollbackStatuses",scoped,path,base,marker);
+        assertThat(result).hasSize(1);
+        assertThat(result.getFirst().state()).isEqualTo("MIGRATION_PENDING");
+    }
 }
