@@ -16,6 +16,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.validation.annotation.Validated;
+import java.io.IOException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -31,13 +32,37 @@ public class AiMigrationController {
     private final AiMigrationHistoryService historyService;
     private final AiMigrationVerifyFixService verifyFixService;
     private final AiMigrationOptimizeDiffService optimizeDiffService;
+    private final VerifyReportPublisher reportPublisher;
 
     public AiMigrationController(AiMigrationService aiMigrationService, AiMigrationHistoryService historyService,
-            AiMigrationVerifyFixService verifyFixService, AiMigrationOptimizeDiffService optimizeDiffService) {
+            AiMigrationVerifyFixService verifyFixService, AiMigrationOptimizeDiffService optimizeDiffService,
+            VerifyReportPublisher reportPublisher) {
         this.aiMigrationService = aiMigrationService;
         this.historyService = historyService;
         this.verifyFixService = verifyFixService;
         this.optimizeDiffService = optimizeDiffService;
+        this.reportPublisher = reportPublisher;
+    }
+
+    /** 读取验证报告（修订 5）：run 仓库 source/docs/verification/ 下各目标的 report.md/coverage.txt。 */
+    @org.springframework.web.bind.annotation.GetMapping(
+            "/api/ai-migrations/verifications/{verifyRunId}/reports")
+    public ApiResponse<java.util.List<VerifyReportPublisher.VerificationReportView>> verifyReports(
+            @AuthenticationPrincipal RvPortUserPrincipal principal,
+            @PathVariable UUID verifyRunId,
+            jakarta.servlet.http.HttpServletRequest request
+    ) {
+        try {
+            return ApiResponse.ok(
+                    reportPublisher.readReportsFor(verifyRunId, principal.id(), principal.superAdmin()),
+                    cn.rvport.backend.common.web.TraceIdFilter.currentTraceId(request));
+        } catch (IOException | InterruptedException readFailure) {
+            if (readFailure instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            return ApiResponse.ok(java.util.List.of(),
+                    cn.rvport.backend.common.web.TraceIdFilter.currentTraceId(request));
+        }
     }
 
     /** 发起构建验证（change add-ai-migration-verification）：仅对 SUCCEEDED 迁移运行放行，返回任务。 */

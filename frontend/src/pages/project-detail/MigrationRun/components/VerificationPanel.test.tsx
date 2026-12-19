@@ -18,6 +18,7 @@ const api = vi.hoisted(() => ({
       `/api/ai-migrations/verifications/${verifyRunId}/artifacts/${kind}/download`
   ),
   fixDiff: vi.fn(),
+  reports: vi.fn(),
   publishFix: vi.fn()
 }))
 vi.mock('@/api/project/ai-migration', () => ({
@@ -25,6 +26,7 @@ vi.mock('@/api/project/ai-migration', () => ({
   getMigrationVerifications: api.list,
   getMigrationVerificationArtifactDownloadUrl: api.downloadUrl,
   getVerificationFixDiff: api.fixDiff,
+  getVerificationReports: api.reports,
   publishVerificationFix: api.publishFix
 }))
 vi.mock('../../StageDrawer/components/TaskLogPanel', () => ({
@@ -81,6 +83,7 @@ beforeEach(() => {
   api.list.mockResolvedValue([])
   api.create.mockResolvedValue({ id: 'verify-task-1', status: 'PENDING' })
   api.fixDiff.mockResolvedValue({ hasFixes: false })
+  api.reports.mockResolvedValue([])
 })
 
 function render(runStatus: 'SUCCEEDED' | 'RUNNING' = 'SUCCEEDED') {
@@ -94,6 +97,7 @@ it('offers review entry even when verification passed without source changes', a
   const user = userEvent.setup()
   api.list.mockResolvedValue([makeVerification()])
   api.fixDiff.mockResolvedValue({ hasFixes: false })
+  api.reports.mockResolvedValue([])
   render()
   const reviewButton = await screen.findByRole('button', { name: '查看审查' })
   await user.click(reviewButton)
@@ -246,4 +250,18 @@ it('truncates an oversized patch with a notice', async () => {
   await screen.findByText('验证修复')
   await userEvent.click(screen.getByText('查看补丁'))
   expect(await screen.findByText('补丁过大，已截断展示')).toBeInTheDocument()
+})
+
+it('shows verification report card with target list after success', async () => {
+  const user = userEvent.setup()
+  api.list.mockResolvedValue([makeVerification()])
+  api.reports.mockResolvedValue([
+    { target: 'crc32', report: '# crc32 验证报告\n全部通过。', coverage: '行覆盖 100%\n' }
+  ])
+  render()
+  expect(await screen.findByLabelText('验证报告')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: /docs\/verification\/crc32\/report.md/ }))
+  expect(await screen.findByText(/crc32 验证报告/)).toBeInTheDocument()
+  await user.click(screen.getByText('覆盖率明细（coverage.txt）'))
+  expect(await screen.findByText(/行覆盖 100%/)).toBeInTheDocument()
 })

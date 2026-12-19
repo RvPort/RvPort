@@ -120,6 +120,13 @@ export interface AiMigrationVerification {
 }
 
 /** 验证修复 diff 预览（后端 FixDiffView）：hasFixes=false 时后四项为 null。 */
+/** 验证报告（docs/verification/<目标>/）单目标视图：文本未读取到的字段为 null。 */
+export interface AiMigrationVerifyReportView {
+  target: string
+  report: string | null
+  coverage: string | null
+}
+
 export interface AiMigrationFixDiff {
   hasFixes: boolean
   baseRef?: string | null

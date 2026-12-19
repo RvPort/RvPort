@@ -83,7 +83,10 @@ class VerifyReportPublisherTests {
                 projectRepo.toString());
         when(workspaces.find(projectId)).thenReturn(Optional.of(workspace));
 
-        publisher = new VerifyReportPublisher(workspaces, repo, projectGit, leases, publications);
+        publisher = new VerifyReportPublisher(workspaces, repo, projectGit, leases, publications,
+                org.mockito.Mockito.mock(AiMigrationVerifyRepository.class),
+                org.mockito.Mockito.mock(AiMigrationWorkspaceGateway.class),
+                org.mockito.Mockito.mock(cn.rvport.backend.project.ProjectAccessService.class));
     }
 
     /** 验证产物目录：一个目标（crc32），含 report.md + coverage.txt。 */

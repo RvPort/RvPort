@@ -219,3 +219,11 @@ export function getOptimizationDiff(optimizeRunId: string, signal?: AbortSignal)
     suppressErrorToast: true
   })
 }
+
+/** 读取已发布进源码树的验证报告（docs/verification/<目标>/report.md+coverage.txt 文本）。 */
+export function getVerificationReports(verifyRunId: string, signal?: AbortSignal) {
+  return request.get<import('@/types/project/ai-migration').AiMigrationVerifyReportView[]>(
+    `/ai-migrations/verifications/${verifyRunId}/reports`,
+    { signal, suppressErrorToast: true }
+  )
+}

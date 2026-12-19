@@ -10,6 +10,7 @@ import cn.rvport.backend.source.baseline.SourceWorkspaceRepository;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -41,15 +42,23 @@ public class VerifyReportPublisher {
     private final ManagedSourceGit projectGit;
     private final SourceLeaseService leases;
     private final SourcePublicationService publications;
+    private final AiMigrationVerifyRepository verifyRepository;
+    private final AiMigrationWorkspaceGateway workspaceGateway;
+    private final cn.rvport.backend.project.ProjectAccessService projectAccessService;
 
     public VerifyReportPublisher(SourceWorkspaceRepository workspaces, MigrationRepoService repo,
             ManagedSourceGit projectGit, SourceLeaseService leases,
-            SourcePublicationService publications) {
+            SourcePublicationService publications, AiMigrationVerifyRepository verifyRepository,
+            AiMigrationWorkspaceGateway workspaceGateway,
+            cn.rvport.backend.project.ProjectAccessService projectAccessService) {
         this.workspaces = workspaces;
         this.repo = repo;
         this.projectGit = projectGit;
         this.leases = leases;
         this.publications = publications;
+        this.verifyRepository = verifyRepository;
+        this.workspaceGateway = workspaceGateway;
+        this.projectAccessService = projectAccessService;
     }
 
     /**
@@ -192,5 +201,52 @@ public class VerifyReportPublisher {
                 return java.nio.file.FileVisitResult.CONTINUE;
             }
         });
+    }
+
+    /** 报告读取视图：目标名 + 报告/覆盖率文本（读不到的文件为 null）。 */
+    public record VerificationReportView(String target, String report, String coverage) {
+    }
+
+    /**
+     * 读取已发布进 run 仓库 source/docs/verification/ 的验证报告（②步面板「查看报告」数据源）。
+     * 目录不存在（旧 run / 发布 SKIPPED）返回空列表。
+     */
+    public List<VerificationReportView> readReports(Path runRepoPath) throws IOException, InterruptedException {
+        Path docsDir = runRepoPath.resolve("source").resolve("docs").resolve("verification");
+        if (!Files.isDirectory(docsDir)) {
+            return List.of();
+        }
+        var views = new java.util.ArrayList<VerificationReportView>();
+        try (Stream<Path> targets = Files.list(docsDir)) {
+            for (Path targetDir : targets.filter(Files::isDirectory).sorted().toList()) {
+                views.add(new VerificationReportView(
+                        targetDir.getFileName().toString(),
+                        readOrNull(targetDir.resolve("report.md")),
+                        readOrNull(targetDir.resolve("coverage.txt"))));
+            }
+        }
+        return views;
+    }
+
+    /**
+     * 按 verifyRunId 读取已发布的验证报告（②步面板「查看报告」端点用）：
+     * 归属校验（跨项目 404 不泄露存在性）→ 定位 run 仓库 → 读 source/docs/verification/。
+     */
+    public List<VerificationReportView> readReportsFor(UUID verifyRunId, UUID actorUserId,
+            boolean superAdmin) throws IOException, InterruptedException {
+        var run = verifyRepository.findRun(verifyRunId)
+                .orElseThrow(() -> new cn.rvport.backend.common.error.ApiException(
+                        HttpStatus.NOT_FOUND, "AI_MIGRATION_VERIFY_RUN_NOT_FOUND",
+                        "构建验证运行不存在 / Verification run not found"));
+        projectAccessService.requireProjectAccess(run.projectId(), actorUserId, superAdmin);
+        return readReports(workspaceGateway.repoPath(run.migrationRunId()));
+    }
+
+    private String readOrNull(Path file) {
+        try {
+            return Files.isRegularFile(file) ? Files.readString(file) : null;
+        } catch (IOException failure) {
+            return null;
+        }
     }
 }

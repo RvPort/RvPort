@@ -14,7 +14,8 @@ import {
   createMigrationVerification,
   getMigrationVerificationArtifactDownloadUrl,
   getMigrationVerifications,
-  getVerificationFixDiff
+  getVerificationFixDiff,
+  getVerificationReports
 } from '@/api/project/ai-migration'
 import { useSessionMutation } from '@/hooks/useSessionMutation'
 import type {
@@ -271,6 +272,16 @@ export default function VerificationPanel({
   })
   const fixDiff = fixDiffQuery.data
   const showFix = latestSucceeded && fixDiff?.hasFixes === true && Boolean(latest)
+  // 验证报告（修订 5）：docs/verification/<目标>/ 的 report.md/coverage.txt 已发布进源码树，
+  // 面板展示目标列表并可展开原文（纯文本渲染保留 markdown 源文）。
+  const reportsQuery = useQuery({
+    queryKey: [...keys.aiMigrationVerifications(projectId, run.id), latest?.id, 'reports'],
+    queryFn: ({ signal }) => getVerificationReports(latest!.id, signal),
+    enabled: latestSucceeded,
+    retry: false,
+    staleTime: 60_000
+  })
+  const reports = reportsQuery.data ?? []
   // 无修复形态的空卡模型：totals 存在且 files 空 → ChangeCard 显示「本次未修改源码」
   const noFixCard = latestSucceeded && fixDiff && fixDiff.hasFixes === false
     ? { files: new Map(), complete: true }
@@ -358,11 +369,47 @@ export default function VerificationPanel({
               {showFix ? <VerifyFix fixDiff={fixDiff} /> : null}
             </>
           ) : null}
+          {reports.length ? <VerifyReportCard reports={reports} /> : null}
         </>
       ) : (
         <p className={styles.verifyEmpty}>尚未发起 AI 构建验证</p>
       )}
       </section>
+    </div>
+  )
+}
+
+/** 验证报告卡片（修订 5）：展示 docs/verification/<目标>/ 已发布的目标列表，可展开报告原文。 */
+function VerifyReportCard({ reports }: {
+  reports: { target: string; report: string | null; coverage: string | null }[]
+}) {
+  const [openTarget, setOpenTarget] = useState<string>()
+  const open = reports.find(({ target }) => target === openTarget)
+  return (
+    <div className={styles.verifyFix} aria-label="验证报告">
+      <h4 className={styles.verifyFixTitle}>验证报告</h4>
+      <ul className={styles.verifyFixFiles} aria-label="验证报告目标">
+        {reports.map(({ target }) => (
+          <li key={target}>
+            <button
+              type="button"
+              aria-expanded={openTarget === target}
+              onClick={() => setOpenTarget(openTarget === target ? undefined : target)}
+            >
+              docs/verification/{target}/report.md
+            </button>
+          </li>
+        ))}
+      </ul>
+      {open?.report ? (
+        <pre className={styles.reportPreview}>{open.report}</pre>
+      ) : null}
+      {open?.coverage ? (
+        <details className={styles.verifyFixPatch}>
+          <summary>覆盖率明细（coverage.txt）</summary>
+          <pre>{open.coverage}</pre>
+        </details>
+      ) : null}
     </div>
   )
 }
