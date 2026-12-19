@@ -4,10 +4,9 @@ import { getProjectAiMigrations } from '@/api/project/ai-migration'
 import type { PageResponse } from '@/types'
 import type {
   AiMigrationDownloadKind,
+  AiMigrationOptimization,
   AiMigrationRun,
-  AiMigrationVerification,
-  AiMigrationOptimization
-} from '@/types/project/ai-migration'
+  AiMigrationVerification} from '@/types/project/ai-migration'
 import type { SourceWorkspaceState } from '@/types/project/source-workspace'
 import type { ProjectTask } from '@/types/project/task'
 
