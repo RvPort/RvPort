@@ -44,6 +44,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
+import static org.mockito.Mockito.mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
@@ -119,7 +120,8 @@ class AiMigrationVerifyRuntimeTests {
         var props = AiMigrationExecutorProperties.forMode("container", workspaceRoot.toString(), null);
         runtime = new AiMigrationVerifyRuntime(verifyRepository, migrationRepository,
                 new AiMigrationWorkspaceGateway(props), models, props, containers,
-                new AiMigrationVerifyArtifacts(artifactStorage, artifactRepository), mapper, fixService);
+                new AiMigrationVerifyArtifacts(artifactStorage, artifactRepository), mapper, fixService,
+                mock(cn.rvport.backend.ai.migration.VerifyReportPublisher.class));
         verifyRun = new AiMigrationVerifyRunView(verifyRunId, projectId, taskId, migrationRunId, "PENDING",
                 Map.of(), OffsetDateTime.now(), null, null);
         succeededRun = new AiMigrationRunView(migrationRunId, projectId, UUID.randomUUID(), null,
@@ -512,7 +514,8 @@ class AiMigrationVerifyRuntimeTests {
         var props = AiMigrationExecutorProperties.forMode("container", workspaceRoot.toString(), null);
         var failingRuntime = new AiMigrationVerifyRuntime(verifyRepository, migrationRepository,
                 new AiMigrationWorkspaceGateway(props), models, props, containers,
-                new AiMigrationVerifyArtifacts(failingStorage, artifactRepository), mapper, fixService);
+                new AiMigrationVerifyArtifacts(failingStorage, artifactRepository), mapper, fixService,
+                mock(cn.rvport.backend.ai.migration.VerifyReportPublisher.class));
         Path repo = workspaceRoot.resolve("runs").resolve(migrationRunId.toString());
         Files.createDirectories(repo.resolve("output").resolve("verify"));
         Files.writeString(repo.resolve("output/verify/verify_result.json"), T1_VERIFY_RESULT, StandardCharsets.UTF_8);
@@ -608,7 +611,8 @@ class AiMigrationVerifyRuntimeTests {
         var props = AiMigrationExecutorProperties.forMode("container", workspaceRoot.toString(), null);
         var noExecutorRuntime = new AiMigrationVerifyRuntime(verifyRepository, migrationRepository,
                 new AiMigrationWorkspaceGateway(props), models, props, null,
-                new AiMigrationVerifyArtifacts(artifactStorage, artifactRepository), mapper, fixService);
+                new AiMigrationVerifyArtifacts(artifactStorage, artifactRepository), mapper, fixService,
+                mock(cn.rvport.backend.ai.migration.VerifyReportPublisher.class));
         // executorContainers == null → IOException 收口：markRunning 已发生，FAILED 终态落库再抛 HANDLER_FAILED
         assertThatThrownBy(() -> noExecutorRuntime.verify(input(), context))
                 .isInstanceOfSatisfying(TaskExecutionException.class,
@@ -689,7 +693,8 @@ class AiMigrationVerifyRuntimeTests {
         var props = AiMigrationExecutorProperties.forMode("container", workspaceRoot.toString(), null);
         var blowingRuntime = new AiMigrationVerifyRuntime(verifyRepository, migrationRepository,
                 new AiMigrationWorkspaceGateway(props), models, props, containers,
-                new AiMigrationVerifyArtifacts(blowingStorage, artifactRepository), mapper, fixService);
+                new AiMigrationVerifyArtifacts(blowingStorage, artifactRepository), mapper, fixService,
+                mock(cn.rvport.backend.ai.migration.VerifyReportPublisher.class));
         Path repo = workspaceRoot.resolve("runs").resolve(migrationRunId.toString());
         Files.createDirectories(repo.resolve("output").resolve("verify"));
         Files.writeString(repo.resolve("output/verify/verify_result.json"), "{\"status\":\"FAIL\"}",
@@ -860,7 +865,8 @@ class AiMigrationVerifyRuntimeTests {
                 "/host-mirror/ai-workspaces");
         var prefixedRuntime = new AiMigrationVerifyRuntime(verifyRepository, migrationRepository,
                 new AiMigrationWorkspaceGateway(props), models, props, containers,
-                new AiMigrationVerifyArtifacts(artifactStorage, artifactRepository), mapper, fixService);
+                new AiMigrationVerifyArtifacts(artifactStorage, artifactRepository), mapper, fixService,
+                mock(cn.rvport.backend.ai.migration.VerifyReportPublisher.class));
         Path repo = workspaceRoot.resolve("runs").resolve(migrationRunId.toString());
         Files.createDirectories(repo.resolve("output").resolve("verify"));
         Files.writeString(repo.resolve("output/verify/verify_result.json"), T1_VERIFY_RESULT, StandardCharsets.UTF_8);

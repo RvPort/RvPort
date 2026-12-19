@@ -45,7 +45,7 @@ public class MigrationRepoService {
             "first-init", "agent-start", "agent-finish",
             "intermediate-user-stop", "intermediate-error",
             "stage-end-success", "stage-end-error", "stage-end-cancel",
-            "editor-save", "optimize-apply");
+            "editor-save", "optimize-apply", "verify-report");
 
     /** 结构化 message 首行正则（解析与校验共用）。 */
     static final Pattern MESSAGE_PATTERN = Pattern.compile(
@@ -546,6 +546,7 @@ public class MigrationRepoService {
             case "stage-end-cancel" -> "运行取消";
             case "migration-rollback" -> "结果回滚";
             case "optimize-apply" -> "性能优化落盘";
+            case "verify-report" -> "验证报告更新";
             default -> reason;
         };
     }

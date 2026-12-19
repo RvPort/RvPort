@@ -69,12 +69,14 @@ public class AiMigrationVerifyRuntime {
     private final AiMigrationVerifyArtifacts verifyArtifacts;
     private final ObjectMapper mapper;
     private final AiMigrationVerifyFixService fixService;
+    private final VerifyReportPublisher reportPublisher;
 
     public AiMigrationVerifyRuntime(AiMigrationVerifyRepository verifyRepository,
             AiMigrationRepository migrationRepository, AiMigrationWorkspaceGateway workspaceGateway,
             ModelProfileService models, AiMigrationExecutorProperties executorProperties,
             ExecutorContainerService executorContainers, AiMigrationVerifyArtifacts verifyArtifacts,
-            ObjectMapper mapper, AiMigrationVerifyFixService fixService) {
+            ObjectMapper mapper, AiMigrationVerifyFixService fixService,
+            VerifyReportPublisher reportPublisher) {
         this.verifyRepository = verifyRepository;
         this.migrationRepository = migrationRepository;
         this.workspaceGateway = workspaceGateway;
@@ -84,6 +86,7 @@ public class AiMigrationVerifyRuntime {
         this.verifyArtifacts = verifyArtifacts;
         this.mapper = mapper;
         this.fixService = fixService;
+        this.reportPublisher = reportPublisher;
         this.resultValidator = new AiMigrationVerifyResultValidator(mapper);
     }
 
@@ -151,9 +154,16 @@ public class AiMigrationVerifyRuntime {
                 // 自动发布（修订 2）：验证成功且有 REFLOW 修复时走 VERIFY_REPAIR 通道把修复回灌
                 // 项目工作区；服务内部失败降级为状态字段，不推翻验证结论。
                 Map<String, Object> sourcePublication = fixService.autoPublishFix(run.id());
+                // 报告发布（修订 5）：report.md/coverage.txt 覆盖更新进项目源码树
+                // docs/verification/<目标>/，源码管理提交历史可见；失败降级不影响结论。
+                Map<String, Object> reportPublication = reportPublisher.publishReports(
+                        input.projectId(), context.task().createdBy(), run.taskId(),
+                        workspace, workspace.resolve("output").resolve("verify").resolve("test"),
+                        run.id().toString().substring(0, 8));
                 Map<String, Object> successSummary = summaryOf(verdict, stored.reportSkipped(),
                         input.verifiedHead(), verifyEndHead);
                 successSummary.put("sourcePublication", sourcePublication);
+                successSummary.put("reportPublication", reportPublication);
                 context.publish(() -> {
                     verifyRepository.finish(run.id(), "SUCCEEDED", successSummary);
                     return null;
