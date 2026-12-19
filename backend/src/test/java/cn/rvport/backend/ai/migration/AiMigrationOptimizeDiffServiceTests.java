@@ -123,4 +123,37 @@ class AiMigrationOptimizeDiffServiceTests {
                 .isInstanceOf(cn.rvport.backend.common.error.ApiException.class)
                 .extracting("code").isEqualTo("AI_MIGRATION_OPTIMIZE_RUN_NOT_FOUND");
     }
+
+
+    @Test
+    void optimizeDiffFailsOpenToNoDiffOnRepoErrors() throws Exception {
+        // fail-open 分支：appliedCommit 存在但 run 仓库目录不存在（repoPath 指向空目录）
+        // → rangePatchFromParent git 失败 → noDiff（不抛）。补齐 catch 分支覆盖。
+        when(optimizeRepository.findRun(optimizeRunId)).thenReturn(Optional.of(
+                run(Map.of("appliedCommit", "a".repeat(40)))));
+        // 不创建 runs/{migrationRunId} 仓库目录 → git 调用失败
+        var view = service.optimizeDiff(optimizeRunId, actorId, false);
+        assertThat(view.hasDiff()).isFalse();
+    }
+
+    @Test
+    void optimizeDiffBlankPatchReturnsNoDiff() throws Exception {
+        // 空 patch 分支：仓库存在且 appliedCommit 可解析，但与父提交树相同（--allow-empty 提交）→ 空 patch → noDiff
+        Path gitRepo = Files.createDirectories(tempDir.resolve("runs").resolve(migrationRunId.toString()));
+        var repoService = new MigrationRepoService(new MigrationRepoService.ProcessGitCli());
+        repoService.initialize(gitRepo);
+        Files.createDirectories(gitRepo.resolve("source"));
+        Files.writeString(gitRepo.resolve("source/a.c"), "same\n");
+        repoService.commit(gitRepo, "manual", "init", "rvport-init", "first-init", false);
+        String parent = repoService.headHashOrThrow(gitRepo);
+        // --allow-empty 的空提交：与父树相同 → patch 为空
+        repoService.commit(gitRepo, "ai", "end", "rvport-optimize", "optimize-apply", true);
+        String applied = repoService.headHashOrThrow(gitRepo);
+        when(optimizeRepository.findRun(optimizeRunId)).thenReturn(Optional.of(
+                run(Map.of("appliedCommit", applied))));
+
+        var view = service.optimizeDiff(optimizeRunId, actorId, false);
+
+        assertThat(view.hasDiff()).isFalse();
+    }
 }

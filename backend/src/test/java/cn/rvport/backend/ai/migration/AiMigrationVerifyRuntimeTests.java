@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -887,5 +888,44 @@ class AiMigrationVerifyRuntimeTests {
         // output/verify 同样换算
         assertThat(outputCaptor.getValue()).isEqualTo(Path.of(
                 "/host-mirror/ai-workspaces/runs/" + migrationRunId + "/output/verify"));
+    }
+
+
+    @Test
+    void privateHelpersCoverLogOutcomeHostWorkspaceAndQuietStore() throws Exception {
+        // logExecutorOutcome：stdout/stderr 均空白时直接返回（无日志）；有输出时发日志
+        var emptyResult = new ExecutorContainerResult(0, false, "", "", "");
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                runtime, "logExecutorOutcome", context, emptyResult);
+        var resultWithOutput = new ExecutorContainerResult(3, false, "some output", "", "");
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                runtime, "logExecutorOutcome", context, resultWithOutput);
+
+        // hostWorkspace：workspaceRoot == workspaceHostRoot 时原样返回
+        Path nested = workspaceRoot.resolve("runs").resolve("x");
+        Path host = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                runtime, "hostWorkspace", nested);
+        assertThat(host).isEqualTo(nested.normalize());
+
+        // storeResultArtifactQuietly：产物入库抛错 → 吞掉并写 STDERR 日志，不向调用方传播
+        var artifactStorageFailing = mock(cn.rvport.backend.artifact.StoredArtifactService.class);
+        when(artifactStorageFailing.storeImmutable(any(), any()))
+                .thenThrow(new RuntimeException("storage down"));
+        var failingProps = AiMigrationExecutorProperties.forMode("container", workspaceRoot.toString(), null);
+        var runtimeFailing = new AiMigrationVerifyRuntime(verifyRepository, migrationRepository,
+                new AiMigrationWorkspaceGateway(failingProps), models, failingProps, containers,
+                new AiMigrationVerifyArtifacts(artifactStorageFailing, artifactRepository), mapper, fixService,
+                mock(VerifyReportPublisher.class));
+        // 放置合同结果文件触发真实入库路径（failing storage 抛错 → quietly 吞掉）
+        Path failingOut = Files.createDirectories(workspaceRoot.resolve("runs")
+                .resolve(migrationRunId.toString()).resolve("output").resolve("verify"));
+        Files.writeString(failingOut.resolve("verify_result.json"),
+                "{\"status\":\"PASS\",\"partial\":false,\"targets\":[],\"skipped\":[]}");
+        var failingOutcome = new ExecutorContainerResult(0, false, "out", "", "");
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(runtimeFailing,
+                "storeResultArtifactQuietly", verifyRun, workspaceRoot.resolve("runs")
+                        .resolve(migrationRunId.toString()), context);
+        verify(context, atLeastOnce()).log(eq(cn.rvport.backend.task.TaskLogType.STDERR),
+                org.mockito.ArgumentMatchers.contains("VERIFY_RESULT_STORE_FAILURE"));
     }
 }

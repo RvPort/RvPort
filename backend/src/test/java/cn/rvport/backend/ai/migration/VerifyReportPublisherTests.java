@@ -269,4 +269,48 @@ class VerifyReportPublisherTests {
         assertThat(result).doesNotContainKey("reason");
         assertThat(result).doesNotContainKey("projectCommit");
     }
+
+    @Test
+    void readReportsListsTargetsSortedAndToleratesMissingFiles() throws Exception {
+        // readReports 4 分支 + readOrNull 2 分支：目录存在排序、report 缺失 null、coverage 缺失 null、目录不存在空表
+        Path docs = Files.createDirectories(runRepo.resolve("source/docs/verification"));
+        Files.createDirectories(docs.resolve("ztarget"));
+        Files.writeString(docs.resolve("ztarget/report.md"), "# z report\n");
+        Files.createDirectories(docs.resolve("atarget"));
+        Files.writeString(docs.resolve("atarget/coverage.txt"), "cov\n");
+
+        var views = publisher.readReports(runRepo);
+
+        assertThat(views).hasSize(2);
+        assertThat(views.get(0).target()).isEqualTo("atarget");
+        assertThat(views.get(0).report()).isNull();
+        assertThat(views.get(0).coverage()).isEqualTo("cov\n");
+        assertThat(views.get(1).target()).isEqualTo("ztarget");
+        assertThat(views.get(1).report()).isEqualTo("# z report\n");
+        assertThat(views.get(1).coverage()).isNull();
+        // 目录不存在 → 空表
+        assertThat(publisher.readReports(runRepo.resolve("nonexistent"))).isEmpty();
+    }
+
+    @Test
+    void deleteTreeHandlesMissingAndNestedContent() throws Exception {
+        // deleteTree 分支：不存在直接返回；存在（含嵌套）删除成功
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(publisher, "deleteTree",
+                tempDir.resolve("does-not-exist"));
+        Path nested = Files.createDirectories(tempDir.resolve("nested/deep"));
+        Files.writeString(nested.resolve("f.txt"), "x");
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(publisher, "deleteTree", nested);
+        assertThat(Files.exists(nested)).isFalse();
+    }
+
+    @Test
+    void publishReportsDegradesToFailedOnUnexpectedException() throws Exception {
+        // publishReports catch 分支：workspaces.find 抛错 → FAILED
+        when(workspaces.find(projectId)).thenThrow(new IllegalStateException("db down"));
+        writeVerifyOutput();
+        Map<String, Object> result = publisher.publishReports(projectId, actor, verifyTaskId,
+                runRepo, runRepo.resolve("output/verify/test"), "abc12345");
+        assertThat(result.get("status")).isEqualTo("FAILED");
+        assertThat(String.valueOf(result.get("reason"))).contains("db down");
+    }
 }

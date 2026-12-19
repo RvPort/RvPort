@@ -97,9 +97,15 @@ public class MigrationRepoService {
 
     /** AI 提交（type=ai stage=end）的哈希；不存在时返回 null。 */
     String aiCommitHash(Path repo) throws IOException, InterruptedException {
-        String hash = git.read(repo, "log", "--grep=^Save type:ai stage:end src:rvport-agent reason:agent-finish$",
-                "--format=%H", "-n", "1");
-        return (hash == null || hash.isBlank()) ? null : hash.trim();
+        try {
+            String hash = git.read(repo, "log", "--grep=^Save type:ai stage:end src:rvport-agent reason:agent-finish$",
+                    "--format=%H", "-n", "1");
+            return (hash == null || hash.isBlank()) ? null : hash.trim();
+        } catch (RuntimeException unbornFailure) {
+            // unborn 仓库（git log 退出码 128）：无任何提交自然无 AI 提交——按注释语义返回 null，
+            // 不让发起链被空仓库阻断（与 headHash 的容错口径一致）。
+            return null;
+        }
     }
 
     /**
