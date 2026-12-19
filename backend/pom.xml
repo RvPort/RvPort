@@ -315,9 +315,11 @@
                                     <and>
                                         <available file="${project.build.directory}/jacoco.exec"/>
                                         <available file="${project.build.directory}/site/jacoco/jacoco.xml"/>
+                                        <length file="${project.build.directory}/jacoco.exec" when="greater" length="0"/>
+                                        <length file="${project.build.directory}/site/jacoco/jacoco.xml" when="greater" length="0"/>
                                     </and>
                                 </condition>
-                                <fail unless="coverage.artifacts.present" message="Coverage execution data or XML report is missing"/>
+                                <fail unless="coverage.artifacts.present" message="Coverage execution data or XML report is missing or empty"/>
                             </target>
                         </configuration>
                     </execution>

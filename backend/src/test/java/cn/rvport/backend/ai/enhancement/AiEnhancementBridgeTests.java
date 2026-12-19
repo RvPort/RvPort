@@ -132,7 +132,7 @@ class AiEnhancementBridgeTests {
             var bridge = new ReportEnhancementBridge(repo, mapper);
             var doc = mapper.readTree("""
                 {"findings":[{"id":"enh-new-1","fact":{"kind":"macro_invocation"},"conclusion":{"suggestion":"补写 RVV 宏"}}],
-                 "diagnostics":[]} 
+                 "diagnostics":[]}
                 """);
             var inserts = bridge.newFindings(doc, List.of("other-id"));
             assertThat(inserts).hasSize(1);

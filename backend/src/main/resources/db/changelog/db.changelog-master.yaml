@@ -219,6 +219,9 @@ databaseChangeLog:
       file: changes/0148-ai-enhance-scan-artifact.sql
       relativeToChangelogFile: true
   - include:
+      file: changes/0146-source-git-origins.sql
+      relativeToChangelogFile: true
+  - include:
       file: changes/0149-ai-migration-optimize-runs.sql
       relativeToChangelogFile: true
   - include:

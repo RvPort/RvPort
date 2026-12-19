@@ -14,11 +14,22 @@ import org.springframework.stereotype.Component;
 /** 只供平台构造参数调用；无 shell，忽略全局配置、替换对象与交互凭据。 */
 @Component
 public class ManagedGitProcess {
+    private record Tracking(java.util.function.Consumer<Process> register, Runnable check) { }
+    private static final ThreadLocal<Tracking> TRACKING = new ThreadLocal<>();
+
+    /** 导入调用链的对象命令与网络命令共用 attempt 和截止时间，其他业务不受影响。 */
+    public static AutoCloseable track(java.util.function.Consumer<Process> register, Runnable check) {
+        Tracking previous = TRACKING.get();
+        TRACKING.set(new Tracking(register, check));
+        return () -> { if (previous == null) TRACKING.remove(); else TRACKING.set(previous); };
+    }
     public byte[] run(Path repository, byte[] input, int maxOutputBytes, String... arguments) {
         return run(repository,input,maxOutputBytes,Duration.ofSeconds(30),arguments);
     }
 
     byte[] run(Path repository, byte[] input, int maxOutputBytes, Duration timeout, String... arguments) {
+        Tracking tracking = TRACKING.get();
+        if (tracking != null) tracking.check.run();
         if(maxOutputBytes<1 || timeout.isNegative() || timeout.isZero()) throw new IllegalArgumentException("SOURCE_GIT_BUDGET_INVALID");
         var command=new ArrayList<>(List.of("git","--no-replace-objects","-c","core.hooksPath=/dev/null",
                 "-c","core.attributesFile=/dev/null","-c","credential.helper=","-c","protocol.allow=never",
@@ -38,6 +49,7 @@ public class ManagedGitProcess {
             Process process=builder.start(); final Process running=process;
             try(var executor=Executors.newVirtualThreadPerTaskExecutor()) {
             try {
+            if (tracking != null) tracking.register.accept(process);
             var output=executor.submit(()->read(running.getInputStream(),maxOutputBytes,running));
             var error=executor.submit(()->read(running.getErrorStream(),16384,running));
             var writer=executor.submit(()->{
@@ -52,6 +64,7 @@ public class ManagedGitProcess {
             return result;
             } finally {
                 if(process.isAlive()) terminate(process);
+                if (tracking != null) tracking.check.run();
             }
             }
         } catch(InterruptedException ex) {

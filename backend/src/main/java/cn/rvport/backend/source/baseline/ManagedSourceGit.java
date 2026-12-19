@@ -85,6 +85,35 @@ public class ManagedSourceGit {
         return parent;
     }
 
+    /** 平台提交与上游提交分别验证，不能将展开提交与远端作直接快进比较。 */
+    public Prepared importExpanded(Path repository, Path fetched, String commit, String parent,
+            cn.rvport.backend.source.submodule.GitOrigin incoming,
+            cn.rvport.backend.source.SourceRevisionView previous, boolean importedHead) {
+        var old = previous.gitOrigin();
+        String oldUpstream = old == null ? previous.gitCommit() : old.upstreamCommit();
+        String oldUrl = old == null ? previous.gitUrl() : old.repositoryUrl();
+        if (!importedHead || !cn.rvport.backend.source.submodule.SubmoduleUrl.normalize(oldUrl).equals(incoming.repositoryUrl())
+                || old != null && !parent.equals(old.importedManagedCommit())) throw diverged();
+        SourceWorkspace.requireCommit(commit); SourceWorkspace.requireCommit(parent);
+        git.run(repository,null,65536,"fetch","--no-tags","--no-write-fetch-head","--",fetched.toAbsolutePath().toString(),commit);
+        try { git.run(repository,null,4096,"merge-base","--is-ancestor",oldUpstream,incoming.upstreamCommit()); }
+        catch (IllegalStateException failure) { if (!"SOURCE_GIT_FAILED".equals(failure.getMessage())) throw failure; throw diverged(); }
+        var entries=entries(repository,commit); validateSize(repository,entries);
+        String tree=tree(repository,commit);
+        if (!tree.equals(incoming.expandedTree())) throw SourceWorkspace.conflict("SOURCE_INPUT_SUPERSEDED");
+        if (old != null && old.sourceFingerprint().equals(incoming.sourceFingerprint())) {
+            if (!old.expandedTree().equals(tree)) throw SourceWorkspace.conflict("SOURCE_INPUT_SUPERSEDED");
+            return new Prepared(parent,tree,false);
+        }
+        String published = new SubmoduleTree(git,this).commit(repository,tree,parent,incoming.manifestId().toString());
+        return new Prepared(published,tree,true);
+    }
+
+    private static ApiException diverged() {
+        return new ApiException(HttpStatus.CONFLICT,"SOURCE_IMPORT_DIVERGED","上游来源或本地修复发生分叉，不能覆盖",
+                Map.of("messageEn","The upstream source or local repairs diverged; overwriting is not allowed"));
+    }
+
     /**
      * 把补丁应用到指定目录（git apply，stdin 喂补丁，经 -C 切目录；不经 index/仓库/过滤器）。
      * checkOnly=true 仅 --check 预检不落内容；补丁与目录内容冲突等非零退出统一转
@@ -169,10 +198,11 @@ public class ManagedSourceGit {
             if(entry.isEmpty()) continue;
             int tab=entry.indexOf('\t');
             if(tab<0) throw invalid();
+            String path=entry.substring(tab+1);requirePath(path);
             String[] metadata=entry.substring(0,tab).split(" ");
             if(metadata.length!=3 || !"blob".equals(metadata[1])
-                    || !("100644".equals(metadata[0]) || "100755".equals(metadata[0]))) throw unsupported();
-            String path=entry.substring(tab+1);requirePath(path);SourceWorkspace.requireCommit(metadata[2]);
+                    || !("100644".equals(metadata[0]) || "100755".equals(metadata[0]))) throw unsupported(path);
+            SourceWorkspace.requireCommit(metadata[2]);
             result.add(new Entry(path,metadata[0],metadata[2]));
             if(result.size()>MAX_FILES) throw tooLarge();
         }
@@ -202,7 +232,7 @@ public class ManagedSourceGit {
             Path file=target.resolve(entry.path()).normalize();
             if(!file.startsWith(target.normalize())) throw invalid();
             Files.createDirectories(file.getParent());
-            byte[] content=blob(repository,entry.blob());rejectLfs(content);
+            byte[] content=blob(repository,entry.blob());rejectLfsAt(content,entry.path());
             Files.write(file,content,StandardOpenOption.CREATE_NEW);
             if("100755".equals(entry.mode())) {
                 var permissions=Files.getPosixFilePermissions(file);
@@ -249,7 +279,7 @@ public class ManagedSourceGit {
         for(var entry:entries) {
             long size=size(repository,entry.blob());
             if(size>MAX_FILE_BYTES || (total+=size)>MAX_TREE_BYTES) throw tooLarge();
-            if(size<1024) rejectLfs(blob(repository,entry.blob()));
+            if(size<1024) rejectLfsAt(blob(repository,entry.blob()),entry.path());
         }
     }
     private long size(Path repository,String object) {
@@ -266,12 +296,19 @@ public class ManagedSourceGit {
         String prefix=new String(content,0,Math.min(content.length,128),StandardCharsets.UTF_8);
         if(prefix.startsWith("version https://git-lfs.github.com/spec/v1")) throw unsupported();
     }
+    private static void rejectLfsAt(byte[] content,String path) {
+        try {rejectLfs(content);} catch(ApiException unsupported) {throw unsupported(path);}
+    }
     private static String text(byte[] bytes) { return new String(bytes,StandardCharsets.UTF_8).trim(); }
     private static ApiException invalid() {
         return new ApiException(HttpStatus.BAD_REQUEST,"SOURCE_REQUEST_INVALID","源码路径或对象无效",Map.of("messageEn","Invalid source path or object"));
     }
     private static ApiException unsupported() {
         return new ApiException(HttpStatus.UNPROCESSABLE_ENTITY,"SOURCE_OBJECT_UNSUPPORTED","源码含不支持的对象或外部内容",Map.of("messageEn","Unsupported source object or external content"));
+    }
+    private static ApiException unsupported(String path) {
+        return new ApiException(HttpStatus.UNPROCESSABLE_ENTITY,"SOURCE_OBJECT_UNSUPPORTED","源码含不支持的对象或外部内容",
+                Map.of("messageEn","Unsupported source object or external content","relativePath",path));
     }
     private static ApiException tooLarge() {
         return new ApiException(HttpStatus.PAYLOAD_TOO_LARGE,"SOURCE_PAYLOAD_TOO_LARGE","源码超出资源限制",Map.of("messageEn","Source exceeds resource limits"));
