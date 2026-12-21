@@ -34,11 +34,6 @@ export interface ApiErrorResponse {
 
 export type ApiResponse<T = unknown> = ApiSuccessResponse<T>
 
-export interface PageParams {
-  page: number
-  pageSize: number
-}
-
 export interface PageResponse<T> {
   items: T[]
   total: number

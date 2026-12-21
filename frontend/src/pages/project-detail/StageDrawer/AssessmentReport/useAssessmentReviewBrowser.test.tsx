@@ -40,6 +40,28 @@ beforeEach(() => {
   })
 })
 describe('report review query ownership', () => {
+  it('selects the first matching AI suggestion and leaves the queue after the last decision', async () => {
+    const { wrapper } = setup()
+    const match = createReviewItem({ id: 'match' })
+    let queue = [match]
+    api.getAssessmentReviewItems.mockImplementation(async (_report, params) =>
+      params.enhancement
+        ? createReviewPage({ items: queue, total: queue.length })
+        : createReviewPage()
+    )
+    const { result } = renderHook(() => useAssessmentReviewBrowser('report-1'), { wrapper })
+    await waitFor(() => expect(result.current.itemId).toBe('item-1'))
+    act(() => result.current.selectItem('item-1'))
+    act(() => result.current.filter({ enhancement: 'PROPOSED' }))
+    await waitFor(() => expect(result.current.itemId).toBe('match'))
+    act(() => result.current.selectItem('match'))
+    queue = []
+    await act(async () => {
+      await result.current.synchronize({ ...createReviewPage(), changedItems: [match] })
+    })
+    await waitFor(() => expect(result.current.itemId).toBeUndefined())
+  })
+
   it('rejects mixed draft versions while reading the migration filter', async () => {
     api.getAssessmentReviewItems.mockImplementation(async (_report, params) =>
       createReviewPage({

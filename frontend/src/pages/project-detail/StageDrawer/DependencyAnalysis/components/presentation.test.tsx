@@ -5,9 +5,6 @@ import type { ProjectDependencyAnalysis } from '@/types/project/dependency-analy
 
 import {
   artifactFileExtension,
-  dependencyExecutionTime,
-  dependencyFailureDescription,
-  dependencyFailureTitle,
   isCurrentAnalysisContext,
   riskTagLabel,
   summaryCount,
@@ -78,35 +75,7 @@ describe('dependency analysis presentation', () => {
     expect(summaryGroupEntries({ group: [] }, 'group')).toEqual([])
   })
 
-  it('prefers actionable failure messages and falls back when evidence is empty', () => {
-    expect(
-      dependencyFailureDescription(
-        analysis({
-          summary: { error: ' ', failureMessage: 'Package unavailable', message: 'Later' }
-        })
-      )
-    ).toBe('Package unavailable')
-    expect(
-      dependencyFailureDescription(analysis({ summary: { message: '  Retry later  ' } }))
-    ).toBe('  Retry later  ')
-    expect(dependencyFailureDescription(analysis())).toContain('未成功完成')
-    expect(dependencyFailureTitle('CANCELLED')).toContain('取消')
-    expect(dependencyFailureTitle('TIMEOUT')).toContain('超时')
-    expect(dependencyFailureTitle('FAILED')).toContain('失败')
-  })
-
-  it.each([
-    ['RUNNING', '开始时间：'],
-    ['QUEUED', '创建时间：'],
-    ['FAILED', '完成时间：']
-  ] as const)('shows the relevant time for %s', (status, label) => {
-    render(<>{dependencyExecutionTime(analysis({ status }))}</>)
-    expect(screen.getByText(new RegExp(label))).toBeInTheDocument()
-  })
-
-  it('handles missing optional timestamps and context validity', () => {
-    render(<>{dependencyExecutionTime(analysis({ status: 'RUNNING', startedAt: null }))}</>)
-    expect(screen.getByText(/开始时间：/)).toBeInTheDocument()
+  it('checks the source revision and runtime environment together', () => {
     expect(isCurrentAnalysisContext(analysis())).toBe(true)
     expect(isCurrentAnalysisContext(analysis({ currentSourceRevision: false }))).toBe(false)
     expect(isCurrentAnalysisContext(analysis({ currentRuntimeEnvironment: false }))).toBe(false)

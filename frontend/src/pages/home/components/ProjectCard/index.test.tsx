@@ -149,3 +149,20 @@ describe('ProjectCard', () => {
     expect(screen.getAllByText('--')).toHaveLength(2)
   })
 })
+
+it('shows a blocking reason and only routes to an enabled stage', () => {
+  renderCard({
+    ...baseProject,
+    summaryAvailable: true,
+    status: 'ACTIVE',
+    attention: { level: 'BLOCKING', message: '需重新确认基线' },
+    primaryAction: {
+      type: 'IMPORT_SOURCE',
+      label: '去确认',
+      targetPanelId: 'assets',
+      disabledReason: null
+    }
+  })
+  expect(screen.getByText('需重新确认基线')).toBeVisible()
+  expect(screen.getByRole('link')).toHaveAttribute('href', '/projects/project-1/workflow/assets')
+})

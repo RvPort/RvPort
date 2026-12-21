@@ -2,7 +2,7 @@ import { Tag, Tooltip } from 'antd'
 
 import type { ProjectDependencyAnalysis } from '@/types/project/dependency-analysis'
 import type { ProjectTaskStatus } from '@/types/project/task'
-import { formatDateTime, getTaskStatusPresentation } from '@/utils/display'
+import { getTaskStatusPresentation } from '@/utils/display'
 
 import { displayValue } from '../../components/DependencyResultDetail/presentation'
 
@@ -66,30 +66,6 @@ export function targetMatchSummaryTone(status: string) {
 export function summaryCount(summary: Record<string, unknown>, key: string) {
   const value = summary[key]
   return typeof value === 'number' ? value : 0
-}
-
-export function dependencyFailureDescription(analysis: ProjectDependencyAnalysis) {
-  for (const key of ['error', 'failureMessage', 'message']) {
-    const value = analysis.summary[key]
-    if (typeof value === 'string' && value.trim()) return value
-  }
-  return '依赖分析未成功完成，请查看历史记录或重新执行。'
-}
-
-export function dependencyFailureTitle(status: ProjectTaskStatus) {
-  if (status === 'CANCELLED') return '最近一次依赖分析已取消'
-  if (status === 'TIMEOUT') return '最近一次依赖分析已超时'
-  return '最近一次依赖分析失败'
-}
-
-export function dependencyExecutionTime(analysis: ProjectDependencyAnalysis) {
-  if (analysis.status === 'RUNNING') {
-    return <span>开始时间：{formatDateTime(analysis.startedAt ?? analysis.createdAt)}</span>
-  }
-  if (analysis.status === 'PENDING' || analysis.status === 'QUEUED') {
-    return <span>创建时间：{formatDateTime(analysis.createdAt)}</span>
-  }
-  return <span>完成时间：{formatDateTime(analysis.finishedAt)}</span>
 }
 
 export function summaryGroupEntries(summary: Record<string, unknown>, key: string) {

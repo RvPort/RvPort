@@ -9,16 +9,9 @@ import { formatDateTime } from '@/utils/display'
 
 import { sourceWorkspaceQueryKeys } from '../../../sourceWorkspaceQueryKeys'
 import { SourceCommitChanges } from './SourceCommitChanges'
+import { presentSourceCommit } from './sourceCommitPresentation'
 
 import styles from '../workspace.module.scss'
-
-const origins: Record<string, string> = {
-  IMPORT: '源码导入',
-  MANUAL_REPAIR: '人工修复',
-  AI_REPAIR: 'AI 修复',
-  AI_REVERT: 'AI 修复回滚',
-  VERIFY_REPAIR: 'AI 构建验证修复'
-}
 
 export function CommitSummary({
   commit,
@@ -31,10 +24,11 @@ export function CommitSummary({
   head: boolean
   pending: boolean
 }) {
+  const { title, source } = presentSourceCommit(commit)
   return (
     <>
       <span className={styles.rowTitle}>
-        <strong>v{commit.sequence}</strong> {commit.summary}
+        <strong>v{commit.sequence}</strong> {title}
       </span>
       <span className={styles.badges}>
         {baseline ? <span data-role="baseline">当前基线</span> : null}
@@ -43,7 +37,7 @@ export function CommitSummary({
         {commit.isInitial ? <span>初始提交</span> : null}
       </span>
       <span className={styles.meta}>
-        {origins[commit.origin] ?? commit.origin} <code>{commit.commit.slice(0, 7)}</code>
+        {source} <code>{commit.commit.slice(0, 7)}</code>
         <time dateTime={commit.createdAt}>{formatDateTime(commit.createdAt)}</time>
       </span>
     </>
@@ -76,6 +70,7 @@ export function SourceCommitHistory({
   const commits = history.data?.pages.flatMap((page) => page.items) ?? []
   const selected =
     commits.find((commit) => commit.commit === selection?.commit) ?? selection ?? commits[0]
+  const details = selected && presentSourceCommit(selected)
   const parent = selected?.parentCommit
     ? commits.find((commit) => commit.commit === selected.parentCommit)
     : undefined
@@ -131,13 +126,13 @@ export function SourceCommitHistory({
           </Button>
         ) : null}
       </section>
-      {selected ? (
+      {selected && details ? (
         <section aria-label="版本详情" className={styles.detail}>
           <h3 className={styles.detailTitle}>
-            <strong>v{selected.sequence}</strong> {selected.summary}
+            <strong>v{selected.sequence}</strong> {details.title}
           </h3>
           <p className={styles.meta}>
-            {origins[selected.origin] ?? selected.origin}
+            {details.source}
             <code>{selected.commit}</code>
             <time dateTime={selected.createdAt}>{formatDateTime(selected.createdAt)}</time>
           </p>

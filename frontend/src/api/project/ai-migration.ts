@@ -6,7 +6,6 @@ import type {
   AiMigrationEdit,
   AiMigrationEditorWorkspace,
   AiMigrationFixDiff,
-  AiMigrationFixPublishResult,
   AiMigrationHistoryEntry,
   AiMigrationOptimization,
   AiMigrationOptimizeDiff,
@@ -59,13 +58,6 @@ export function getMigrationVerifications(
   )
 }
 
-export function getMigrationVerification(verifyRunId: string, signal?: AbortSignal) {
-  return request.get<AiMigrationVerification>(`/ai-migrations/verifications/${verifyRunId}`, {
-    signal,
-    suppressErrorToast: true
-  })
-}
-
 export function getAiMigrationArtifactContent(
   runId: string,
   kind: AiMigrationArtifactKind,
@@ -99,15 +91,6 @@ export function getVerificationFixDiff(verifyRunId: string, signal?: AbortSignal
     signal,
     suppressErrorToast: true
   })
-}
-
-/** 发布验证修复到项目源码（快进守卫：分叉/无可发布修复均为 409，错误码见 body）。 */
-export function publishVerificationFix(verifyRunId: string) {
-  return request.post<AiMigrationFixPublishResult>(
-    `/ai-migrations/verifications/${verifyRunId}/publish-fix`,
-    {},
-    { suppressErrorToast: true }
-  )
 }
 
 export function getAiMigrationHistory(runId: string, signal?: AbortSignal) {
@@ -200,13 +183,6 @@ export function getMigrationOptimizations(
   )
 }
 
-export function getMigrationOptimization(optimizeRunId: string, signal?: AbortSignal) {
-  return request.get<AiMigrationOptimization>(`/ai-migrations/optimizations/${optimizeRunId}`, {
-    signal,
-    suppressErrorToast: true
-  })
-}
-
 /** 性能优化产物下载地址（OPTIMIZE_RESULT：optimize_result.json）。 */
 export function getMigrationOptimizationArtifactDownloadUrl(optimizeRunId: string) {
   return `/api/ai-migrations/optimizations/${optimizeRunId}/optimize-result`
@@ -214,10 +190,13 @@ export function getMigrationOptimizationArtifactDownloadUrl(optimizeRunId: strin
 
 /** 性能优化 diff 预览（appliedCommit 相对父提交；hasDiff=false 时后两项为 null）。 */
 export function getOptimizationDiff(optimizeRunId: string, signal?: AbortSignal) {
-  return request.get<AiMigrationOptimizeDiff>(`/ai-migrations/optimizations/${optimizeRunId}/optimize-diff`, {
-    signal,
-    suppressErrorToast: true
-  })
+  return request.get<AiMigrationOptimizeDiff>(
+    `/ai-migrations/optimizations/${optimizeRunId}/optimize-diff`,
+    {
+      signal,
+      suppressErrorToast: true
+    }
+  )
 }
 
 /** 读取已发布进源码树的验证报告（docs/verification/<目标>/report.md+coverage.txt 文本）。 */
@@ -226,4 +205,32 @@ export function getVerificationReports(verifyRunId: string, signal?: AbortSignal
     `/ai-migrations/verifications/${verifyRunId}/reports`,
     { signal, suppressErrorToast: true }
   )
+}
+
+// 两个下载接口直接返回 JSON 文件。仅为成功响应补上 request 拦截器所需的 data 外层。
+function readResultFile(path: string, signal: AbortSignal) {
+  return request.get<unknown>(path, {
+    signal,
+    suppressErrorToast: true,
+    transformResponse(raw: unknown, _headers, status) {
+      let parsed = raw
+      if (typeof raw === 'string') {
+        try {
+          parsed = JSON.parse(raw)
+        } catch {
+          return raw
+        }
+      }
+      return status === 200 ? { data: parsed } : parsed
+    }
+  })
+}
+export function getVerificationResult(id: string, signal: AbortSignal) {
+  return readResultFile(
+    '/ai-migrations/verifications/' + id + '/artifacts/verify_result/download',
+    signal
+  )
+}
+export function getOptimizationResult(id: string, signal: AbortSignal) {
+  return readResultFile('/ai-migrations/optimizations/' + id + '/optimize-result', signal)
 }

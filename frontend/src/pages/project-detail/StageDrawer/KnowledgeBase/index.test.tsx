@@ -362,6 +362,7 @@ describe('Knowledge base stage drawer', () => {
     await screen.findByText('src/simd.cpp')
     await user.click(screen.getByRole('button', { name: '查看扫描信息' }))
     expect(await screen.findByText('规则与扫描器')).toBeInTheDocument()
+    expect(screen.queryByText(/AI 增强扫描/)).not.toBeInTheDocument()
     expect(screen.getByText('kb-scanner')).toBeInTheDocument()
     expect(screen.getByText('llvm-x86')).toBeInTheDocument()
     expect(screen.getByText('扫描结果（JSON）')).toBeInTheDocument()
@@ -680,7 +681,9 @@ describe('Knowledge base stage drawer', () => {
 
     expect(await screen.findByText('可以开始扫描')).toBeInTheDocument()
     expect(
-      screen.getByText('匹配的编译数据库会自动用于增强扫描。').closest('[data-optional="true"]')
+      screen
+        .getByText('扫描时会自动使用与当前源码和架构匹配的编译数据库。')
+        .closest('[data-optional="true"]')
     ).toHaveTextContent('x86 构建（可选增强）')
     expect(screen.queryByText(/当前服务仍要求完成 x86 构建/)).not.toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveAttribute('data-variant', 'ready')

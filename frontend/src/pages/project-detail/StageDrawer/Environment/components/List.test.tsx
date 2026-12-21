@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -28,6 +28,38 @@ function createListActions(overrides = {}) {
 }
 
 describe('Environment list', () => {
+  it('restores all roles and resets pagination without clearing the status filter', async () => {
+    getProjectEnvironments.mockResolvedValue({
+      hasMore: false,
+      items: [],
+      page: 1,
+      pageSize: 20,
+      total: 0
+    })
+    const user = userEvent.setup()
+    renderWithQueryClient(<List actions={createListActions()} projectId="all-roles" />)
+    await user.click(screen.getByRole('combobox', { name: '环境状态' }))
+    await user.click(await screen.findByText('连接成功'))
+    await user.click(screen.getByRole('combobox', { name: '角色' }))
+    await user.click(await screen.findByText('x86 源环境'))
+    await waitFor(() =>
+      expect(getProjectEnvironments).toHaveBeenLastCalledWith(
+        'all-roles',
+        expect.objectContaining({ role: 'SOURCE', status: 'AVAILABLE', page: 1 })
+      )
+    )
+    await user.click(screen.getByRole('combobox', { name: '角色' }))
+    const roleFilter = screen.getByRole('combobox', { name: '角色' })
+    const roleOptions = document.getElementById(roleFilter.getAttribute('aria-controls')!)!
+    await user.click(within(roleOptions).getByRole('option', { name: '全部' }))
+    await waitFor(() =>
+      expect(getProjectEnvironments).toHaveBeenLastCalledWith(
+        'all-roles',
+        expect.objectContaining({ role: undefined, status: 'AVAILABLE', page: 1 })
+      )
+    )
+  })
+
   it('places refresh with the environment list actions', async () => {
     const onRefresh = vi.fn(async () => {})
     getProjectEnvironments.mockResolvedValue({

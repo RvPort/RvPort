@@ -174,18 +174,6 @@ export function getEvidenceKindLabel(value?: string) {
   return value ? (evidenceKindLabels[value] ?? value) : '证据'
 }
 
-const evidenceRelationLabels: Record<string, string> = {
-  classified_as: '分类为',
-  contains: '包含',
-  impacts_assessment: '影响迁移判断',
-  selected_by: '由此条件选中',
-  supports: '支持下一步判断'
-}
-
-export function getEvidenceRelationLabel(value?: string) {
-  return value ? (evidenceRelationLabels[value] ?? value) : undefined
-}
-
 export function formatFindingLocation(location?: KnowledgeBaseSourceLocation | null) {
   if (!location?.file) return '未提供源码位置'
   const start = location.span?.start?.line

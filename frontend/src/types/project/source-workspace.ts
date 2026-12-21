@@ -25,6 +25,7 @@ export interface SourceCommit {
   sequence: number
   origin: string
   summary: string
+  summaryEn?: string | null
   createdAt: string
   isInitial: boolean
   isBaseline: boolean
@@ -106,5 +107,45 @@ export interface SourceAnalysisChainSummary {
 }
 
 export interface SourceAnalysisChain extends SourceAnalysisChainSummary {
+  version?: number
+  canResume?: boolean
+  steps?: Array<{ step: 'KB' | 'REPORT'; status: string; taskId: string | null }>
   message: string | null
+}
+
+export interface SourceCommitFile {
+  fileKey: string
+  kind: 'FILE' | 'DIRECTORY'
+  path: string
+  name: string
+  mode?: string | null
+}
+
+export type RepairBase = {
+  expectedHeadCommit: string
+  expectedWorkspaceVersion: number
+  confirmationId: string
+}
+export type SourceEdit = {
+  path: string
+  expectedContentHash?: string
+  expectedAbsent: boolean
+  action: 'UPSERT' | 'DELETE'
+  content?: string
+}
+export type SourceSession = {
+  sessionId: string
+  baseCommit: string
+  workspaceVersion: number
+  expiresAt: string
+}
+export type CommitText = {
+  commit: string
+  path: string
+  fileKey: string
+  contentHash: string
+  contextAvailable: boolean
+  lines: { lineNumber: number; text: string }[]
+  hasMore: boolean
+  totalLines: number
 }

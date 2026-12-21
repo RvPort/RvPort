@@ -7,7 +7,7 @@ const { getProjects } = vi.hoisted(() => ({ getProjects: vi.fn() }))
 
 vi.mock('@/api/project/projects', () => ({ getProjects }))
 
-import { projectListQueryKey, useProjectList } from './useProjectList'
+import { projectListQueryKey, resetProjectListPages, useProjectList } from './useProjectList'
 
 function createWrapper() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -79,4 +79,18 @@ describe('useProjectList', () => {
       expect.any(AbortSignal)
     )
   })
+})
+
+it('returns cached infinite lists to the first page without changing other filter caches', () => {
+  const client = new QueryClient()
+  const first = { items: [], page: 1, pageSize: 20, total: 40, hasMore: true }
+  const second = { ...first, page: 2 }
+  const cached = { pages: [first, second], pageParams: [1, 2] }
+  client.setQueryData(projectListQueryKey({}), cached)
+  client.setQueryData(projectListQueryKey({ status: 'ARCHIVED' }), cached)
+  resetProjectListPages(client, {})
+  expect(client.getQueryData(projectListQueryKey({}))).toEqual({ pages: [first], pageParams: [1] })
+  expect(client.getQueryData(projectListQueryKey({ status: 'ARCHIVED' }))).toEqual(cached)
+  resetProjectListPages(client, { stage: 'ARCHIVED' })
+  expect(client.getQueryData(projectListQueryKey({ stage: 'ARCHIVED' }))).toBeUndefined()
 })

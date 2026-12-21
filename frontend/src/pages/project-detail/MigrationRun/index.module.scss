@@ -25,42 +25,13 @@
 
   container: migration-run / inline-size;
 
-  &:has(> .workspace[data-running]) {
-    overflow: hidden;
+  .runningHistory {
+    flex: none;
 
-    .workspace[data-running] {
-      min-height: 0;
-    }
-  }
-
-  &[data-inline-review] {
-    overflow: visible;
-
-    .workspace:not([data-review]) {
-      display: block;
-      flex: none;
-      min-height: 0;
-
-      .activityFrame {
-        display: block;
-      }
-
-      .activity {
-        overflow: visible;
-      }
-
-      .activityJump {
-        position: sticky;
-        width: fit-content;
-        margin-inline: auto;
-        inset-inline-start: auto;
-        transform: none;
-      }
-    }
-
-    .workspace[data-review] {
-      flex: none;
-      height: calc(100dvh - 88px);
+    summary {
+      width: fit-content;
+      cursor: pointer;
+      color: inherit;
     }
   }
 
@@ -114,7 +85,25 @@
     margin-inline-start: auto;
   }
 
+  .nextStep {
+    background: var(--workflow-primary);
+    color: white;
+    font: inherit;
+    padding: 0 14px;
+    min-height: 32px;
+    cursor: pointer;
+    border: 0;
+    border-radius: 5px;
+    &:hover {
+      background: color-mix(in srgb, var(--workflow-primary), black 10%);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--workflow-primary);
+      outline-offset: 2px;
+    }
+  }
   .overview {
+    flex: none;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -125,28 +114,6 @@
     &[data-active] {
       padding-block-end: 12px;
       border-block-end: 1px solid var(--ant-color-border-secondary);
-    }
-  }
-
-  .runInputs {
-    @include mixins.helper-text;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px 12px;
-    margin: 0;
-
-    > div {
-      display: flex;
-      align-items: baseline;
-      gap: 6px;
-    }
-
-    dt {
-      color: var(--ant-color-text-secondary);
-    }
-
-    dd {
-      margin: 0;
     }
   }
 
@@ -184,6 +151,9 @@
       margin: 0;
       color: var(--ant-color-text);
 
+      &[data-status='error'] > :global(.anticon) {
+        color: var(--ant-color-error-text);
+      }
       &[data-status='processing'] > :global(.anticon) {
         color: var(--ant-color-primary-text);
       }
@@ -202,87 +172,24 @@
   .workspace {
     position: relative;
     display: grid;
-    min-height: 380px;
+    min-height: 0;
     flex: 1 1 0;
-    grid-template-columns: minmax(168px, 22fr) minmax(0, 59.5fr) minmax(184px, 18.5fr);
+    grid-template-columns: minmax(0, 1fr) clamp(184px, 20%, 260px);
     grid-template-rows: minmax(0, 1fr);
-    border: 1px solid var(--ant-color-border-secondary);
-    border-radius: var(--ant-border-radius-lg);
+    gap: 12px;
 
-    &[data-review][data-layout='three'] {
-      --flow-heading-height: 64px;
-
-      .paneHeading {
-        block-size: var(--flow-heading-height);
-        display: grid;
-        grid-template-columns: 1fr auto;
-        gap: 2px 4px;
-        align-content: center;
-        padding-inline: 10px;
-      }
-
-      .paneHeading > button {
-        grid-column: 2;
-        grid-row: 1;
-      }
-
-      .flowProgress {
-        grid-column: 1 / -1;
-        margin: 0;
-      }
-
-      .flowStepToggle[aria-expanded='true'] {
-        position: sticky;
-        inset-block-start: var(--flow-heading-height);
-        z-index: 1;
-        background:
-          linear-gradient(var(--ant-color-fill-tertiary), var(--ant-color-fill-tertiary)),
-          var(--ant-color-bg-container);
-      }
-
-      .flowStep > div > section {
-        padding-inline: 10px;
-      }
+    &[data-layout='single'] {
+      grid-template-columns: minmax(0, 1fr);
     }
 
-    &[data-review]:not([data-layout='three']) {
-      grid-template-columns: minmax(0, 1fr) clamp(180px, 22%, 250px);
-      grid-template-rows: auto minmax(0, 1fr);
-
-      .flowSummary {
-        grid-column: 1 / -1;
-        text-align: start;
-        padding: 8px 12px;
-        cursor: pointer;
-        font: inherit;
-        color: var(--ant-color-text);
-        border: 0;
-        border-bottom: 1px solid var(--ant-color-border-secondary);
-        background: var(--ant-color-fill-quaternary);
-      }
-
-      .activityFrame:not([hidden]) {
-        grid-column: 1 / -1;
-        max-height: 160px;
-      }
-
-      &:has(.activityFrame:not([hidden])) {
-        grid-template-rows: auto minmax(0, 160px) minmax(0, 1fr);
-      }
-
+    &[data-review][data-flow-review] {
       &[data-layout='single'] {
         grid-template-columns: minmax(0, 1fr);
+        .files {
+          grid-column: 1;
+        }
       }
-    }
 
-    // 第②③步审查容器（VerifyReview/OptimizeReview 宿主）：无运行流程左栏，
-    // 直接两栏等高——左 FileReview 右 FileTree 常驻。宿主（panelScope）高度由
-    // 内容决定，flex:1 在其中塌陷为 0，因此显式给视口相对高度（与第①步审查态
-    // 的 calc(100dvh - 88px) 同思路）。
-    &[data-review][data-flow-review] {
-      flex: none;
-      height: calc(100dvh - 260px);
-      min-height: 420px;
       grid-template-columns: minmax(0, 1fr) clamp(220px, 26%, 320px);
       grid-template-rows: minmax(0, 1fr);
 
@@ -309,23 +216,11 @@
     }
 
     &:not([data-review]) {
-      min-height: 240px;
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: minmax(0, 1fr);
+      display: flex;
+      flex-direction: column;
+      gap: 0;
+      min-height: 120px;
       border: 0;
-
-      &[data-ended] {
-        min-height: 0;
-        flex: 0 0 auto;
-
-        .activityFrame {
-          grid-template-rows: auto auto;
-        }
-      }
-
-      .activityFrame {
-        grid-template-rows: auto minmax(0, 1fr);
-      }
 
       .activity {
         border: 0;
@@ -333,20 +228,13 @@
         scrollbar-gutter: auto;
       }
 
-      .paneHeading {
-        position: static;
-        min-height: 42px;
-        padding-inline: 0;
-        border-bottom: 0;
-      }
-
       .connection {
         padding-inline: 0;
       }
+    }
 
-      .activityJump {
-        inset-inline-start: 50%;
-      }
+    &[hidden] {
+      display: none;
     }
   }
 
@@ -358,6 +246,7 @@
   }
 
   .activityFrame {
+    flex: 1;
     position: relative;
     display: grid;
     min-width: 0;
@@ -386,17 +275,12 @@
     }
   }
 
-  .paneHeading,
   .reviewToolbar {
     min-height: 64px;
     flex: none;
     display: flex;
     align-items: center;
     padding-inline: 16px;
-  }
-
-  .paneHeading strong {
-    @include mixins.section-title;
   }
 
   .activity {
@@ -408,16 +292,6 @@
     border-inline-end: 1px solid var(--ant-color-border-secondary);
     border-start-start-radius: inherit;
     border-end-start-radius: inherit;
-
-    .paneHeading {
-      position: sticky;
-      top: 0;
-      z-index: 1;
-      justify-content: space-between;
-      gap: 8px;
-      background: var(--ant-color-bg-container);
-      border-bottom: 1px solid var(--ant-color-border-secondary);
-    }
 
     &:focus-visible {
       outline: 2px solid var(--ant-color-primary);
@@ -436,13 +310,6 @@
     }
   }
 
-  .flowProgress {
-    margin-inline-start: auto;
-    @include mixins.helper-text;
-    color: var(--ant-color-text-secondary);
-    white-space: nowrap;
-  }
-
   .flowStep {
     border-block-end: 1px solid var(--ant-color-border-secondary);
 
@@ -453,7 +320,7 @@
 
   .flowStepToggle {
     display: grid;
-    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
     gap: 6px;
     inline-size: 100%;
@@ -486,47 +353,8 @@
     font-size: var(--ant-font-size-sm);
   }
 
-  .flowStepNumber {
-    color: var(--ant-color-text-secondary);
-    font-variant-numeric: tabular-nums;
-    text-align: end;
-  }
-
   .flowStatus {
     margin-inline-end: 0;
-  }
-
-  .flowStepAction {
-    display: flex;
-    align-items: baseline;
-    flex-wrap: wrap;
-    gap: 2px 12px;
-    padding: 8px 12px 12px;
-
-    small {
-      @include mixins.helper-text;
-      color: var(--ant-color-text-secondary);
-    }
-  }
-
-  .flowActionLink {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    min-height: 24px;
-    white-space: nowrap;
-    color: var(--ant-color-link);
-
-    &:hover {
-      color: var(--ant-color-link-hover);
-      text-decoration: underline;
-      text-underline-offset: 3px;
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--ant-color-primary);
-      outline-offset: 2px;
-    }
   }
 
   .connection {
@@ -536,28 +364,6 @@
     color: var(--ant-color-text-secondary);
   }
 
-  .activityResult {
-    display: grid;
-    gap: 8px;
-
-    &:not(:empty) {
-      margin-block-end: 10px;
-    }
-
-    &[hidden],
-    .artifactStatus:empty {
-      display: none;
-    }
-
-    > a {
-      justify-self: start;
-    }
-
-    .artifactStatus:not(:empty) {
-      padding-inline: 0;
-    }
-  }
-
   .changeCard {
     overflow: hidden;
     border-radius: var(--ant-border-radius-lg);
@@ -565,9 +371,7 @@
   }
 
   .changeHeader,
-  .changeIdentity,
-  .changeStats,
-  .lineCounts {
+  .changeIdentity {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -597,90 +401,6 @@
     border-radius: var(--ant-border-radius);
     background: var(--ant-color-primary-bg);
     color: var(--ant-color-primary-text);
-  }
-
-  .changeStats {
-    @include mixins.helper-text;
-    flex-wrap: wrap;
-    color: var(--ant-color-text-secondary);
-  }
-
-  .lineCounts {
-    gap: 6px;
-    flex-shrink: 0;
-    font-variant-numeric: tabular-nums;
-
-    > :first-child {
-      color: var(--ant-color-success-text);
-    }
-
-    > :last-child {
-      color: var(--ant-color-error-text);
-    }
-  }
-
-  .changeFiles {
-    max-height: min(28vh, 240px);
-    margin: 0;
-    overflow: auto;
-    padding: 4px 8px;
-    list-style: none;
-    border-top: 1px solid var(--ant-color-border-secondary);
-
-    button {
-      @include mixins.body-text;
-      display: flex;
-      width: 100%;
-      align-items: center;
-      gap: 12px;
-      padding: 6px 8px;
-      border: 0;
-      border-radius: var(--ant-border-radius);
-      background: transparent;
-      color: var(--ant-color-text);
-      text-align: start;
-      cursor: pointer;
-
-      > :global(.anticon) {
-        color: var(--ant-color-text-secondary);
-      }
-
-      &:hover,
-      &:focus-visible {
-        background: var(--ant-color-primary-bg);
-      }
-
-      &:focus-visible {
-        outline: 2px solid var(--ant-color-primary);
-        outline-offset: -2px;
-      }
-    }
-  }
-
-  .changePath {
-    display: grid;
-    flex: 1;
-    min-width: 0;
-
-    > * {
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    strong {
-      font-weight: 500;
-    }
-
-    small {
-      @include mixins.helper-text;
-      color: var(--ant-color-text-secondary);
-    }
-  }
-
-  .changeExpand {
-    margin: 2px 8px 8px;
-    color: var(--ant-color-text-secondary);
   }
 
   // 结论卡（第②③步验证/优化结论复用入口卡容器）的详情体：头部下方纵向内容区。
@@ -949,16 +669,17 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
-    flex: none;
-    padding-block: 4px 12px;
-    border-block-end: 1px solid var(--ant-color-border-secondary);
-
-    &[data-review] {
-      border-block-end: 0;
+    flex: 1;
+    min-height: 0;
+    padding-block: 4px 0;
+    &:has([data-stage-review]) {
       padding-block-end: 0;
     }
   }
 
+  .verifyHeader[hidden] {
+    display: none;
+  }
   .verifyHeader {
     display: flex;
     flex-wrap: wrap;
@@ -979,15 +700,6 @@
     @include mixins.helper-text;
     margin: 0;
     color: var(--ant-color-text-secondary);
-  }
-
-  .verifyLog {
-    padding: 0;
-  }
-
-  .verifySummary {
-    display: grid;
-    gap: 4px;
   }
 
   .verifyConclusion {
@@ -1022,26 +734,6 @@
   .verifyFailure {
     margin: 0;
     color: var(--ant-color-error-text);
-  }
-
-  .verifyArtifacts {
-    margin: 4px 0 0;
-    padding: 0;
-    list-style: none;
-    display: grid;
-    gap: 2px;
-
-    li {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 12px;
-      @include mixins.helper-text;
-    }
-  }
-
-  .verifyArtifactMeta {
-    color: var(--ant-color-text-tertiary);
   }
 
   .verifyFix {
@@ -1090,43 +782,49 @@
       font-size: var(--ant-font-size-sm);
     }
   }
+}
 
-  .verifyPublished {
-    margin: 0;
-    color: var(--ant-color-success-text);
+.downloads {
+  max-inline-size: min(300px, 100vw);
+  background: var(--ant-color-bg-elevated);
+  border-radius: var(--ant-border-radius-lg);
+  box-shadow: var(--ant-box-shadow-secondary);
+  padding: 10px;
+  :global(.ant-dropdown-menu) {
+    box-shadow: none;
   }
-
-  // 验证报告卡片：目标行按钮（展开报告原文）与原文预览
-  .reportTargetButton {
-    @include mixins.helper-text;
-    padding: 2px 0;
-    border: 0;
-    background: none;
-    color: var(--ant-color-text);
-    font-family: var(--ant-font-family-code);
-    text-align: start;
-    cursor: pointer;
-
-    &:hover,
-    &[aria-expanded='true'] {
-      color: var(--ant-color-primary-text);
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--ant-color-primary);
-      outline-offset: 2px;
-    }
-  }
-
-  .reportPreview {
-    max-height: 320px;
-    margin: 6px 0 0;
-    padding: var(--ant-padding-sm);
-    overflow: auto;
-    white-space: pre-wrap;
-    border-radius: var(--ant-border-radius);
-    background: var(--ant-color-fill-quaternary);
-    font-family: var(--ant-font-family-code);
+  p {
+    margin: 4px 10px;
+    color: var(--ant-color-text-secondary);
     font-size: var(--ant-font-size-sm);
   }
+}
+
+.stageContent {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.stageSummary {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  gap: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  &[hidden] {
+    display: none;
+  }
+  > button {
+    justify-self: start;
+  }
+  p {
+    margin: 0;
+  }
+}
+.returnReview {
+  align-self: flex-start;
 }

@@ -53,8 +53,16 @@ export const projectQueryKeys = {
     [...projectQueryKeys.aiMigrationRun(projectId, runId), 'verifications'] as const,
   aiMigrationOptimizations: (projectId: string, runId: string) =>
     [...projectQueryKeys.aiMigrationRun(projectId, runId), 'optimizations'] as const,
+  stageResult: (
+    projectId: string | undefined,
+    kind: 'verify' | 'optimize',
+    id?: string,
+    artifactId?: string
+  ) => ['migration-stage-result', projectId, kind, id, artifactId] as const,
   aiMigrationOptimizeDiff: (projectId: string, optimizeRunId: string) =>
     [...projectQueryKeys.aiMigrations(projectId), 'optimize-diff', optimizeRunId] as const,
+  aiMigrationSavedPublication: (projectId: string, runId: string, head?: string) =>
+    [...projectQueryKeys.aiMigrationRun(projectId, runId), 'saved-publication', head] as const,
   aiMigrationHistory: (projectId: string, runId: string) =>
     [...projectQueryKeys.aiMigrationRun(projectId, runId), 'history'] as const,
   aiMigrationManualCommits: (projectId: string, runId: string, head?: string) =>
@@ -131,6 +139,16 @@ export const projectQueryKeys = {
     ['dependency-analysis-artifacts', analysisId] as const,
   dependencyAutoFixCandidates: (analysisId?: string) =>
     ['dependency-auto-fix-candidates', analysisId] as const,
+  logTask: (projectId: string, taskId: string) => ['log-task', projectId, taskId] as const,
+  combinedLog: (projectId: string, taskId: string) => ['combined-log', projectId, taskId] as const,
+  logWindow: (taskId: string, stream: ProjectTaskLogContentType, offset: number) =>
+    [...projectQueryKeys.taskLog(taskId, stream), 'window', offset] as const,
+  logSearch: (
+    taskId: string,
+    stream: ProjectTaskLogContentType,
+    logId: string | null,
+    term: string
+  ) => [...projectQueryKeys.taskLog(taskId, stream), 'search', logId, term] as const,
   taskLog: (taskId?: string, contentType?: ProjectTaskLogContentType) =>
     ['project-task-log-content', taskId, contentType] as const,
   taskLogTranscript: (taskId: string, generation: number) =>

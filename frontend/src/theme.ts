@@ -32,6 +32,10 @@ export const workflowPalette = {
 
 export const workflowPaletteStyle = {
   '--workflow-primary': workflowPalette.primary,
+  '--workflow-muted': '#566378',
+  '--workflow-error': '#a3331d',
+  '--workflow-error-surface': '#ffede8',
+  '--workflow-tooltip': '#283448',
   '--workflow-lane': workflowPalette.lane,
   '--workflow-lane-border': workflowPalette.laneBorder,
   '--workflow-completed': workflowPalette.completed,
@@ -101,5 +105,11 @@ export const antdTheme: ThemeConfig = {
       borderColor: '#E0E0E0',
       headerSplitColor: '#E0E0E0'
     }
+  }
+}
+
+export const taskHistoryTheme: ThemeConfig = {
+  components: {
+    Pagination: { itemSizeSM: 20, fontSize: 12, fontSizeIcon: 10 }
   }
 }

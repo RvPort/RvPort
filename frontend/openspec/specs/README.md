@@ -43,7 +43,7 @@
 | [project-pipeline-workbench](project-pipeline-workbench/spec.md)             | 固定流程拓扑、画布、展示辅助状态和阶段导航    | `src/pages/project-detail/Workflow/`、`src/pages/project-detail/StageDrawer/index.tsx`                                               |
 | [project-overview-current-context](project-overview-current-context/spec.md) | 当前源码、运行环境、最近任务与项目 SSE        | `src/pages/project-detail/useProjectOverview.ts`、`src/pages/project-detail/useProjectTaskEvents.ts`                                 |
 | [project-stage-runtime](project-stage-runtime/spec.md)                       | readiness、latest、历史、状态反馈与刷新所有权 | `src/pages/project-detail/StageDrawer/`、`src/pages/project-detail/queryKeys.ts`                                                     |
-| [task-log-viewer](task-log-viewer/spec.md)                                   | 实时增量、终态分页、连接恢复与日志阅读        | `src/pages/project-detail/StageDrawer/components/TaskLogPanel.tsx`、`src/pages/project-detail/StageDrawer/hooks/useTaskLogStream.ts` |
+| [task-log-viewer](task-log-viewer/spec.md)                                   | 实时增量、终态分页、连接恢复与独立日志页        | `src/pages/project-detail/StageDrawer/components/TaskLogPanel.tsx`、`src/pages/project-detail/StageDrawer/hooks/useTaskLogStream.ts`、`src/pages/project-detail/TaskLogs/` |
 
 ## 阶段业务
 

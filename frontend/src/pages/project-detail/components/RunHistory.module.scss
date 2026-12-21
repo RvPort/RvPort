@@ -1,0 +1,19 @@
+.body {
+  max-height: 65vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding-block: 12px;
+}
+.item {
+  display: grid;
+  gap: 6px;
+  padding-block: 6px;
+  min-width: 0;
+}
+.item summary {
+  cursor: pointer;
+}
+.item small {
+  display: block;
+  color: var(--ant-color-text-secondary);
+}

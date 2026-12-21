@@ -1,65 +1,120 @@
 import { Button } from 'antd'
 
-import type { EnhancementSuggestion } from '@/types/project/assessment-review'
+import type { EnhancementSuggestion, ReviewState } from '@/types/project/assessment-review'
+
+import { reviewRisks, suggestionLabels, suggestionStates } from '../reviewPresentation'
 
 import styles from './EnhancementCard.module.scss'
 
 interface Props {
   enhancement: EnhancementSuggestion
+  reviewState?: ReviewState
   currentRiskLevel?: string | null
-  onAccept: () => void
-  onOverturn: () => void
+  disabled?: boolean
+  onDecision?: (accept: boolean) => void
 }
 
-const VERDICT_LABEL: Record<EnhancementSuggestion['verdict'], string> = {
-  KEEP: 'KEEP',
-  REMOVE: 'REMOVE',
-  ADJUST: 'ADJUST',
-  INSERT: 'INSERT'
+const acceptLabels = {
+  KEEP: '采纳保留建议',
+  REMOVE: '采纳并排除',
+  ADJUST: '采纳调整',
+  INSERT: '确认新增'
 }
 
-/** AI 增强建议卡：verdict 徽标 + 置信度 + 双语理由 + 证据引用 + 处置动作（仅 PROPOSED）。 */
-export function EnhancementCard({ enhancement, currentRiskLevel, onAccept, onOverturn }: Props) {
-  const decided = enhancement.state !== 'PROPOSED'
+function riskName(value?: string | null) {
+  return value ? (reviewRisks[value.toUpperCase()]?.label ?? value) : '未标注'
+}
+
+export function EnhancementCard({
+  enhancement,
+  reviewState,
+  currentRiskLevel,
+  disabled,
+  onDecision
+}: Props) {
+  const { verdict, state, confidence, adjustment, reason, reasonEn, sourceRefs } = enhancement
+  const pending = state === 'PROPOSED'
+  const englishReason = reasonEn?.trim() !== reason?.trim() && reasonEn?.trim()
+  const englishSuggestion =
+    verdict === 'ADJUST' &&
+    adjustment?.suggestionEn?.trim() !== adjustment?.suggestion?.trim() &&
+    adjustment?.suggestionEn?.trim()
+  const refs = [...new Set(sourceRefs.filter(Boolean))]
   return (
-    <section className={`${styles.card} ${styles[enhancement.verdict.toLowerCase()]}`} aria-label="AI 增强建议">
-      <h4>AI 增强建议</h4>
+    <section className={styles.card} aria-label="AI 建议">
       <div className={styles.meta}>
-        <span className={styles.badge}>{VERDICT_LABEL[enhancement.verdict]}</span>
-        <span className={styles.confidence}>置信度 {enhancement.confidence.toFixed(2)}</span>
-        {decided ? (
-          <span className={styles.state}>{enhancement.state === 'ACCEPTED' ? '已接受' : '已推翻'}</span>
+        <h4>AI {suggestionLabels[verdict]}</h4>
+        <span>{suggestionStates[state]}</span>
+        {Number.isFinite(confidence) ? (
+          <span>置信度 {Number((confidence * 100).toFixed(1))}%</span>
         ) : null}
       </div>
-      {enhancement.verdict === 'ADJUST' && enhancement.adjustment ? (
-        <p className={styles.diff}>
-          建议：severity {currentRiskLevel ?? '—'} →{' '}
-          <strong>{enhancement.adjustment.severity ?? '—'}</strong>
-          {enhancement.adjustment.suggestion ? `；${enhancement.adjustment.suggestion}` : null}
-        </p>
+      {reason ? <p>{reason}</p> : null}
+      {verdict === 'ADJUST' && adjustment ? (
+        <>
+          {adjustment.severity ? (
+            <p>
+              风险等级{' '}
+              {state !== 'ACCEPTED' && riskName(currentRiskLevel) !== riskName(adjustment.severity)
+                ? riskName(currentRiskLevel) + ' → '
+                : ''}
+              {riskName(adjustment.severity)}
+            </p>
+          ) : null}
+          {adjustment.actionable != null ? (
+            <p>可操作性 {adjustment.actionable ? '可操作' : '不可操作'}</p>
+          ) : null}
+          {adjustment.blocking != null ? <p>是否阻塞 {adjustment.blocking ? '是' : '否'}</p> : null}
+          {adjustment.suggestion ? <p>{adjustment.suggestion}</p> : null}
+        </>
       ) : null}
-      {enhancement.verdict === 'REMOVE' ? <p className={styles.diff}>建议从报告中剔除该条目</p> : null}
-      {enhancement.verdict === 'INSERT' ? (
-        <p className={styles.diff}>建议作为新问题条目插入报告（AI 增强扫描新发现）</p>
+      {englishReason || englishSuggestion ? (
+        <details>
+          <summary>英文说明</summary>
+          {englishReason ? <p lang="en">{englishReason}</p> : null}
+          {englishSuggestion ? <p lang="en">{englishSuggestion}</p> : null}
+        </details>
       ) : null}
-      <p className={styles.reason}>{enhancement.reason}</p>
-      <p className={styles.reasonEn}>{enhancement.reasonEn}</p>
-      {enhancement.sourceRefs.length > 0 ? (
-        <ul className={styles.refs}>
-          {enhancement.sourceRefs.map((ref) => (
-            <li key={ref}>{ref}</li>
+      {refs.length ? (
+        <details>
+          <summary>证据引用（{refs.length}）</summary>
+          {refs.map((ref) => (
+            <code key={ref}>{ref}</code>
           ))}
-        </ul>
+        </details>
       ) : null}
-      {!decided ? (
-        <div className={styles.actions}>
-          <Button type="primary" size="small" onClick={onAccept}>
-            接受建议
-          </Button>
-          <Button size="small" onClick={onOverturn}>
-            推翻
-          </Button>
-        </div>
+      {pending && onDecision ? (
+        <>
+          {verdict === 'KEEP' && (
+            <small>
+              {reviewState === 'EXCLUDED'
+                ? '此问题已排除。采纳保留建议不会恢复该问题。'
+                : '采纳仅记录保留建议，不改变问题的复核状态。'}
+            </small>
+          )}
+          {verdict === 'REMOVE' && (
+            <small>
+              {reviewState === 'EXCLUDED'
+                ? '此问题已排除。采纳后将用 AI 建议替换当前排除原因。'
+                : reviewState === 'TO_FIX'
+                  ? '此问题已列为待修复。采纳后将排除该问题，并移出待修复清单。'
+                  : '采纳后问题将标记为已排除。'}
+            </small>
+          )}
+          <div className={styles.actions}>
+            <Button
+              type="primary"
+              size="small"
+              disabled={disabled}
+              onClick={() => onDecision(true)}
+            >
+              {acceptLabels[verdict]}
+            </Button>
+            <Button size="small" disabled={disabled} onClick={() => onDecision(false)}>
+              不采纳
+            </Button>
+          </div>
+        </>
       ) : null}
     </section>
   )

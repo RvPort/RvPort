@@ -74,3 +74,35 @@ it('clears an empty multi-sort result while retaining the selected page size', a
   act(() => result.current.resetFilters({}))
   expect(result.current.searchResetVersion).toBe(1)
 })
+
+it('returns to page one when one filter is cleared and preserves the others', async () => {
+  const client = createTestQueryClient()
+  const request = vi.fn(async () => ({
+    items: [],
+    total: 100,
+    page: 1,
+    pageSize: 20,
+    hasMore: true
+  }))
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  )
+  const { result } = renderHook(
+    () =>
+      useBaseTableQuery({
+        queryKey: ['filter-page-reset'],
+        initialPageSize: 20,
+        initialFilters: { role: 'SOURCE' as string | undefined, status: 'AVAILABLE' },
+        request
+      }),
+    { wrapper }
+  )
+  act(() => result.current.updateFromTable({ current: 3, pageSize: 20 }, {}))
+  expect(result.current.requestParams.page).toBe(3)
+  act(() => result.current.updateFilters((current) => ({ ...current, role: undefined })))
+  expect(result.current.requestParams).toMatchObject({
+    page: 1,
+    role: undefined,
+    status: 'AVAILABLE'
+  })
+})

@@ -131,7 +131,7 @@ export const workflowEdges: WorkflowEdgeDefinition[] = [
     targetHandle: 'bottom',
     relation: 'evidence',
     route: 'scan-enhancement',
-    label: '增强扫描'
+    label: '编译数据库'
   },
   ...supplementalAnalysisIds.map((source): WorkflowEdgeDefinition => ({
     id: `${source}-assessment-input`,

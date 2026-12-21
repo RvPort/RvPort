@@ -27,7 +27,9 @@ export default function ReviewDecisionControls({
   state?: ReviewState
   restoreState?: ReviewState | null
 }) {
-  const [excluding, setExcluding] = useState(false)
+  const [scope, setScope] = useState<string>()
+  const selection = JSON.stringify(ids)
+  const excluding = scope === selection
   const [reason, setReason] = useState('')
   const [invalid, setInvalid] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -37,16 +39,17 @@ export default function ReviewDecisionControls({
   const showInclude = batch || (state !== 'TO_FIX' && !restoresToFix)
   const restoreLabel = batch ? '恢复' : restoresToFix ? '恢复为待修复' : '恢复为待复核'
   const startExcluding = () => {
-    setExcluding(true)
+    setScope(selection)
     setInvalid(false)
   }
   const restore = () => void submit(ids, 'RESTORE')
   const close = () => {
-    setExcluding(false)
+    setScope(undefined)
     setReason('')
     setInvalid(false)
     setFailed(false)
   }
+  if (scope !== undefined && !excluding) close()
   return (
     <>
       <div
@@ -98,8 +101,9 @@ export default function ReviewDecisionControls({
         okText="确认排除"
         cancelText="取消"
         confirmLoading={pending}
-        okButtonProps={{ disabled }}
+        okButtonProps={{ disabled: unavailable || !excluding }}
         onOk={async () => {
+          if (!excluding || unavailable) return
           if (!reason.trim() || reason.trim().length > 4000) {
             setInvalid(true)
             return

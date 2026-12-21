@@ -10,6 +10,8 @@ import {
   getAiMigrationHistory,
   getAiMigrationManualCommits,
   getAiMigrationRepoFile,
+  getOptimizationResult,
+  getVerificationResult,
   rollbackAiMigration
 } from './ai-migration'
 
@@ -86,3 +88,18 @@ it.each(['working-tree', 'commit', 'hard'] as const)(
     })
   }
 )
+
+it('reads raw result downloads while preserving error payloads', () => {
+  const { signal } = new AbortController()
+  getVerificationResult('v', signal)
+  getOptimizationResult('o', signal)
+  expect(request.get.mock.calls.map(([path]) => path)).toEqual([
+    '/ai-migrations/verifications/v/artifacts/verify_result/download',
+    '/ai-migrations/optimizations/o/optimize-result'
+  ])
+  const config = request.get.mock.calls[0][1]
+  expect(config.signal).toBe(signal)
+  expect(config.transformResponse('{"targets":[]}', {}, 200)).toEqual({ data: { targets: [] } })
+  expect(config.transformResponse('{"code":"DENIED"}', {}, 403)).toEqual({ code: 'DENIED' })
+  expect(config.transformResponse('oops', {}, 200)).toBe('oops')
+})

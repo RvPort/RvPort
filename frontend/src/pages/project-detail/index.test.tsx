@@ -1,8 +1,11 @@
 import { useEffect } from 'react'
-import { createMemoryRouter, RouterProvider, useLocation, useNavigate } from 'react-router'
+import { createMemoryRouter, useLocation, useNavigate } from 'react-router'
+import { RouterProvider } from 'react-router/dom'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import request from '@/api/request'
 import { renderWithQueryClient } from '@/test/test-utils'
 
 import { projectQueryKeys } from './queryKeys'
@@ -479,18 +482,81 @@ describe('ProjectPipelineWorkbenchPage view navigation', () => {
     expect(screen.getByText('执行 KB Scanner')).toBeInTheDocument()
   })
 
-  it('opens the recent task history without replacing the primary task summary', async () => {
-    renderPage('/projects/project-1/workflow')
-
-    fireEvent.click(screen.getByRole('button', { name: '查看最近 2 条任务' }))
-
-    const list = await screen.findByRole('list', { name: '最近任务列表' })
-    expect(list.children).toHaveLength(2)
-    expect(list.children[0]).toHaveTextContent('知识库扫描')
-    expect(list.children[0]).toHaveTextContent('当前')
-    expect(list.children[0]).toHaveTextContent('45%')
-    expect(list.children[1]).toHaveTextContent('源码部署')
-    expect(list.children[1]).toHaveTextContent('已完成')
+  it('opens one paginated task history on demand and keeps the active task summary', async () => {
+    const get = vi.spyOn(request, 'get').mockResolvedValue({
+      items: overview.recentTasks,
+      total: 7,
+      page: 1,
+      pageSize: 5
+    })
+    try {
+      renderPage('/projects/project-1/workflow')
+      expect(get).not.toHaveBeenCalled()
+      expect(screen.queryByRole('button', { name: /查看最近/ })).not.toBeInTheDocument()
+      const user = userEvent.setup()
+      const trigger = screen.getByRole('button', { name: '任务历史' })
+      await user.click(trigger)
+      await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'true'))
+      const history = within(await screen.findByRole('region', { name: '项目任务历史' }))
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      const logs = await history.findAllByRole('link', { name: '查看完整日志' })
+      expect(get).toHaveBeenCalledWith(
+        '/projects/project-1/tasks',
+        expect.objectContaining({ params: expect.objectContaining({ page: 1, pageSize: 5 }) })
+      )
+      expect(logs).toHaveLength(2)
+      expect(history.getByTitle('1').parentElement).toHaveClass('ant-pagination-mini')
+      expect(logs[0]).toHaveAttribute('href', '/projects/project-1/tasks/task-1/logs')
+      expect(logs[0]).toHaveAttribute('target', '_blank')
+      fireEvent.click(history.getByRole('button', { name: '筛选' }))
+      expect(history.getByRole('combobox', { name: '任务状态' })).toBeInTheDocument()
+      expect(history.getByRole('combobox', { name: '任务类型' })).toBeInTheDocument()
+      const rows = within(history.getByRole('list', { name: '任务历史列表' })).getAllByRole(
+        'listitem'
+      )
+      expect(rows[0]).toHaveTextContent('当前')
+      expect(rows[0]).toHaveTextContent('执行中')
+      expect(rows[0]).toHaveTextContent('45%')
+      expect(history.getByRole('progressbar', { name: '知识库扫描进度' })).toHaveAttribute(
+        'value',
+        '45'
+      )
+      expect(rows[1]).not.toHaveTextContent('当前')
+      expect(history.getByText('源码部署').parentElement).toHaveTextContent('已完成')
+      expect(rows[1]).not.toHaveTextContent('100%')
+      await user.click(history.getByRole('combobox', { name: '任务类型' }))
+      await user.click(await screen.findByRole('option', { name: '源码部署' }))
+      await user.click(history.getByRole('combobox', { name: '任务状态' }))
+      await user.click(await screen.findByRole('option', { name: '待执行' }))
+      await waitFor(() =>
+        expect(get).toHaveBeenLastCalledWith(
+          '/projects/project-1/tasks',
+          expect.objectContaining({
+            params: expect.objectContaining({ status: 'PENDING', type: 'SOURCE_DEPLOY' })
+          })
+        )
+      )
+      const statusFilter = history.getByRole('combobox', { name: '任务状态' })
+      await user.click(statusFilter)
+      const statusOptions = screen
+        .getByRole('option', { name: '待执行' })
+        .closest('[role="listbox"]')
+      if (!(statusOptions instanceof HTMLElement)) throw new Error('未找到任务状态选项')
+      await user.click(within(statusOptions).getByRole('option', { name: '全部' }))
+      await waitFor(() =>
+        expect(get).toHaveBeenLastCalledWith(
+          '/projects/project-1/tasks',
+          expect.objectContaining({
+            params: { page: 1, pageSize: 5, type: 'SOURCE_DEPLOY' }
+          })
+        )
+      )
+      await user.click(trigger)
+      await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'false'))
+      expect(screen.getByLabelText('当前执行任务')).toHaveTextContent('45%')
+    } finally {
+      get.mockRestore()
+    }
   })
 
   it('falls back to the latest terminal task when no task is active', () => {

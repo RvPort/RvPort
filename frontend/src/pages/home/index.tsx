@@ -9,11 +9,17 @@ import StateNotice from '@/components/StateNotice'
 import { projectViewPath } from '@/pages/project-detail/projectView'
 import { useAuthStore } from '@/store/authStore'
 import type { ProjectListItem, ProjectStage } from '@/types/project'
+import { normalizeFilterValue, withAllFilterOption } from '@/utils/filterOptions'
 
 import type { CreateProjectAction } from './components/CreateProjectModal'
 import ProjectCard, { ProjectCardSkeleton } from './components/ProjectCard'
 import ProjectActions from './components/ProjectOnboarding/ProjectActions'
-import { type ProjectListFilters, PROJECTS_QUERY_KEY, useProjectList } from './useProjectList'
+import {
+  type ProjectListFilters,
+  PROJECTS_QUERY_KEY,
+  resetProjectListPages,
+  useProjectList
+} from './useProjectList'
 
 import styles from './home.module.scss'
 
@@ -74,6 +80,7 @@ export default function HomePage() {
   const hasActiveFilters = Boolean(filters.keyword || filters.stage || filters.status)
 
   const updateFilters = (nextFilters: ProjectListFilters) => {
+    resetProjectListPages(queryClient, nextFilters)
     setFilters(nextFilters)
     listTopRef.current?.scrollIntoView({ block: 'start' })
   }
@@ -129,13 +136,19 @@ export default function HomePage() {
             }
           />
           <Select
+            virtual={false}
             allowClear
             aria-label="流程阶段"
             className={styles.stageFilter}
-            options={projectStageOptions}
+            options={withAllFilterOption(projectStageOptions)}
             placeholder="全部流程阶段"
             value={filters.stage}
-            onChange={(stage) => updateFilters({ ...filters, stage })}
+            onChange={(stage) =>
+              updateFilters({
+                ...filters,
+                stage: normalizeFilterValue(stage) as ProjectStage | undefined
+              })
+            }
           />
           {hasActiveFilters && (
             <Button className={styles.clearFilters} type="link" onClick={clearFilters}>

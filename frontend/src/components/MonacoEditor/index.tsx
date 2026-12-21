@@ -91,6 +91,7 @@ export default function MonacoEditor({
   value = '',
   wordWrap = 'on'
 }: MonacoEditorProps) {
+  const logView = (language === 'rvport-log' || language === 'rvport-log-json') && readOnly
   const editorClassName = [styles.editor, className].filter(Boolean).join(' ')
   const loadingClassName = [styles.loading, className].filter(Boolean).join(' ')
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null)
@@ -346,12 +347,23 @@ export default function MonacoEditor({
             ariaLabel,
             automaticLayout: true,
             fontSize: 14,
+            ...(logView && {
+              fontSize: 13,
+              lineHeight: 22,
+              // 切换日志通道时旧模型会卸载，避免延迟的同词高亮任务抛出 Canceled。
+              occurrencesHighlight: 'off' as const,
+              unicodeHighlight: { ambiguousCharacters: false, nonBasicASCII: false }
+            }),
             folding: false,
             glyphMargin: false,
             guides: { highlightActiveIndentation: !readOnly },
             lineDecorationsWidth: 16,
-            lineNumbers: (lineNumber) =>
-              String(explicitLineNumbers?.[lineNumber - 1] ?? lineNumber + lineNumberOffset - 1),
+            lineNumbers: (lineNumber) => {
+              const original = explicitLineNumbers?.[lineNumber - 1]
+              if (logView && original != null && original === explicitLineNumbers?.[lineNumber - 2])
+                return ''
+              return String(original ?? lineNumber + lineNumberOffset - 1)
+            },
             lineNumbersMinChars,
             minimap: { enabled: false },
             readOnly,

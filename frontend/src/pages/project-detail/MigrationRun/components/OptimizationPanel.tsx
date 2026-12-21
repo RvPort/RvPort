@@ -1,60 +1,43 @@
-import { useState } from 'react'
-import {
-  DownloadOutlined,
-  DownOutlined,
-  FileDoneOutlined,
-  FileExclamationOutlined,
-  FileSyncOutlined
-} from '@ant-design/icons'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Dropdown } from 'antd'
+import { useQuery } from '@tanstack/react-query'
+import { Alert, Button } from 'antd'
 
-import {
-  createMigrationOptimization,
-  getMigrationOptimizationArtifactDownloadUrl,
-  getMigrationOptimizations} from '@/api/project/ai-migration'
+import { getMigrationOptimizationArtifactDownloadUrl } from '@/api/project/ai-migration'
 import { getOptimizationDiff } from '@/api/project/ai-migration'
-import { useSessionMutation } from '@/hooks/useSessionMutation'
 import type {
   AiMigrationOptimization,
   AiMigrationRun,
   AiMigrationSourcePublication
 } from '@/types/project/ai-migration'
 
+import ArtifactDownload from '../../components/ArtifactDownload'
+import { stageLaunchError } from '../../components/VerificationPanel/presentation'
+import { verificationLabel } from '../../components/VerificationPanel/presentation'
 import { projectQueryKeys as keys } from '../../queryKeys'
-import { TaskLogPanel } from '../../StageDrawer/components/TaskLogPanel'
-import { parseMigrationPatch, summarizeMigrationPatch } from '../patch'
 import { findActiveOptimization } from '../runs'
-import ChangeCard from './ChangeCard'
-import FileReview from './FileReview'
-import FileTree from './FileTree'
+import type { MigrationStages } from '../useMigrationStages'
+import { useOptimizationResult } from '../useStageResults'
+import OptimizationConclusion from './OptimizationConclusion'
 import OptimizeReview from './OptimizeReview'
-// 静态引用 FileReview/FileTree：其 CSS Module（index.module.scss 的产物）被归到 FileReview chunk，
-// 面板自身在未进入审查模式时不加载该 chunk 会裸样式。静态 import 让 CSS 随面板 chunk 一起加载。
-void FileReview
-void FileTree
-
+import StageResults, { StageHistoryEntry } from './StageResults'
+import {
+  optimizationPresentation,
+  verificationPrerequisite,
+  type VerificationVersion
+} from './workflowPresentation'
 
 import styles from '../index.module.scss'
-
-const optimizeStatusLabels = {
-  PENDING: '排队中',
-  RUNNING: '优化进行中',
-  SUCCEEDED: '优化完成',
-  FAILED: '优化失败',
-  CANCELLED: '已取消',
-  TIMEOUT: '执行超时'
-} as const
+import details from './StageConclusions.module.scss'
 
 /**
  * 发布状态提示（修订 2：优化/验证收尾自动发布进项目源码管理）。
  * PUBLISHED → 已发布待基线确认；分叉/失败 → 自然语言原因；其余状态不渲染。
  */
-export function PublicationNotice({ publication }: { publication: AiMigrationSourcePublication }) {
+function PublicationNotice({ publication }: { publication: AiMigrationSourcePublication }) {
   if (publication.status === 'PUBLISHED') {
     return (
       <p className={styles.verifyStats} data-status="success">
-        优化代码已发布到项目源码（{publication.projectCommit?.slice(0, 8) ?? ''}），请在源码管理确认基线后生效。
+        优化代码已发布到项目源码（{publication.projectCommit?.slice(0, 8) ?? ''}
+        ），请在源码管理确认基线后生效。
       </p>
     )
   }
@@ -68,86 +51,81 @@ export function PublicationNotice({ publication }: { publication: AiMigrationSou
   if (publication.status === 'PUBLISH_FAILED') {
     return (
       <p className={styles.verifyStats} role="status">
-        优化落盘成功，但发布到项目源码失败{publication.reason ? `：${publication.reason}` : ''}；可在源码管理手动处理。
+        优化落盘成功，但发布到项目源码失败{publication.reason ? `：${publication.reason}` : ''}
+        ；可在源码管理手动处理。
       </p>
     )
   }
   return null
 }
-
-/** 优化结论卡图标：成功/进行中/失败三态（与第②步 VerifySummary 的图标位对齐）。 */
-function optimizeConclusionIcon(status: string) {
-  if (status === 'SUCCEEDED') return <FileDoneOutlined />
-  if (status === 'RUNNING' || status === 'PENDING') return <FileSyncOutlined />
-  return <FileExclamationOutlined />
+function useOptimizationDiff(projectId: string, latest?: AiMigrationOptimization) {
+  const optimizeSucceeded = latest?.status === 'SUCCEEDED'
+  return useQuery({
+    queryKey: keys.aiMigrationOptimizeDiff(projectId, latest?.id ?? ''),
+    queryFn: ({ signal }) => getOptimizationDiff(latest!.id, signal),
+    enabled: optimizeSucceeded && Boolean(latest?.summary?.appliedCommit),
+    staleTime: Infinity,
+    retry: false
+  })
 }
 
-/** 优化结论卡：入口卡容器（图标 + 状态标题 + 下载产物下拉），详情为卡片体。 */
-function OptimizeSummary({ optimization }: { optimization: AiMigrationOptimization }) {
-  const { summary } = optimization
-  const ended = optimization.status !== 'RUNNING' && optimization.status !== 'PENDING'
-  const failed = optimization.status === 'FAILED' || optimization.status === 'TIMEOUT'
-  // 产物 → 第①步同款「下载产物」下拉菜单（当前仅 optimize_result.json 一项）
-  const downloads = optimization.artifacts.map((artifact) => ({
-    key: artifact.id,
-    label: '性能优化结果（optimize_result.json）'
-  }))
+function OptimizationInput({ record }: { record: AiMigrationOptimization }) {
+  if (!record.verifyRunId && !record.summary?.verifiedHead) return null
   return (
-    <section className={styles.changeCard} aria-label="优化结论">
-      <header className={styles.changeHeader}>
-        <div className={styles.changeIdentity}>
-          <span className={styles.changeIcon} aria-hidden>
-            {optimizeConclusionIcon(optimization.status)}
-          </span>
-          <div>
-            <p
-              className={styles.verifyConclusion}
-              data-status={failed ? 'error' : optimization.status === 'SUCCEEDED' ? 'success' : undefined}
-            >
-              {optimizeStatusLabels[optimization.status]}
-            </p>
-          </div>
-        </div>
-        {downloads.length ? (
-          <Dropdown
-            trigger={['click']}
-            menu={{
-              items: downloads.map(({ key, label }) => ({
-                key,
-                label: (
-                  <a
-                    href={getMigrationOptimizationArtifactDownloadUrl(optimization.id)}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    {label}
-                  </a>
-                )
-              }))
-            }}
-          >
-            <Button icon={<DownloadOutlined aria-hidden />}>
-              下载产物 <DownOutlined aria-hidden />
-            </Button>
-          </Dropdown>
-        ) : null}
-      </header>
-      <div className={styles.changeCardBody}>
-        {optimization.status === 'SUCCEEDED' && summary ? (
-          <p className={styles.verifyStats}>
-            共分析 {summary.hotspotCount ?? 0} 个热点
-            {summary.firstHotspot ? `（首个：${summary.firstHotspot}）` : ''}，结果与逐热点回归结论见优化报告。
-          </p>
-        ) : null}
-        {optimization.status === 'SUCCEEDED' && summary?.sourcePublication ? (
-          <PublicationNotice publication={summary.sourcePublication} />
-        ) : null}
-        {ended && failed && summary?.failureReason ? (
-          <p className={styles.verifyFailure} role="alert">
-            失败原因：<code>{summary.failureReason}</code>
-          </p>
-        ) : null}
-      </div>
+    <p className={details.muted}>
+      {record.verifyRunId && (
+        <>
+          关联验证 <code title={record.verifyRunId}>{record.verifyRunId.slice(0, 8)}</code>
+        </>
+      )}
+      {record.summary?.verifiedHead && (
+        <>
+          {' '}
+          {record.verifyRunId && '· '}优化输入{' '}
+          <code title={record.summary.verifiedHead}>{record.summary.verifiedHead.slice(0, 8)}</code>
+        </>
+      )}
+    </p>
+  )
+}
+
+function OptimizeSummary({ optimization }: { optimization: AiMigrationOptimization }) {
+  const state = useOptimizationResult(optimization)
+  const diff = useOptimizationDiff(optimization.projectId, optimization)
+  const view = optimizationPresentation(
+    optimization,
+    state.query.data,
+    state.available && state.query.isPending
+  )
+  return (
+    <section>
+      <h4>{view.label}</h4>
+      <OptimizationInput record={optimization} />
+      {diff.isError && (
+        <Alert
+          type="warning"
+          title="优化差异读取失败"
+          action={<Button onClick={() => void diff.refetch()}>重试</Button>}
+        />
+      )}
+      {diff.data?.hasDiff && diff.data.patch?.trim() && (
+        <details className={details.extra}>
+          <summary>查看优化补丁 · {optimization.summary?.appliedCommit?.slice(0, 8)}</summary>
+          <pre className={details.raw}>{diff.data.patch}</pre>
+        </details>
+      )}
+      {optimization.summary?.failureReason && (
+        <p role="alert">{optimization.summary.failureReason}</p>
+      )}
+      <OptimizationConclusion record={optimization} state={state} />
+      {optimization.summary?.sourcePublication && (
+        <PublicationNotice publication={optimization.summary.sourcePublication} />
+      )}
+      {state.available && (
+        <ArtifactDownload href={getMigrationOptimizationArtifactDownloadUrl(optimization.id)}>
+          下载优化结果
+        </ArtifactDownload>
+      )}
     </section>
   )
 }
@@ -155,136 +133,186 @@ function OptimizeSummary({ optimization }: { optimization: AiMigrationOptimizati
 export default function OptimizationPanel({
   projectId,
   migrationRun: run,
+  stages,
+  currentHead,
+  prerequisiteVersion = 'unknown',
   onOpenEditor
 }: {
   projectId: string
   migrationRun: AiMigrationRun
+  currentHead?: string
+  prerequisiteVersion?: VerificationVersion
+  stages: MigrationStages
   /** 打开人工编辑器（导航到 run 详情页 ?view=editor）；未传则不显示编辑入口 */
   onOpenEditor?: () => void
 }) {
-  const client = useQueryClient()
-  const optimizationsQuery = useQuery({
-    queryKey: keys.aiMigrationOptimizations(projectId, run.id),
-    queryFn: ({ signal }) => getMigrationOptimizations(projectId, run.id, signal),
-    retry: false,
-    refetchInterval: (query) => (findActiveOptimization(query.state.data) ? 10000 : false)
-  })
+  const optimizationsQuery = stages.optimization
   const optimizations = optimizationsQuery.data
   const activeOptimize = findActiveOptimization(optimizations)
-  const latest = optimizations?.[0]
-  const [launchFailed, setLaunchFailed] = useState(false)
-  const [view, setView] = useState<'summary' | 'review'>('summary')
-  const launch = useSessionMutation({
-    sessionKey: `migration-optimize:${projectId}:${run.id}`,
-    active: run.status === 'SUCCEEDED',
-    mutationFn: () => createMigrationOptimization(projectId, run.id),
-    onSuccess: async () => {
-      setLaunchFailed(false)
-      await client.invalidateQueries({
-        queryKey: keys.aiMigrationOptimizations(projectId, run.id)
-      })
-    },
-    onError: () => {
-      setLaunchFailed(true)
-    }
-  })
-  const launchError = launchFailed ? '性能优化发起失败，请稍后重试。' : undefined
-  const reviewing = !activeOptimize && view === 'review' && Boolean(latest?.summary?.appliedCommit)
+  const latest = activeOptimize ?? optimizations?.[0]
+  const state = stages.optimizationResult
+  const result = state.query.data
+  const view =
+    latest && optimizationPresentation(latest, result, state.available && state.query.isPending)
+  const launchFailed = stages.failure === 'optimize'
+  const launch = stages.launchOptimization
+  const launchError = launchFailed
+    ? stageLaunchError(stages.launchError, '性能优化发起失败，请稍后重试。')
+    : undefined
   const optimizeSucceeded = latest?.status === 'SUCCEEDED' && !activeOptimize
   // summary 态的变更文件卡：与审查模式同源（optimize-diff 补丁），仅在有落盘时查询
-  const diffQuery = useQuery({
-    queryKey: keys.aiMigrationOptimizeDiff(projectId, latest?.id ?? ''),
-    queryFn: ({ signal }) => getOptimizationDiff(latest!.id, signal),
-    enabled: optimizeSucceeded && Boolean(latest?.summary?.appliedCommit),
-    staleTime: Infinity,
-    retry: false
-  })
+  const diffQuery = useOptimizationDiff(projectId, latest)
+  const prerequisite = stages.prerequisite
+  const input = prerequisite?.summary?.verifyEndHead ?? prerequisite?.summary?.verifiedHead
+  const warning =
+    prerequisite &&
+    verificationPrerequisite(prerequisite, stages.verification.data?.[0]?.id, prerequisiteVersion)
+  const next = prerequisite &&
+    stages.canLaunch &&
+    (!latest || warning || latest.verifyRunId !== prerequisite.id) && (
+      <div className={details.note}>
+        <p>
+          {latest ? '重新优化' : '本次优化'}将关联验证{' '}
+          <code title={prerequisite.id}>{prerequisite.id.slice(0, 8)}</code>（
+          {verificationLabel(prerequisite)}）
+          {input && (
+            <>
+              {' '}
+              · 验证版本 <code title={input}>{input.slice(0, 8)}</code>
+            </>
+          )}
+          {currentHead && currentHead !== input && (
+            <>
+              {' '}
+              · 当前版本 <code title={currentHead}>{currentHead.slice(0, 8)}</code>
+              {prerequisiteVersion === 'current' && '（仅更新验证报告）'}
+            </>
+          )}
+        </p>
+        {warning && (
+          <p className={details.warning} role="status">
+            {warning}
+          </p>
+        )}
+      </div>
+    )
   const optimizePatch =
-    optimizeSucceeded && diffQuery.data?.hasDiff ? summarizeMigrationPatch(parseMigrationPatch(diffQuery.data.patch ?? ''), false) : undefined
+    optimizeSucceeded && diffQuery.data?.hasDiff ? (diffQuery.data.patch ?? undefined) : undefined
   return (
     // panelScope：与 VerificationPanel 同理——宿主无 .root 祖先，共享样式依赖该分支命中。
     // 审查态下面板收起底部边线（工作区即唯一主体，与第①步审查态一致）。
     <div className={styles.panelScope}>
-      <section
-        className={styles.verification}
-        data-review={reviewing || undefined}
-        aria-label="AI 性能优化"
-      >
-      <div className={styles.verifyHeader}>
-        <h3>AI 性能优化</h3>
-        {activeOptimize ? (
-          <p className={styles.verifyEmpty}>优化进行中</p>
-        ) : reviewing ? (
-          <Button
-            size="small"
-            type="text"
-            onClick={() => setView('summary')}
-          >
-            退出审查
-          </Button>
-        ) : !optimizationsQuery.isPending ? (
-          run.status === 'SUCCEEDED' ? (
-            <>
-              {latest?.summary?.appliedCommit ? (
-                <Button size="small" type="text" onClick={() => setView('review')}>
-                  查看审查
+      <section className={styles.verification} aria-label="AI 性能优化">
+        {!latest && (
+          <div className={styles.verifyHeader}>
+            <h3>AI 性能优化</h3>
+            {!optimizationsQuery.isPending &&
+              run.status === 'SUCCEEDED' &&
+              stages.prerequisite &&
+              (stages.canLaunch || launch.isPending) && (
+                <Button
+                  type="primary"
+                  loading={launch.isPending}
+                  onClick={() => launch.mutate(undefined)}
+                >
+                  发起性能优化
                 </Button>
-              ) : null}
-              {onOpenEditor ? (
-                <Button size="small" type="text" onClick={onOpenEditor}>
-                  编辑修复结果
-                </Button>
-              ) : null}
-              <Button
-                size="small"
-                loading={launch.isPending}
-                onClick={() => launch.mutate(undefined)}
-              >
-                发起性能优化
-              </Button>
-            </>
-          ) : null
-        ) : null}
-      </div>
-      {launchError ? <Alert type="error" title={launchError} showIcon /> : null}
-      {reviewing && latest ? (
-        <OptimizeReview projectId={projectId} optimization={latest} />
-      ) : optimizationsQuery.isPending ? (
-        <p className={styles.verifyEmpty} role="status">
-          正在读取性能优化记录
-        </p>
-      ) : optimizationsQuery.isError ? (
-        <p className={styles.verifyEmpty} role="status">
-          性能优化记录读取失败，刷新运行后重试。
-        </p>
-      ) : activeOptimize?.taskId ? (
-        <div className={styles.verifyLog}>
-          <TaskLogPanel
-            ariaLabel="AI 性能优化日志"
-            className={styles.logs}
-            editorClassName={styles.logEditor}
-            status={activeOptimize.status}
-            taskId={activeOptimize.taskId}
-            title="AI 性能优化日志"
-            collapsible
-            onTaskCompleted={() => void optimizationsQuery.refetch()}
-          />
-        </div>
-      ) : latest ? (
-        <>
-          <OptimizeSummary optimization={latest} />
-          {optimizeSucceeded ? (
-            <ChangeCard
+              )}
+          </div>
+        )}
+        {launchError ? <Alert type="error" title={launchError} showIcon /> : null}
+        {optimizationsQuery.isPending ? (
+          <p className={styles.verifyEmpty} role="status">
+            正在读取性能优化记录
+          </p>
+        ) : optimizationsQuery.isError ? (
+          <p className={styles.verifyEmpty} role="status">
+            性能优化记录读取失败。
+            <Button onClick={() => void optimizationsQuery.refetch()}>重新读取优化记录</Button>
+          </p>
+        ) : latest && view ? (
+          <>
+            <StageResults
+              key={latest.id}
+              name="AI 性能优化"
+              record={latest}
+              onRefresh={() => void optimizationsQuery.refetch()}
+              label={view.label}
+              passed={view.status === 'finish'}
+              failed={view.status === 'error'}
+              stats={
+                result?.hotspots.length ? '共分析 ' + result.hotspots.length + ' 个热点' : undefined
+              }
+              downloads={
+                state.available
+                  ? [
+                      {
+                        label: '性能优化结果（optimize_result.json）',
+                        href: getMigrationOptimizationArtifactDownloadUrl(latest.id)
+                      }
+                    ]
+                  : []
+              }
+              onEdit={onOpenEditor}
+              launchNotice={next}
+              actions={
+                stages.prerequisite &&
+                (stages.canLaunch || launch.isPending) && (
+                  <Button loading={launch.isPending} onClick={() => launch.mutate(undefined)}>
+                    重新优化
+                  </Button>
+                )
+              }
               patch={optimizePatch}
-              conclusionCount={latest.summary?.hotspotCount ?? 0}
-              canReview={Boolean(latest.summary?.appliedCommit)}
-              onReview={() => setView('review')}
-            />
-          ) : null}
-        </>
-      ) : (
-        <p className={styles.verifyEmpty}>尚未发起性能优化</p>
-      )}
+              review={
+                optimizePatch
+                  ? (path) => (
+                      <OptimizeReview
+                        initialPath={path}
+                        optimization={latest}
+                        hotspots={result?.hotspots}
+                        patchText={optimizePatch}
+                      />
+                    )
+                  : undefined
+              }
+              history={
+                optimizations &&
+                optimizations.length > 1 && (
+                  <section aria-label="优化历史">
+                    <h4>优化历史</h4>
+                    {optimizations.slice(1).map((row) => (
+                      <StageHistoryEntry
+                        key={row.id}
+                        record={row}
+                        name="AI 性能优化"
+                        label={
+                          row.status === 'SUCCEEDED'
+                            ? '优化记录'
+                            : optimizationPresentation(row).label
+                        }
+                      >
+                        <OptimizeSummary optimization={row} />
+                      </StageHistoryEntry>
+                    ))}
+                  </section>
+                )
+              }
+            >
+              <OptimizationInput record={latest} />
+              <OptimizationConclusion record={latest} state={state} />
+              {diffQuery.isError && (
+                <Alert
+                  type="error"
+                  title="优化差异读取失败"
+                  action={<Button onClick={() => void diffQuery.refetch()}>重试</Button>}
+                />
+              )}
+            </StageResults>
+          </>
+        ) : (
+          next || <p className={styles.verifyEmpty}>尚未发起性能优化</p>
+        )}
       </section>
     </div>
   )

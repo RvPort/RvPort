@@ -85,6 +85,7 @@ it.each([
   fireEvent.submit(screen.getByRole('button', { name: '执行脚本' }).closest('form')!)
   expect(await screen.findByText('超时时间需介于 1 至 86400 秒')).toBeInTheDocument()
   expect(submit).not.toHaveBeenCalled()
+  expect(screen.getByText('秒')).toBeVisible()
   const timeout = screen.getByRole('spinbutton', { name: '超时时间' })
   await actor.clear(timeout)
   await actor.type(timeout, String(valid))

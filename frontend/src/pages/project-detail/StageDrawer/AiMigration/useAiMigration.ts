@@ -2,13 +2,11 @@ import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { isAxiosError } from 'axios'
 
-import { getModelStageAssignments } from '@/api/admin/models'
 import { createProjectAiMigration, getProjectAiMigrations } from '@/api/project/ai-migration'
 import { getAssessmentLatest } from '@/api/project/assessment-review'
 import { isKbPreviewProject } from '@/api/project/kbPreview'
 import { getProjectStageReadiness } from '@/api/project/workflow'
 import { useSessionMutation } from '@/hooks/useSessionMutation'
-import { modelQueryKeys } from '@/pages/admin/models/queryKeys'
 import type { ApiErrorResponse } from '@/types'
 
 import { assessmentReviewQueryKeys } from '../../assessmentReviewQueryKeys'
@@ -25,6 +23,7 @@ import {
 } from '../../MigrationRun/runs'
 import { useProjectOverviewData } from '../../ProjectOverviewContext'
 import { projectQueryKeys as keys } from '../../queryKeys'
+import { useMigrationBindings } from '../../useMigrationBindings'
 
 interface MigrationIssue {
   text: string
@@ -86,11 +85,7 @@ export function useAiMigration(
   const mismatchedReport = Boolean(
     reportGate?.referenceId && reportGate.referenceId !== currentReport?.reportId
   )
-  const models = useQuery({
-    queryKey: modelQueryKeys.assignments(),
-    queryFn: ({ signal }) => getModelStageAssignments({ signal, suppressErrorToast: true }),
-    enabled
-  })
+  const { models, profile, runtime, bindings } = useMigrationBindings(enabled)
   const firstPage = useQuery({
     queryKey: keys.aiMigrationPage(projectId, 0),
     queryFn: ({ signal }) => getProjectAiMigrations(projectId, 0, signal),
@@ -109,9 +104,6 @@ export function useAiMigration(
     firstPage.data,
     enabled && !showHistory
   )
-  const assignment = models.data?.find((model) => model.stage === 'AI_MIGRATION')
-  const profile = assignment?.modelProfile
-  const runtime = assignment?.agentRuntime
   const activeRun = isActiveMigration(current.run?.status) ? current.run : undefined
   const isChecking =
     overview.isLoading ||
@@ -224,10 +216,7 @@ export function useAiMigration(
     currentReport,
     reportStale,
     counts,
-    profile,
-    runtime,
-    modelBindingsLoading: models.isLoading,
-    modelBindingsError: models.isError,
+    bindings,
     reason,
     submissionError,
     activeRun,

@@ -183,3 +183,13 @@
     }
   }
 }
+
+.blocked {
+  display: grid;
+  gap: 6px;
+  overflow-wrap: anywhere;
+  color: var(--ant-color-warning-text);
+}
+.blocked span {
+  color: var(--ant-color-primary);
+}

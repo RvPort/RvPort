@@ -102,9 +102,9 @@ describe('existing assessment workspace with server generation', () => {
     await userEvent.click(generate)
     expect(await screen.findByText('正在生成评估报告')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '运行流程' })).toBeVisible()
-    expect(screen.getByRole('heading', { name: '正在生成评估报告' }).closest('header')).toContainElement(
-      screen.getByText('本次生成方式')
-    )
+    expect(
+      screen.getByRole('heading', { name: '正在生成评估报告' }).closest('header')
+    ).toContainElement(screen.getByText('本次生成方式'))
     expect(
       screen
         .getByText('本次生成方式')
@@ -215,6 +215,7 @@ describe('existing assessment workspace with server generation', () => {
     })
     const latestGeneration = createAssessmentRun({
       taskId: 'new-baseline-task',
+      mode: 'AI_ENHANCED',
       sourceRevisionId: 'source-2',
       status: 'RUNNING'
     })
@@ -227,6 +228,11 @@ describe('existing assessment workspace with server generation', () => {
       queryClient.setQueryData(keys.latest('p'), createAssessmentLatest({ latestGeneration }))
     )
     expect(await screen.findByText('正在生成评估报告')).toBeVisible()
+    expect(screen.getByText('AI 增强报告')).toBeVisible()
+    expect(screen.getByRole('link', { name: '查看日志' })).toHaveAttribute(
+      'href',
+      '/projects/p/tasks/new-baseline-task/logs'
+    )
     expect(screen.queryByRole('region', { name: '历史报告只读详情' })).not.toBeInTheDocument()
   })
 
@@ -523,7 +529,10 @@ describe('enhancement summary on generation panel', () => {
       })
     )
     render()
-    expect(await screen.findByText('AI 增强：剔除 2 · 优化 5')).toBeInTheDocument()
+    expect(await screen.findByText('AI 建议 · 保留 2 · 排除 2 · 调整 5')).toBeInTheDocument()
+    const log = screen.getByRole('link', { name: '生成日志' })
+    expect(log).toHaveAttribute('target', '_blank')
+    expect(log).toHaveAttribute('href', '/projects/p/tasks/task-1/logs')
   })
 
   it('omits enhancement line for standard runs', async () => {
@@ -534,6 +543,6 @@ describe('enhancement summary on generation panel', () => {
     )
     render()
     await screen.findByText('普通报告已生成')
-    expect(screen.queryByText(/AI 增强：剔除/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/AI 建议 ·/)).not.toBeInTheDocument()
   })
 })

@@ -1,32 +1,7 @@
-@use '../../../../styles/mixins' as type;
-
-.links {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-
-  > a {
-    @include type.body-text;
-    display: inline-flex;
-    align-items: center;
-    min-height: var(--ant-control-height);
-    line-height: var(--ant-button-content-line-height, 1.5);
-  }
-}
-
-.more {
-  display: none;
-}
-
 .actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
   white-space: nowrap;
-}
-
-@container migration-header (max-width: 720px) {
-  .links {
-    display: none;
-  }
-  .more {
-    display: block;
-  }
 }

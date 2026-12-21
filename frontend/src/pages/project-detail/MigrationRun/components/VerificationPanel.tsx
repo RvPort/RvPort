@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { Link } from 'react-router'
 import {
   DownloadOutlined,
@@ -7,40 +6,57 @@ import {
   FileExclamationOutlined,
   FileSyncOutlined
 } from '@ant-design/icons'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Dropdown } from 'antd'
+import { useQuery } from '@tanstack/react-query'
+import { Alert, Button, Dropdown, Popconfirm } from 'antd'
 
 import {
-  createMigrationVerification,
   getMigrationVerificationArtifactDownloadUrl,
-  getMigrationVerifications,
   getVerificationFixDiff,
   getVerificationReports
 } from '@/api/project/ai-migration'
-import { useSessionMutation } from '@/hooks/useSessionMutation'
 import type {
   AiMigrationFixDiff,
   AiMigrationRun,
   AiMigrationSourcePublication,
-  AiMigrationVerification
+  AiMigrationVerification,
+  AiMigrationVerifyReportView
 } from '@/types/project/ai-migration'
 
+import ArtifactDownload from '../../components/ArtifactDownload'
+import {
+  stageLaunchError,
+  verificationLabel
+} from '../../components/VerificationPanel/presentation'
 import { projectQueryKeys as keys } from '../../queryKeys'
-import { TaskLogPanel } from '../../StageDrawer/components/TaskLogPanel'
-import ChangeCard from './ChangeCard'
-import FileReview from './FileReview'
-import FileTree from './FileTree'
+import { findActiveVerification } from '../runs'
+import type { MigrationStages } from '../useMigrationStages'
+import { useVerificationResult } from '../useStageResults'
+import StageResults, { StageHistoryEntry } from './StageResults'
 import VerifyReportCard from './VerifyReportCard'
 import VerifyReview from './VerifyReview'
-// 静态引用 FileReview/FileTree：其 CSS Module（index.module.scss 的产物）被归到 FileReview chunk，
-// 面板自身在未进入审查模式时不加载该 chunk 会裸样式。静态 import 让 CSS 随面板 chunk 一起加载。
-void FileReview
-void FileTree
-
-import { parseMigrationPatch, summarizeMigrationPatch } from '../patch'
-import { findActiveVerification } from '../runs'
+import { reportStatus, type VerificationVersion } from './workflowPresentation'
 
 import styles from '../index.module.scss'
+
+function verificationStats(summary: AiMigrationVerification['summary']) {
+  if (!summary) return
+  const { targetCount, passedCases, failedCases, skippedCases } = summary
+  const allPassed =
+    passedCases && failedCases === 0 && skippedCases === 0 && summary.verifyStatus === 'PASS'
+  const counts = [
+    passedCases != null && '通过 ' + passedCases,
+    failedCases != null && '失败 ' + failedCases,
+    skippedCases != null && '跳过 ' + skippedCases
+  ]
+    .filter(Boolean)
+    .join('，')
+  return [
+    targetCount != null && targetCount + ' 个验证目标',
+    allPassed ? passedCases + ' 个测试用例全部通过' : counts && '测试用例' + counts
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
 
 /** 后端产物类型（AiMigrationVerifyArtifacts 常量 + _V1 版本后缀）到中文名与下载 kind 的映射。 */
 const artifactLabels: Record<string, string> = {
@@ -55,7 +71,6 @@ const downloadableKinds: Record<string, 'verify_result' | 'verify_report'> = {
   VERIFY_REPORT: 'verify_report'
 }
 
-const verifyStatusLabels = { PASS: '验证通过', PARTIAL: '部分通过', FAIL: '验证失败' } as const
 const verifyStatusColors = { PASS: 'success', PARTIAL: 'warning', FAIL: 'error' } as const
 
 /** 结论卡图标随验证状态切换（与第①步入口卡的图标位对齐）。 */
@@ -65,7 +80,7 @@ function verifyConclusionIcon(status?: keyof typeof verifyStatusColors, ended?: 
 }
 
 /** 补丁展示上限（Review Focus 前端兜底）：超过即截断展示并提示。 */
-export const FIX_PATCH_DISPLAY_LIMIT = 2 * 1024 * 1024
+const FIX_PATCH_DISPLAY_LIMIT = 2 * 1024 * 1024
 
 function artifactLabel(artifactType: string) {
   return artifactLabels[artifactType.replace(/_V\d+$/, '')] ?? artifactType
@@ -75,15 +90,18 @@ function artifactLabel(artifactType: string) {
  * 自动发布状态提示（修订 2）：验证修复收尾自动发布进项目源码管理。
  * PUBLISHED → 已发布待基线确认；NO_FIX 不渲染；其余降级状态给自然语言原因。
  */
-export function PublishNotice({ publication, projectId }: {
+function PublishNotice({
+  publication,
+  projectId
+}: {
   publication: AiMigrationSourcePublication
   projectId?: string
 }) {
   if (publication.status === 'PUBLISHED') {
     return (
       <p className={styles.verifyStats} data-status="success">
-        已生成新的源码提交（{publication.projectCommit?.slice(0, 8) ?? ''}），
-        需确认新的分析基线。{projectId ? (
+        已生成新的源码提交（{publication.projectCommit?.slice(0, 8) ?? ''}）， 需确认新的分析基线。
+        {projectId ? (
           <Link to={`/projects/${projectId}/workflow/assets`}>前往源码管理</Link>
         ) : (
           '请在源码管理确认基线后生效。'
@@ -101,18 +119,100 @@ export function PublishNotice({ publication, projectId }: {
   if (publication.status === 'PUBLISH_FAILED') {
     return (
       <p className={styles.verifyStats} role="status">
-        修复自动发布失败{publication.reason ? `：${publication.reason}` : ''}；请到源码管理核对后手动处理。
+        修复自动发布失败{publication.reason ? `：${publication.reason}` : ''}
+        ；请到源码管理核对后手动处理。
       </p>
     )
   }
   return null
 }
 
+function useVerificationFix(
+  projectId: string,
+  runId: string,
+  latest?: AiMigrationVerification,
+  history = false
+) {
+  const latestSucceeded = latest?.status === 'SUCCEEDED'
+  const fixDiffQuery = useQuery({
+    queryKey: [...keys.aiMigrationVerifications(projectId, runId), latest?.id, 'fix-diff'],
+    queryFn: ({ signal }) => getVerificationFixDiff(latest!.id, signal),
+    enabled:
+      latestSucceeded &&
+      (!history || Boolean(latest?.summary?.verifiedHead && latest.summary.verifyEndHead)),
+    retry: false,
+    staleTime: 60_000
+  })
+  const fixDiff = fixDiffQuery.data
+  const showFix =
+    latestSucceeded && fixDiffQuery.isEnabled && fixDiff?.hasFixes === true && Boolean(latest)
+  const mismatch =
+    showFix &&
+    ((latest?.summary?.verifiedHead && latest.summary.verifiedHead !== fixDiff.baseRef) ||
+      (latest?.summary?.verifyEndHead && latest.summary.verifyEndHead !== fixDiff.headRef))
+  const repairPatch =
+    showFix && !mismatch && fixDiff.patch && fixDiff.patch.length <= FIX_PATCH_DISPLAY_LIMIT
+      ? fixDiff.patch
+      : undefined
+  return { fixDiffQuery, showFix, fixDiff, mismatch, repairPatch }
+}
+
+function VerificationDetails({
+  verification,
+  result,
+  fix,
+  reports = []
+}: {
+  verification: AiMigrationVerification
+  result: ReturnType<typeof useVerificationResult>
+  fix: ReturnType<typeof useVerificationFix>
+  reports?: AiMigrationVerifyReportView[]
+}) {
+  const { fixDiffQuery, showFix, fixDiff, mismatch } = fix
+  const publication = reportStatus(verification.summary)
+  const report = verification.summary?.reportPublication
+  return (
+    <>
+      {publication && report?.status !== 'PUBLISHED' && (
+        <Alert
+          type="warning"
+          title={'验证报告 · ' + publication}
+          description={report?.status === 'FAILED' ? report.reason : undefined}
+        />
+      )}
+      {result.available && result.query.isError && (
+        <Alert
+          type="warning"
+          title="验证明细读取失败"
+          action={<Button onClick={() => void result.query.refetch()}>重试</Button>}
+        />
+      )}
+      {result.available && result.query.isPending && <p role="status">正在读取验证明细…</p>}
+      <VerifyReportCard reports={reports} result={result.query.data} />
+      {fixDiffQuery.isEnabled && fixDiffQuery.isError && (
+        <Alert
+          type="error"
+          title="验证修复读取失败"
+          action={<Button onClick={() => void fixDiffQuery.refetch()}>重试</Button>}
+        />
+      )}
+      {mismatch && <Alert type="warning" title="差异与本次验证的提交范围不符，已停用预览。" />}
+      {showFix && !mismatch && fixDiff && <VerifyFix fixDiff={fixDiff} />}
+    </>
+  )
+}
+
 function VerifySummary({ verification }: { verification: AiMigrationVerification }) {
+  const result = useVerificationResult(verification)
+  const fix = useVerificationFix(
+    verification.projectId,
+    verification.migrationRunId,
+    verification,
+    true
+  )
   const { summary } = verification
   const status = summary?.verifyStatus
-  const label = status ? verifyStatusLabels[status] : undefined
-  const skipped = summary?.verifyPartial ? (summary.skippedCases ?? 0) : 0
+  const label = verificationLabel(verification)
   const ended = verification.status !== 'SUCCEEDED'
   // 可下载产物 → 第①步同款「下载产物」下拉菜单（每项为直链，扫描副本不可下载不进菜单）
   const downloads = verification.artifacts
@@ -129,11 +229,21 @@ function VerifySummary({ verification }: { verification: AiMigrationVerification
     <>
       {!ended && summary ? (
         <p className={styles.verifyStats}>
-          共 {summary.targetCount ?? 0} 个目标，通过 {summary.passedCases ?? 0}，失败{' '}
-          {summary.failedCases ?? 0}
-          {skipped > 0 ? `，跳过 ${skipped}` : ''}
+          {verificationStats(summary)}
           {summary.roundsExceeded ? '；部分目标多轮修复仍未收敛，请核对报告' : ''}
-          {summary.reportSkipped ? '；报告目录为空，未生成报告' : ''}
+          {summary.verifiedHead && (
+            <>
+              {' '}
+              · 验证输入 <code>{summary.verifiedHead.slice(0, 8)}</code>
+            </>
+          )}
+          {summary.verifyEndHead && summary.verifiedHead !== summary.verifyEndHead && (
+            <>
+              {' '}
+              → <code>{summary.verifyEndHead.slice(0, 8)}</code>
+            </>
+          )}
+          {summary.reportPublication?.status === 'PUBLISHED' && ' · 验证报告已发布'}
         </p>
       ) : null}
       {!ended && summary?.sourcePublication ? (
@@ -142,11 +252,6 @@ function VerifySummary({ verification }: { verification: AiMigrationVerification
       {ended && summary?.failureReason ? (
         <p className={styles.verifyFailure} role="alert">
           失败原因：<code>{summary.failureReason}</code>
-        </p>
-      ) : null}
-      {summary?.finalLine ? (
-        <p className={styles.verifyStats}>
-          结论行：<code>{summary.finalLine}</code>
         </p>
       ) : null}
     </>
@@ -164,8 +269,7 @@ function VerifySummary({ verification }: { verification: AiMigrationVerification
               className={styles.verifyConclusion}
               data-status={status && !ended ? verifyStatusColors[status] : 'error'}
             >
-              {ended ? '验证失败' : label}
-              {skipped > 0 ? <span>（部分验证：{skipped} 个用例已跳过）</span> : null}
+              {label}
             </p>
           </div>
         </div>
@@ -176,9 +280,11 @@ function VerifySummary({ verification }: { verification: AiMigrationVerification
               items: downloads.map(({ key, label: itemLabel, kind }) => ({
                 key,
                 label: (
-                  <a href={getMigrationVerificationArtifactDownloadUrl(verification.id, kind!)}>
+                  <ArtifactDownload
+                    href={getMigrationVerificationArtifactDownloadUrl(verification.id, kind!)}
+                  >
                     {itemLabel}
-                  </a>
+                  </ArtifactDownload>
                 )
               }))
             }}
@@ -189,7 +295,10 @@ function VerifySummary({ verification }: { verification: AiMigrationVerification
           </Dropdown>
         ) : null}
       </header>
-      <div className={styles.changeCardBody}>{body}</div>
+      <div className={styles.changeCardBody}>
+        {body}
+        <VerificationDetails verification={verification} result={result} fix={fix} />
+      </div>
     </section>
   )
 }
@@ -206,7 +315,8 @@ function VerifyFix({ fixDiff }: { fixDiff: AiMigrationFixDiff }) {
     <div className={styles.verifyFix} aria-label="验证修复">
       <h4 className={styles.verifyFixTitle}>验证修复</h4>
       <p className={styles.verifyStats}>
-        构建验证修复了迁移缺陷{fixDiff.reason ? `（${fixDiff.reason}）` : ''}。修复已自动发布进项目源码。
+        构建验证修复了迁移缺陷{fixDiff.reason ? `（${fixDiff.reason}）` : ''}
+        。发布情况请以本次发布状态为准。
       </p>
       {fixDiff.files?.length ? (
         <ul className={styles.verifyFixFiles} aria-label="修复文件清单">
@@ -229,156 +339,212 @@ function VerifyFix({ fixDiff }: { fixDiff: AiMigrationFixDiff }) {
 export default function VerificationPanel({
   projectId,
   migrationRun: run,
+  stages,
+  version,
+  onOptimize,
   onOpenEditor
 }: {
   projectId: string
   migrationRun: AiMigrationRun
+  stages: MigrationStages
+  version: VerificationVersion
+  onOptimize?: () => void
   /** 打开人工编辑器（导航到 run 详情页 ?view=editor）；未传则不显示编辑入口 */
   onOpenEditor?: () => void
 }) {
-  const client = useQueryClient()
-  const verificationsQuery = useQuery({
-    queryKey: keys.aiMigrationVerifications(projectId, run.id),
-    queryFn: ({ signal }) => getMigrationVerifications(projectId, run.id, signal),
-    retry: false,
-    refetchInterval: (query) => (findActiveVerification(query.state.data) ? 10000 : false)
-  })
+  const verificationsQuery = stages.verification
   const verifications = verificationsQuery.data
   const activeVerify = findActiveVerification(verifications)
-  const latest = verifications?.[0]
-  const [launchFailed, setLaunchFailed] = useState(false)
-  const [view, setView] = useState<'summary' | 'review'>('summary')
-  const launch = useSessionMutation({
-    sessionKey: `migration-verify:${projectId}:${run.id}`,
-    active: run.status === 'SUCCEEDED',
-    mutationFn: () => createMigrationVerification(projectId, run.id),
-    onSuccess: async () => {
-      setLaunchFailed(false)
-      await client.invalidateQueries({
-        queryKey: keys.aiMigrationVerifications(projectId, run.id)
-      })
-    },
-    onError: () => {
-      setLaunchFailed(true)
-    }
-  })
-  const launchError = launchFailed ? '验证发起失败，请稍后重试。' : undefined
-  const latestSucceeded = latest?.status === 'SUCCEEDED' && !findActiveVerification(verifications)
-  const fixDiffQuery = useQuery({
-    queryKey: [...keys.aiMigrationVerifications(projectId, run.id), latest?.id, 'fix-diff'],
-    queryFn: ({ signal }) => getVerificationFixDiff(latest!.id, signal),
-    enabled: latestSucceeded,
-    retry: false,
-    staleTime: 60_000
-  })
-  const fixDiff = fixDiffQuery.data
-  const showFix = latestSucceeded && fixDiff?.hasFixes === true && Boolean(latest)
-  // 验证报告（修订 5）：docs/verification/<目标>/ 的 report.md/coverage.txt 已发布进源码树，
-  // 面板展示目标列表并可展开原文（纯文本渲染保留 markdown 源文）。
+  const latest = activeVerify ?? verifications?.[0]
+  const launchFailed = stages.failure === 'verify'
+  const launch = stages.launchVerification
+  const launchError = launchFailed
+    ? stageLaunchError(stages.launchError, '验证发起失败，请稍后重试。')
+    : undefined
+  const result = useVerificationResult(latest)
+  const latestSucceeded = latest?.status === 'SUCCEEDED' && !activeVerify
+  const fix = useVerificationFix(projectId, run.id, latest)
+  const { repairPatch, fixDiff } = fix
+  const cancel = stages.cancelVerification
+  const preview =
+    latestSucceeded &&
+    version === 'current' &&
+    !latest.summary?.reportSkipped &&
+    (!latest.summary?.reportPublication || latest.summary.reportPublication.status === 'PUBLISHED')
   const reportsQuery = useQuery({
     queryKey: [...keys.aiMigrationVerifications(projectId, run.id), latest?.id, 'reports'],
     queryFn: ({ signal }) => getVerificationReports(latest!.id, signal),
-    enabled: latestSucceeded,
+    enabled: preview,
     retry: false,
     staleTime: 60_000
   })
-  const reports = reportsQuery.data ?? []
-  // 无修复形态的空卡模型：totals 存在且 files 空 → ChangeCard 显示「本次未修改源码」
-  const noFixCard = latestSucceeded && fixDiff && fixDiff.hasFixes === false
-    ? { files: new Map(), complete: true }
-    : undefined
-  // 查看审查入口：有修复走补丁审查；无修复（验证通过未改源码）也可进入审查视图，
-  // FileReview 以逐条结论/产物说明形态展示（patch 为空 → onlyConclusions）。
-  const canReview = latestSucceeded && Boolean(latest) && (showFix || noFixCard)
+  // /reports 读取工作区当前文件。等待归档结论确认目标，避免旧目标短暂出现在新验证中。
+  const reports =
+    preview && (!result.available || result.query.isSuccess) ? (reportsQuery.data ?? []) : []
+  const historical = latestSucceeded && version === 'historical'
+  const unknown = latestSucceeded && version === 'unknown'
   return (
     // panelScope：宿主（三步流程 stepBody）没有 MigrationRun 的 .root 祖先，
     // 共享样式依赖该分支命中；包裹层同时提供与第①步一致的纵向布局与滚动上下文。
     // 审查态下面板收起底部边线（工作区即唯一主体，与第①步审查态一致）。
     <div className={styles.panelScope}>
-      <section
-        className={styles.verification}
-        data-review={view === 'review' || undefined}
-        aria-label="AI 构建验证"
-      >
-      <div className={styles.verifyHeader}>
-        <h3>AI 构建验证</h3>
-        {activeVerify ? (
-          <p className={styles.verifyEmpty}>验证进行中</p>
-        ) : !verificationsQuery.isPending ? (
-          run.status === 'SUCCEEDED' ? (
-            <>
-              {canReview ? (
-                <Button size="small" type="text" onClick={() => setView(view === 'review' ? 'summary' : 'review')}>
-                  {view === 'review' ? '退出审查' : '查看审查'}
+      <section className={styles.verification} aria-label="AI 构建验证">
+        {!latest && (
+          <div className={styles.verifyHeader}>
+            <h3>AI 构建验证</h3>
+            {!verificationsQuery.isPending &&
+              run.status === 'SUCCEEDED' &&
+              (stages.canLaunch || launch.isPending) && (
+                <Button
+                  type="primary"
+                  loading={launch.isPending}
+                  onClick={() => launch.mutate(undefined)}
+                >
+                  发起 AI 构建验证
                 </Button>
-              ) : null}
-              {onOpenEditor ? (
-                <Button size="small" type="text" onClick={onOpenEditor}>
-                  编辑修复结果
-                </Button>
-              ) : null}
-              <Button
-                size="small"
-                loading={launch.isPending}
-                onClick={() => launch.mutate(undefined)}
-              >
-                发起 AI 构建验证
-              </Button>
-            </>
-          ) : null
-        ) : null}
-      </div>
-      {launchError ? <Alert type="error" title={launchError} showIcon /> : null}
-      {verificationsQuery.isPending ? (
-        <p className={styles.verifyEmpty} role="status">
-          正在读取 AI 构建验证记录
-        </p>
-      ) : verificationsQuery.isError ? (
-        <p className={styles.verifyEmpty} role="status">
-          AI 构建验证记录读取失败，刷新运行后重试。
-        </p>
-      ) : activeVerify?.taskId ? (
-        <div className={styles.verifyLog}>
-          <TaskLogPanel
-            ariaLabel="AI 构建验证日志"
-            className={styles.logs}
-            editorClassName={styles.logEditor}
-            status={activeVerify.status}
-            taskId={activeVerify.taskId}
-            title="AI 构建验证日志"
-            collapsible
-            onTaskCompleted={() => void verificationsQuery.refetch()}
-          />
-        </div>
-      ) : view === 'review' && latest && latestSucceeded && (showFix || noFixCard) ? (
-        <VerifyReview
-          patch={showFix && fixDiff ? (fixDiff.patch ?? '') : ''}
-          reason={fixDiff?.reason ?? undefined}
-          noFix={!showFix}
-          reports={reports}
-        />
-      ) : latest ? (
-        <>
-          <VerifySummary verification={latest} />
-          {latestSucceeded && fixDiff ? (
-            <>
-              <ChangeCard
-                patch={showFix
-                  ? summarizeMigrationPatch(parseMigrationPatch(fixDiff.patch ?? ''), false)
-                  : noFixCard && summarizeMigrationPatch(
-                      { files: new Map(), complete: true }, false)}
-                conclusionCount={showFix ? (fixDiff.files?.length ?? 0) : (latest.summary?.passedCases ?? 0)}
-                canReview
-                onReview={() => setView('review')}
+              )}
+          </div>
+        )}
+        {launchError ? <Alert type="error" title={launchError} showIcon /> : null}
+        {verificationsQuery.isPending ? (
+          <p className={styles.verifyEmpty} role="status">
+            正在读取 AI 构建验证记录
+          </p>
+        ) : verificationsQuery.isError ? (
+          <p className={styles.verifyEmpty} role="status">
+            AI 构建验证记录读取失败。
+            <Button onClick={() => void verificationsQuery.refetch()}>重新读取验证记录</Button>
+          </p>
+        ) : latest ? (
+          <>
+            <StageResults
+              key={latest.id}
+              name="AI 构建验证"
+              record={latest}
+              onRefresh={() => void verificationsQuery.refetch()}
+              label={
+                historical
+                  ? '历史版本记录 · ' + verificationLabel(latest)
+                  : unknown
+                    ? '适用版本未知 · ' + verificationLabel(latest)
+                    : verificationLabel(latest)
+              }
+              stats={latestSucceeded ? verificationStats(latest.summary) : undefined}
+              failed={
+                !latestSucceeded ||
+                (version === 'current' && latest.summary?.verifyStatus === 'FAIL')
+              }
+              passed={
+                latestSucceeded && version === 'current' && latest.summary?.verifyStatus === 'PASS'
+              }
+              activeActions={
+                cancel && (
+                  <>
+                    {cancel.error && <span role="alert">{cancel.error}</span>}
+                    {cancel.pending ? (
+                      <span role="status">正在确认中断结果</span>
+                    ) : (
+                      <Popconfirm
+                        title="中断本次构建验证？"
+                        description="中断后可查看已有执行记录，重新验证会创建新的记录。"
+                        okText="确认中断"
+                        cancelText="继续运行"
+                        onConfirm={cancel.submit}
+                      >
+                        <Button danger>中断验证</Button>
+                      </Popconfirm>
+                    )}
+                  </>
+                )
+              }
+              onEdit={onOpenEditor}
+              actions={
+                <>
+                  {(stages.canLaunch || launch.isPending) && (
+                    <Button loading={launch.isPending} onClick={() => launch.mutate(undefined)}>
+                      重新验证
+                    </Button>
+                  )}
+                  {latestSucceeded && onOptimize && (
+                    <Button type="primary" onClick={onOptimize}>
+                      前往性能优化 →
+                    </Button>
+                  )}
+                </>
+              }
+              downloads={latest.artifacts.flatMap((artifact) => {
+                const kind = downloadableKinds[artifact.artifactType.replace(/_V\d+$/, '')]
+                return kind
+                  ? [
+                      {
+                        label: artifactLabel(artifact.artifactType),
+                        href: getMigrationVerificationArtifactDownloadUrl(latest.id, kind)
+                      }
+                    ]
+                  : []
+              })}
+              patch={repairPatch}
+              review={
+                repairPatch
+                  ? (path) => (
+                      <VerifyReview
+                        initialPath={path}
+                        patch={repairPatch}
+                        reason={fixDiff?.reason ?? undefined}
+                      />
+                    )
+                  : undefined
+              }
+              history={
+                verifications &&
+                verifications.length > 1 && (
+                  <section aria-label="验证历史">
+                    <h4>验证历史</h4>
+                    {verifications.slice(1).map((row) => (
+                      <StageHistoryEntry
+                        key={row.id}
+                        record={row}
+                        name="AI 构建验证"
+                        label={verificationLabel(row)}
+                      >
+                        <VerifySummary verification={row} />
+                      </StageHistoryEntry>
+                    ))}
+                  </section>
+                )
+              }
+            >
+              {historical && <p className={styles.historical}>历史版本，结论不适用于当前提交</p>}
+              {latest.summary?.roundsExceeded && (
+                <Alert type="warning" title="部分目标多轮修复仍未收敛，请核对报告" />
+              )}
+              <VerificationDetails
+                verification={latest}
+                result={result}
+                reports={reports}
+                fix={fix}
               />
-              {showFix ? <VerifyFix fixDiff={fixDiff} /> : null}
-            </>
-          ) : null}
-          {reports.length ? <VerifyReportCard reports={reports} /> : null}
-        </>
-      ) : (
-        <p className={styles.verifyEmpty}>尚未发起 AI 构建验证</p>
-      )}
+              {preview && reportsQuery.isPending && !result.available && (
+                <p role="status">正在读取验证明细…</p>
+              )}
+              {latestSucceeded &&
+                (!result.available || result.query.isSuccess) &&
+                !result.query.data?.targets.length &&
+                !result.query.data?.skipped.length &&
+                (!preview || reportsQuery.isSuccess) &&
+                !reports.length && <p>本次验证未提供目标明细。</p>}
+              {preview && reportsQuery.isError && (
+                <Alert
+                  type="error"
+                  title="验证报告读取失败"
+                  action={<Button onClick={() => void reportsQuery.refetch()}>重试</Button>}
+                />
+              )}
+            </StageResults>
+          </>
+        ) : (
+          <p className={styles.verifyEmpty}>尚未发起 AI 构建验证</p>
+        )}
       </section>
     </div>
   )

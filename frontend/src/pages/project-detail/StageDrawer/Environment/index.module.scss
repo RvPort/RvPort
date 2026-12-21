@@ -205,45 +205,6 @@
   }
 }
 
-.checkView {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-
-  p {
-    margin: 0;
-    color: var(--ant-color-text-secondary);
-  }
-
-  .checkInfoGrid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 16px;
-  }
-
-  .checkResultList {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .checkResultItem {
-    display: flex;
-    justify-content: space-between;
-    gap: 16px;
-    padding: 12px 16px;
-    border: 1px solid var(--ant-color-border-secondary);
-  }
-
-  .successText {
-    color: var(--ant-color-success);
-  }
-
-  .errorText {
-    color: var(--ant-color-error);
-  }
-}
-
 .executions {
   display: flex;
   flex-direction: column;
@@ -255,11 +216,6 @@
     @include type.section-title;
     margin: 0;
     color: var(--ant-color-text);
-  }
-
-  .executionScriptMeta {
-    color: var(--ant-color-text-secondary);
-    font-size: var(--ant-font-size-sm, 12px);
   }
 }
 
@@ -348,22 +304,10 @@
       color: var(--ant-color-text);
     }
 
-    p,
-    .logMeta {
+    p {
       color: var(--ant-color-text-secondary);
       font-size: var(--ant-font-size-sm, 12px);
     }
-
-    .logCount {
-      color: var(--ant-color-text-secondary);
-      font-size: var(--ant-font-size-sm, 12px);
-    }
-  }
-
-  .logContent {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
   }
 }
 

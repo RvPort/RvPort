@@ -14,6 +14,7 @@ const api = vi.hoisted(() => ({
   getSourceDiffContent: vi.fn(),
   confirmSourceBaseline: vi.fn(),
   initializeSourceWorkspace: vi.fn(),
+  resumeSourceAnalysis: vi.fn(),
   getSourceAnalysisChain: vi.fn()
 }))
 vi.mock('@/api/project/source-workspace', () => api)
@@ -306,3 +307,41 @@ describe('source workspace drawer', () => {
     expect(await screen.findByText('set(ARCH riscv64)')).toBeVisible()
   })
 })
+
+it.each([true, false])(
+  'uses server resume permission %s, step log and current chain version',
+  async (canResume) => {
+    const chain = {
+      chainId: 'analysis',
+      status: 'FAILED' as const,
+      canResume,
+      version: 7,
+      steps: [{ step: 'KB', taskId: 'scan', status: 'FAILED' }],
+      message: '扫描中断'
+    }
+    api.getSourceAnalysisChain.mockResolvedValue(chain)
+    const resumed = { ...chain, status: 'KB_RUNNING', canResume: false, version: 8, message: null }
+    api.resumeSourceAnalysis.mockImplementation(async () => {
+      api.getSourceAnalysisChain.mockResolvedValue(resumed)
+      return resumed
+    })
+    renderWithQueryClient(<Panel workspace={{ ...pending, analysisChain: chain }} />)
+    expect(await screen.findByText('扫描中断')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '查看完整日志' })).toHaveAttribute(
+      'href',
+      '/projects/project-1/tasks/scan/logs'
+    )
+    if (!canResume) {
+      expect(screen.queryByRole('button', { name: '继续分析' })).toBeNull()
+      return
+    }
+    await userEvent.click(screen.getByRole('button', { name: '继续分析' }))
+    await screen.findByText('知识库扫描进行中')
+    expect(api.resumeSourceAnalysis).toHaveBeenCalledExactlyOnceWith(
+      'project-1',
+      'analysis',
+      7,
+      expect.any(String)
+    )
+  }
+)

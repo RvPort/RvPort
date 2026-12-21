@@ -199,7 +199,7 @@ export interface ReviewListParams {
   riskLevel?: string
   fileKey?: string
   keyword?: string
-  enhancement?: 'PROPOSED' | 'REMOVE' | 'ADJUST'
+  enhancement?: 'PROPOSED' | 'REMOVE' | 'ADJUST' | 'INSERT'
   sortBy?: 'createdAt' | 'path' | 'line' | 'riskLevel' | 'reviewState' | 'title'
   sortOrder?: 'asc' | 'desc'
 }

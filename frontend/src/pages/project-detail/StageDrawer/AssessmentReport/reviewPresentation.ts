@@ -1,9 +1,32 @@
 import type {
   AssessmentSourceContext,
   AssessmentSourceType,
+  EnhancementSuggestion,
   ReviewItem,
   ReviewState
 } from '@/types/project/assessment-review'
+
+export const reviewRisks: Record<string, { label: string; color: string }> = {
+  CRITICAL: { label: '严重', color: 'red' },
+  HIGH: { label: '高风险', color: 'volcano' },
+  MEDIUM: { label: '中风险', color: 'orange' },
+  LOW: { label: '低风险', color: 'blue' },
+  INFO: { label: '信息', color: 'default' },
+  COMMENT: { label: '说明', color: 'default' }
+}
+
+export const suggestionLabels: Record<EnhancementSuggestion['verdict'], string> = {
+  KEEP: '建议保留',
+  REMOVE: '建议排除',
+  ADJUST: '建议调整',
+  INSERT: '建议新增'
+}
+
+export const suggestionStates: Record<EnhancementSuggestion['state'], string> = {
+  PROPOSED: '待处理',
+  ACCEPTED: '已采纳',
+  OVERTURNED: '未采纳'
+}
 
 export const reviewStateLabels: Record<ReviewState, string> = {
   PENDING_REVIEW: '待复核',

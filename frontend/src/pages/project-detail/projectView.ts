@@ -64,6 +64,10 @@ export function projectMigrationPath(projectId: string, runId: string, review = 
 
 export const migrationReviewHistoryState = { fromMigrationHistory: true }
 
+export function isAssessmentReportId(value?: string | null): value is string {
+  return typeof value === 'string' && /^[a-z0-9-]+$/i.test(value)
+}
+
 export function projectAssessmentPath(
   projectId: string,
   target?: { reportId: string } | 'regenerate'

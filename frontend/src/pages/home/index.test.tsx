@@ -18,6 +18,7 @@ const { fetchNextPage, useProjectList } = vi.hoisted(() => ({
 
 vi.mock('./useProjectList', () => ({
   PROJECTS_QUERY_KEY: ['projects'],
+  resetProjectListPages: vi.fn(),
   useProjectList
 }))
 

@@ -22,9 +22,3 @@ export function getProjectOptimizationCycles(
     { params }
   )
 }
-
-export function getProjectOptimizationCycle(projectId: string, cycleId: string) {
-  return request.get<ProjectOptimizationCycle>(
-    `/projects/${projectId}/optimization/cycles/${cycleId}`
-  )
-}
