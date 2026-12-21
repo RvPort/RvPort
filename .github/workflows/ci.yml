@@ -160,9 +160,13 @@ jobs:
           if-no-files-found: ignore
 
   frontend-unit:
-    name: Unittest / Frontend
+    name: Unittest / Frontend (${{ matrix.shard }})
     needs: commit-check
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/4', '2/4', '3/4', '4/4']
     steps:
       - uses: actions/checkout@v4
 
@@ -182,7 +186,7 @@ jobs:
 
       - name: Unit tests
         working-directory: frontend
-        run: pnpm test
+        run: pnpm test --shard=${{ matrix.shard }}
 
   kb-scanner:
     name: Unittest / KB Scanner
