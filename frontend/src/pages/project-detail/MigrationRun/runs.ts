@@ -6,7 +6,8 @@ import type {
   AiMigrationDownloadKind,
   AiMigrationOptimization,
   AiMigrationRun,
-  AiMigrationVerification} from '@/types/project/ai-migration'
+  AiMigrationVerification
+} from '@/types/project/ai-migration'
 import type { SourceWorkspaceState } from '@/types/project/source-workspace'
 import type { ProjectTask } from '@/types/project/task'
 
@@ -52,7 +53,7 @@ export function findMigrationArtifact(
   // The original agent conclusions stay at V1 across rollbacks.
   const type = `${migrationArtifactTypes[kind]}_V${kind === 'result' ? 1 : version}`
   const artifact = run.artifacts.find((entry) => entry.artifactType === type)
-  return artifact && { id: artifact.id, version }
+  return artifact && { id: artifact.id, version, runCommit: artifact.summary?.runCommit }
 }
 
 export function migrationEntry(run: AiMigrationRun) {

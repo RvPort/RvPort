@@ -17,7 +17,9 @@ import {
   itemSource,
   migrationPresentation,
   reviewStateColors,
-  reviewStateLabels
+  reviewStateLabels,
+  suggestionLabels,
+  suggestionStates
 } from '../reviewPresentation'
 import { ReviewSubmissionContext } from '../reviewSubmissionContext'
 import { useAssessmentPaneHeight } from '../useAssessmentPaneHeight'
@@ -46,6 +48,7 @@ export default function AssessmentReviewBrowser({
   currentFixList,
   qualificationFresh = false,
   onDraftChange,
+  showSuggestions = true,
   readOnly = false
 }: {
   reportId: string
@@ -58,6 +61,7 @@ export default function AssessmentReviewBrowser({
   currentFixList?: CurrentFixList
   qualificationFresh?: boolean
   onDraftChange?: () => Promise<unknown>
+  showSuggestions?: boolean
   readOnly?: boolean
 }) {
   const browser = useAssessmentReviewBrowser(reportId, active)
@@ -85,7 +89,23 @@ export default function AssessmentReviewBrowser({
     }
   })
   const locked = !writable || actions.pending || actions.retryable
+  const detail = browser.detail.data
+  const detailWritable = Boolean(
+    !readOnly &&
+    browser.items.data?.writable &&
+    browser.items.data.contextValid &&
+    detail?.writable &&
+    detail.contextValid
+  )
+  const detailLocked =
+    locked ||
+    !detailWritable ||
+    browser.detail.isFetching ||
+    detail?.reportId !== reportId ||
+    detail?.id !== browser.itemId ||
+    detail?.draftVersion !== browser.items.data?.draftVersion
   const pageIds = browser.items.data?.items.map((item) => item.id) ?? []
+  const onPage = pageIds.filter((id) => browser.checkedIds.includes(id)).length
   const allChecked = Boolean(
     pageIds.length && pageIds.every((id) => browser.checkedIds.includes(id))
   )
@@ -164,6 +184,7 @@ export default function AssessmentReviewBrowser({
         {expanded ? (
           <section className={styles.batchPanel} aria-label="报告全部问题">
             <ReviewListFilters
+              showSuggestions={showSuggestions}
               params={browser.params}
               filter={filter}
               migrationState={browser.migrationState}
@@ -192,6 +213,12 @@ export default function AssessmentReviewBrowser({
                     role="status"
                   >
                     已选 <strong>{browser.checkedIds.length}</strong> 项
+                    {browser.checkedIds.length > 0 && (
+                      <>
+                        {' '}
+                        · 本页 {onPage} · 其他页 {browser.checkedIds.length - onPage}
+                      </>
+                    )}
                   </span>
                   <ReviewDecisionControls
                     ids={browser.checkedIds}
@@ -299,12 +326,20 @@ export default function AssessmentReviewBrowser({
                       <Tag color={reviewStateColors[item.reviewState]}>
                         {reviewStateLabels[item.reviewState]}
                       </Tag>
-                      {item.enhancement && item.enhancement.state === 'PROPOSED' && item.enhancement.verdict !== 'KEEP' ? (
+                      {item.enhancement ? (
                         <Tag
-                          color={item.enhancement.verdict === 'REMOVE' ? 'gold' : 'blue'}
-                          aria-label={`AI 建议${item.enhancement.verdict === 'REMOVE' ? '剔除' : '优化'}`}
+                          color={
+                            item.enhancement.state !== 'PROPOSED'
+                              ? 'default'
+                              : item.enhancement.verdict === 'REMOVE'
+                                ? 'gold'
+                                : 'blue'
+                          }
                         >
-                          ⚡AI{item.enhancement.verdict === 'REMOVE' ? '剔除' : '优化'}
+                          AI {suggestionLabels[item.enhancement.verdict]}
+                          {item.enhancement.state !== 'PROPOSED'
+                            ? ' · ' + suggestionStates[item.enhancement.state]
+                            : ''}
                         </Tag>
                       ) : null}
                       {migration ? (
@@ -404,10 +439,22 @@ export default function AssessmentReviewBrowser({
               browser.selectEvidenceLocation(location)
               showSourcePane()
             }}
-            onAcceptEnhancement={(itemId) =>
-              actions.submit([itemId],
-                browser.detail.data?.enhancement?.verdict === 'INSERT' ? 'CONFIRM_INSERT' : 'ACCEPT_ENHANCEMENT')}
-            onOverturnEnhancement={(itemId) => actions.submit([itemId], 'OVERTURN_ENHANCEMENT')}
+            enhancementDisabled={detailLocked}
+            onEnhancementDecision={
+              detailWritable && detail?.enhancement && detail.enhancement.itemId === detail.id
+                ? (accept) => {
+                    if (detailLocked || detail.enhancement?.state !== 'PROPOSED') return
+                    void actions.submit(
+                      [detail.id],
+                      !accept
+                        ? 'OVERTURN_ENHANCEMENT'
+                        : detail.enhancement.verdict === 'INSERT'
+                          ? 'CONFIRM_INSERT'
+                          : 'ACCEPT_ENHANCEMENT'
+                    )
+                  }
+                : undefined
+            }
             actions={
               !readOnly && browser.detail.data ? (
                 <ReviewDecisionControls
@@ -415,13 +462,7 @@ export default function AssessmentReviewBrowser({
                   ids={[browser.detail.data.id]}
                   state={browser.detail.data.reviewState}
                   restoreState={browser.detail.data.restoreState}
-                  disabled={
-                    locked ||
-                    !browser.detail.data.writable ||
-                    !browser.detail.data.contextValid ||
-                    browser.detail.isFetching ||
-                    browser.detail.data.draftVersion !== browser.items.data?.draftVersion
-                  }
+                  disabled={detailLocked}
                   pending={actions.pending}
                   submit={actions.submit}
                 />

@@ -15,6 +15,7 @@ import { assessmentReviewQueryKeys } from '../assessmentReviewQueryKeys'
 import { projectQueryKeys as keys } from '../queryKeys'
 import { sourceWorkspaceQueryKeys } from '../sourceWorkspaceQueryKeys'
 import { isActiveMigration } from './runs'
+import { sourcePath } from './sourcePath'
 
 type RollbackAttempt = { key: string; body: AiMigrationRollbackRequest }
 
@@ -26,11 +27,11 @@ export function useMigrationVersion(projectId: string, run?: AiMigrationRun) {
     enabled: Boolean(run),
     retry: false
   })
-  const entry =
-    history.data?.find((item) => item.hash === selected) ??
-    history.data?.find((item) => item.current) ??
-    history.data?.[0]
-  return { entry, history, select }
+  // 选择历史提交只改变预览，不能将列表首项或手动选择的提交当成当前版本。
+  const heads = history.data?.filter((item) => item.current && item.hash)
+  const current = history.isSuccess && heads?.length === 1 ? heads[0] : undefined
+  const entry = history.data?.find((item) => item.hash === selected) ?? current ?? history.data?.[0]
+  return { entry, current, history, select }
 }
 
 export function useMigrationHistory(
@@ -43,15 +44,11 @@ export function useMigrationHistory(
   const [error, setError] = useState<string>()
   const [rolledBack, setRolledBack] = useState(false)
   const { entry, history, select } = version
-  const normalizedPath = path.replaceAll('\\', '/')
-  const safePath =
-    Boolean(path) &&
-    !/^(?:\/|[a-z]:)/i.test(normalizedPath) &&
-    normalizedPath.split('/').every((part) => part.trim() && part !== '..')
+  const normalizedPath = sourcePath(path)
+  const safePath = Boolean(normalizedPath)
   const file = useQuery({
     queryKey: keys.aiMigrationRepoFile(projectId, run.id, path, entry?.hash),
-    queryFn: ({ signal }) =>
-      getAiMigrationRepoFile(run.id, `source/${normalizedPath}`, entry!.hash, signal),
+    queryFn: ({ signal }) => getAiMigrationRepoFile(run.id, normalizedPath!, entry!.hash, signal),
     enabled: safePath && Boolean(entry),
     retry: false
   })
@@ -71,7 +68,22 @@ export function useMigrationHistory(
   const rollback = useSessionMutation({
     sessionKey: `migration-rollback:${projectId}:${run.id}`,
     active: !isActiveMigration(run.status),
-    mutationFn: ({ key, body }: RollbackAttempt) => rollbackAiMigration(run.id, body, key),
+    mutationFn: async ({ key, body, resume }: RollbackAttempt & { resume: boolean }, isCurrent) => {
+      // 服务端校验项目版本。首次提交前另行复核运行 HEAD，恢复同一操作时沿用原请求。
+      if (!resume) {
+        const rows = await getAiMigrationHistory(run.id).catch(() => undefined)
+        const heads = rows?.filter((row) => row.current)
+        if (
+          !isCurrent() ||
+          heads?.length !== 1 ||
+          heads[0].hash !== version.current?.hash ||
+          (body.commitHash && !rows?.some((row) => row.hash === body.commitHash))
+        ) {
+          throw new Error('ROLLBACK_SCOPE_UNCONFIRMED')
+        }
+      }
+      return rollbackAiMigration(run.id, body, key)
+    },
     onMutate: (submission) => {
       setAttempt(submission)
       setError(undefined)
@@ -101,6 +113,13 @@ export function useMigrationHistory(
       ])
     },
     onError: (failure) => {
+      if (failure instanceof Error && failure.message === 'ROLLBACK_SCOPE_UNCONFIRMED') {
+        setAttempt(undefined)
+        void history.refetch()
+        void workspace.refetch()
+        setError('无法确认迁移版本仍与所选范围一致，未提交回滚。请核对后重新确认。')
+        return
+      }
       const status = isAxiosError(failure) ? failure.response?.status : undefined
       if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) {
         setAttempt(undefined)

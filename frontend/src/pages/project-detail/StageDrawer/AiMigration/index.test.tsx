@@ -40,9 +40,11 @@ vi.mock('../../MigrationRun', () => ({
     runId,
     inlineReview,
     baselineNotice,
+    preparation,
     readOnly
   }: {
     runId: string
+    preparation?: ReactNode
     baselineNotice?: ReactNode
     inlineReview?: boolean
     readOnly?: boolean
@@ -50,6 +52,7 @@ vi.mock('../../MigrationRun', () => ({
     <div data-inline={inlineReview} data-locked={readOnly}>
       修复运行 {runId}
       {baselineNotice}
+      {preparation}
     </div>
   )
 }))
@@ -175,13 +178,8 @@ it('directs pending source commits to baseline confirmation even when the previo
   const next = within(notice).getByRole('button', { name: '前往源码管理' })
   expect(screen.queryByRole('heading', { name: '最近一次成功修复' })).not.toBeInTheDocument()
   expect(next).toBeVisible()
-  const config = screen.getByRole('button', { name: /迁移输入与执行配置/ })
-  expect(config).toHaveAttribute('aria-expanded', 'false')
-  await userEvent.click(config)
-  await waitFor(() => {
-    const inputs = screen.getByRole('region', { name: '迁移输入' })
-    expect(within(inputs).getByText('12345678')).toBeVisible()
-  })
+  expect(screen.queryByText('迁移输入与执行配置')).not.toBeInTheDocument()
+  expect(screen.queryByRole('region', { name: '迁移输入' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '发起迁移' })).not.toBeInTheDocument()
   const result = screen.getByRole('region', { name: '最近一次成功修复' })
   expect(within(result).queryByText('只读')).not.toBeInTheDocument()
@@ -357,9 +355,11 @@ it('keeps the most recent result for this source available without blocking a ne
   const history = screen.getByRole('region', { name: '迁移运行历史' })
   expect(within(history).queryByText(/scan-1|关联扫描/)).not.toBeInTheDocument()
   expect(screen.getAllByRole('link', { name: '查看结果' })).toHaveLength(1)
+  expect(within(summary.closest('li')!).getByTitle('completed')).toBeVisible()
+  expect(within(summary.closest('li')!).getByText(/发布状态未知/)).toBeVisible()
   expect(within(summary.closest('li')!).getByRole('link', { name: '查看结果' })).toHaveAttribute(
     'href',
-    '/projects/project-1/workflow/manual/runs/completed?view=review'
+    '/projects/project-1/workflow/manual/runs/completed'
   )
   expect(screen.queryByRole('button', { name: '发起迁移' })).not.toBeInTheDocument()
 })
@@ -407,7 +407,7 @@ it('checks an active run past other versions and retains older results in the hi
   openHistory()
   expect(await screen.findByRole('link', { name: '查看结果' })).toHaveAttribute(
     'href',
-    '/projects/project-1/workflow/manual/runs/success?view=review'
+    '/projects/project-1/workflow/manual/runs/success'
   )
 })
 
@@ -434,10 +434,15 @@ it('requires a current report and does not require a confirmed fix list', async 
   api.report.mockResolvedValueOnce({ currentReport: null })
   render()
   expect(await screen.findByText('当前源码尚未生成评估报告')).toBeVisible()
+  expect(screen.queryByText('评估报告')).not.toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: '查看报告' })).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: '发起迁移' })).toBeDisabled()
   await userEvent.click(screen.getByRole('button', { name: /^刷\s*新$/ }))
   await waitFor(() => expect(screen.getByRole('button', { name: '发起迁移' })).toBeEnabled())
-  expect(screen.getByText('report-1')).toBeVisible()
+  expect(screen.getByRole('link', { name: '查看报告' })).toHaveAttribute(
+    'href',
+    '/projects/project-1/workflow/report?reportId=report-1'
+  )
 })
 
 it.each([
@@ -507,7 +512,17 @@ it('prioritizes the runnable count and omits an empty exception count', async ()
     within(count.closest('[role="status"]')!).getByRole('button', { name: '发起迁移' })
   ).toBeEnabled()
   expect(screen.queryByText(/已在报告中排除/)).not.toBeInTheDocument()
-  expect(screen.getByText('分析基线')).toBeVisible()
+  const rail = within(screen.getByRole('complementary', { name: '迁移流程' }))
+  const inputs = rail.getByRole('button', { name: '迁移输入' })
+  const configuration = rail.getByRole('button', { name: '执行配置' })
+  expect(inputs).toHaveAttribute('aria-expanded', 'true')
+  expect(configuration).toHaveAttribute('aria-expanded', 'true')
+  await userEvent.click(configuration)
+  expect(rail.getByText('迁移模型')).not.toBeVisible()
+  expect(rail.getByText('分析基线')).toBeVisible()
+  expect(rail.getByRole('link', { name: '查看报告' })).toBeVisible()
+  expect(rail.getByRole('region', { name: '执行配置' })).toHaveTextContent('迁移模型')
+  expect(screen.queryByText('迁移输入与执行配置')).not.toBeInTheDocument()
   expect(screen.queryByText('还没有发起过 AI 迁移')).not.toBeInTheDocument()
 })
 
@@ -535,4 +550,16 @@ it('allows submission when readiness reports an eligible source without item cou
   await waitFor(() => expect(start).toBeEnabled())
   await userEvent.click(start)
   expect(onOpenRun).toHaveBeenCalledExactlyOnceWith('run-1')
+})
+
+it('shows upcoming capabilities in the workspace while keeping startup focused on configuration', () => {
+  const page = render()
+  const progress = screen.getByRole('list', { name: '迁移进度' })
+  expect(within(progress).getByRole('listitem', { name: 'AI 迁移，待启动' })).toBeTruthy()
+  expect(progress).toHaveTextContent('构建验证')
+  expect(progress).toHaveTextContent('性能优化等待验证通过')
+  expect(within(progress).queryByRole('button')).not.toBeInTheDocument()
+  expect(screen.queryByRole('region', { name: 'AI 构建验证' })).not.toBeInTheDocument()
+  page.openHistory()
+  expect(screen.queryByRole('list', { name: '迁移进度' })).not.toBeInTheDocument()
 })

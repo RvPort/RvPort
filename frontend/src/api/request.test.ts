@@ -250,6 +250,36 @@ describe('request client', () => {
     }
   )
 
+  it.each([
+    [true, true, 0],
+    [true, false, 1],
+    [false, false, 1]
+  ] as const)(
+    '共享 CSRF 失败按写请求的局部反馈配置提示一次或静默 %s/%s',
+    async (first, second, count) => {
+      const error = vi.fn()
+      registerFeedbackMessage({ error } as never)
+      const transport = vi.fn(async (config: InternalAxiosRequestConfig) => {
+        throw new AxiosError(
+          'Bad Gateway',
+          undefined,
+          config,
+          undefined,
+          response(config, { message: '网关异常' }, 502)
+        )
+      })
+      requestClient.defaults.adapter = transport
+      const results = await Promise.allSettled(
+        [first, second].map((suppressErrorToast) =>
+          request.post('/draft', {}, { suppressErrorToast })
+        )
+      )
+      expect(results.map((item) => item.status)).toEqual(['rejected', 'rejected'])
+      expect(transport).toHaveBeenCalledOnce()
+      expect(transport.mock.calls[0][0].url).toBe('/auth/csrf')
+      expect(error).toHaveBeenCalledTimes(count)
+    }
+  )
   it('isolates the CSRF promise and does not send an old queued write', async () => {
     let finishOld!: () => void, finishNew!: () => void
     const writes: string[] = []

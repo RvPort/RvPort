@@ -124,6 +124,13 @@ function stageQueryKeys(
   const succeeded = eventType === 'task.succeeded'
   const archiveReadinessKeys = succeeded ? [projectQueryKeys.readiness(projectId, 'archive')] : []
 
+  if (
+    taskEvent.taskType === 'AI_MIGRATION_VERIFY' ||
+    taskEvent.taskType === 'AI_MIGRATION_OPTIMIZE'
+  ) {
+    return [projectQueryKeys.aiMigrations(projectId), ...archiveReadinessKeys]
+  }
+
   // 后端暂将 AI 迁移分发在 kb-scan 阶段，用任务类型区分两种结果。
   if (taskEvent.taskType === 'AI_MIGRATION' || taskEvent.resource?.type === 'ai_migration_run') {
     return [

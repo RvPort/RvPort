@@ -35,12 +35,22 @@ export const requestClient = axios.create({
   headers: { 'Content-Type': 'application/json' }
 })
 
+// 多个写请求可共用一次令牌读取。失败会经过令牌和各写请求的响应拦截器。
+interface CsrfFeedback {
+  notify: boolean
+  handled: boolean
+}
+
+interface CsrfConfig extends RequestConfig {
+  getCsrfFeedback?: () => CsrfFeedback
+}
+
 let csrfToken: CsrfTokenResponse | null = null
-let csrfTokenPromise: Promise<CsrfTokenResponse> | null = null
+let csrfRead: { promise: Promise<CsrfTokenResponse>; feedback: CsrfFeedback } | null = null
 
 subscribeAuthSession(() => {
   csrfToken = null
-  csrfTokenPromise = null
+  csrfRead = null
 })
 
 function shouldAttachCsrf(config: InternalAxiosRequestConfig) {
@@ -49,23 +59,28 @@ function shouldAttachCsrf(config: InternalAxiosRequestConfig) {
   return !requestConfig.skipCsrf && UNSAFE_METHODS.has(method)
 }
 
-async function getCsrfToken() {
+async function getCsrfToken(notify: boolean) {
   if (csrfToken) return csrfToken
-  if (csrfTokenPromise) return csrfTokenPromise
+  if (csrfRead) {
+    csrfRead.feedback.notify ||= notify
+    return csrfRead.promise
+  }
 
   const generation = getAuthGeneration()
+  const feedbackState = { notify, handled: false }
+  const config: CsrfConfig = { skipCsrf: true, getCsrfFeedback: () => feedbackState }
   const pending = requestClient
-    .get<unknown, CsrfTokenResponse>('/auth/csrf', { skipCsrf: true } as RequestConfig)
+    .get<unknown, CsrfTokenResponse>('/auth/csrf', config)
     .then((token) => {
       if (!isAuthGenerationCurrent(generation)) throw new SessionChangedError()
       csrfToken = token
       return token
     })
     .finally(() => {
-      if (csrfTokenPromise === pending) csrfTokenPromise = null
+      if (csrfRead?.promise === pending) csrfRead = null
     })
 
-  csrfTokenPromise = pending
+  csrfRead = { promise: pending, feedback: feedbackState }
   return pending
 }
 
@@ -82,7 +97,7 @@ requestClient.interceptors.request.use(async (config: InternalAxiosRequestConfig
   ownedConfig.authGeneration ??= getAuthGeneration()
   if (!isAuthGenerationCurrent(ownedConfig.authGeneration)) throw new SessionChangedError()
   if (shouldAttachCsrf(config)) {
-    const token = await getCsrfToken()
+    const token = await getCsrfToken(!ownedConfig.suppressErrorToast)
     if (!isAuthGenerationCurrent(ownedConfig.authGeneration)) throw new SessionChangedError()
     setHeader(config, token.headerName, token.token)
   }
@@ -101,7 +116,7 @@ requestClient.interceptors.response.use(
     if (axios.isCancel(error)) return Promise.reject(error)
     const status = error.response?.status
     const responseData = error.response?.data
-    const requestConfig = (error.config ?? {}) as RequestConfig
+    const requestConfig = (error.config ?? {}) as CsrfConfig
     if (
       error instanceof SessionChangedError ||
       (requestConfig.authGeneration !== undefined &&
@@ -109,11 +124,15 @@ requestClient.interceptors.response.use(
     ) {
       return Promise.reject(new SessionChangedError())
     }
+    const read = requestConfig.getCsrfFeedback?.()
+    if (read?.handled) return Promise.reject(error)
+    if (read) read.handled = true
+    const notify = read?.notify ?? !requestConfig.suppressErrorToast
     const message = responseData?.error?.message ?? responseData?.message ?? error.message
 
     if (status === 401) {
       useAuthStore.getState().logout()
-      if (!requestConfig.suppressErrorToast) {
+      if (notify) {
         feedback.error(message || '登录已失效，请重新登录')
       }
       if (!requestConfig.suppressAuthRedirect && window.location.pathname !== '/login') {
@@ -127,11 +146,9 @@ requestClient.interceptors.response.use(
         }
         return Promise.reject(error)
       }
-      if (!requestConfig.suppressErrorToast) feedback.error(message || '没有权限执行此操作')
-    } else {
-      if (!requestConfig.suppressErrorToast) {
-        feedback.error(message || '网络异常，请稍后重试')
-      }
+      if (notify) feedback.error(message || '没有权限执行此操作')
+    } else if (notify) {
+      feedback.error(message || '网络异常，请稍后重试')
     }
     return Promise.reject(error)
   }
@@ -172,7 +189,7 @@ const request = {
 
 export function resetRequestClientForTests() {
   csrfToken = null
-  csrfTokenPromise = null
+  csrfRead = null
 }
 
 export default request

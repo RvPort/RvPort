@@ -119,3 +119,20 @@ describe('credential form validation', () => {
     }
   )
 })
+
+describe('environment role and architecture', () => {
+  it('fills architecture when switching role and rejects mismatched values', async () => {
+    const user = userEvent.setup()
+    render(<Harness />)
+    await user.click(screen.getByRole('combobox', { name: '环境角色' }))
+    await user.click(await screen.findByText('RISC-V 目标环境'))
+    await user.click(screen.getByRole('combobox', { name: '架构' }))
+    await user.click(await screen.findByRole('option', { name: 'x86_64' }))
+    expect(await screen.findByText('当前环境角色要求架构为 riscv64')).toBeInTheDocument()
+    await user.click(screen.getByRole('combobox', { name: '环境角色' }))
+    await user.click(await screen.findByText('x86 源环境'))
+    await waitFor(() =>
+      expect(screen.queryByText('当前环境角色要求架构为 riscv64')).not.toBeInTheDocument()
+    )
+  })
+})

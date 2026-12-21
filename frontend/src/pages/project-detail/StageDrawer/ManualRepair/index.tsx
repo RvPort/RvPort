@@ -1,8 +1,15 @@
-import { lazy, type ReactNode, Suspense, useContext, useRef, useState } from 'react'
+import {
+  lazy,
+  type ReactNode,
+  Suspense,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState
+} from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
-import { Collapse, Flex } from 'antd'
+import { Button } from 'antd'
 
-import { MigrationHeaderSlot } from '../../MigrationRun/MigrationHeaderSlot'
 import { isMigrationWorkspaceLocked } from '../../MigrationRun/runs'
 import { ProjectOverviewContext } from '../../ProjectOverviewContext'
 import { projectMigrationPath, projectViewPath } from '../../projectView'
@@ -22,7 +29,6 @@ export default function ManualRepair(props: StageDrawerProps) {
   const { pathname, state } = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
   const [detailTitle, setDetailTitle] = useState<ReactNode>(null)
-  const [headerSlot, setHeaderSlot] = useState<HTMLDivElement | null>(null)
   const refreshEntry = useRef<(() => void) | null>(null)
   const fromHistory = state?.fromMigrationHistory === true
   const overview = useContext(ProjectOverviewContext)?.data
@@ -33,6 +39,19 @@ export default function ManualRepair(props: StageDrawerProps) {
   const { projectId, migrationRunId, visible, onClose, onStageChange, onDirtyChange } = props
   const view = searchParams.get('view')
   const history = !migrationRunId && view === 'history'
+  const [manualProject, setManualProject] = useState<string>()
+  const manual = Boolean(
+    visible && projectId && !history && !migrationRunId && manualProject === projectId
+  )
+  const manualButton = useRef<HTMLButtonElement>(null)
+  const returning = useRef(false)
+  useLayoutEffect(() => {
+    if (!manual && returning.current) {
+      manualButton.current?.focus({ preventScroll: true })
+      returning.current = false
+    }
+  }, [manual])
+  if (manualProject && !manual) setManualProject(undefined)
   const openHistory = () => {
     if (migrationRunId && projectId) {
       void navigate(`${projectViewPath(projectId, 'workflow', 'manual')}?view=history`, {
@@ -59,24 +78,44 @@ export default function ManualRepair(props: StageDrawerProps) {
       executionLogs
       visible={visible}
       onClose={onClose}
-      title={detailTitle ?? title}
+      title={
+        manual ? (
+          <RecordViewTitle
+            autoFocus
+            backLabel="返回 AI 迁移流程"
+            title="人工修复 · 已确认清单"
+            onBack={() => {
+              returning.current = true
+              setManualProject(undefined)
+            }}
+          />
+        ) : (
+          (detailTitle ?? title)
+        )
+      }
+      extra={
+        projectId && !manual && !history && !migrationRunId && !detailTitle ? (
+          <Button ref={manualButton} type="link" onClick={() => setManualProject(projectId)}>
+            人工修复
+          </Button>
+        ) : undefined
+      }
       panelTitleVisible
       refresh={
-        !migrationRunId
+        !migrationRunId && !manual
           ? { label: '刷新迁移修复', onClick: () => refreshEntry.current?.() }
           : undefined
       }
-      extra={<div ref={setHeaderSlot} className={styles.headerSlot} />}
       historyLabel="运行历史"
-      onHistory={!history && !returningToHistory ? openHistory : undefined}
+      onHistory={!manual && !history && !returningToHistory ? openHistory : undefined}
       styles={{
         header: { container: 'migration-header / inline-size' },
-        body: migrationRunId
+        body: !history
           ? { display: 'flex', flexDirection: 'column', overflowY: 'hidden' }
           : undefined
       }}
     >
-      <MigrationHeaderSlot.Provider value={headerSlot}>
+      <>
         {visible && projectId && migrationRunId ? (
           <Suspense fallback={<StageViewLoading description="正在打开迁移运行" />}>
             <MigrationRun
@@ -91,38 +130,30 @@ export default function ManualRepair(props: StageDrawerProps) {
             />
           </Suspense>
         ) : projectId && visible ? (
-          <Flex className={styles.entry} gap={24} vertical>
-            <AiMigrationFlow
-              key={`${projectId}:${source?.id ?? ''}`}
-              projectId={projectId}
-              visible={visible}
-              history={history}
-              refreshRef={refreshEntry}
-              onViewTitleChange={setDetailTitle}
-              workflowStages={props.workflowStages}
-              onStageChange={onStageChange}
-              onOpenRun={(runId, review) =>
-                void navigate(projectMigrationPath(projectId, runId, review))
-              }
-              confirmedRepairEntry={
-                history ? null : (
-                  <Collapse
-                    className={styles.manualEntry}
-                    ghost
-                    items={[
-                      {
-                        key: 'manual',
-                        label: '人工修复 · 已确认清单',
-                        children: <ConfirmedRepairEntry key={projectId} {...props} />
-                      }
-                    ]}
-                  />
-                )
-              }
-            />
-          </Flex>
+          <>
+            <div className={styles.entry} hidden={manual} data-history={history || undefined}>
+              <AiMigrationFlow
+                key={`${projectId}:${source?.id ?? ''}`}
+                projectId={projectId}
+                visible={visible}
+                history={history}
+                refreshRef={refreshEntry}
+                onViewTitleChange={setDetailTitle}
+                workflowStages={props.workflowStages}
+                onStageChange={onStageChange}
+                onOpenRun={(runId, review) =>
+                  void navigate(projectMigrationPath(projectId, runId, review))
+                }
+              />
+            </div>
+            {manual && (
+              <section className={styles.manualEntry} aria-label="已确认清单">
+                <ConfirmedRepairEntry key={projectId} {...props} />
+              </section>
+            )}
+          </>
         ) : null}
-      </MigrationHeaderSlot.Provider>
+      </>
     </StageSurface>
   )
 }

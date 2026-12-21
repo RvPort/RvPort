@@ -2,9 +2,17 @@ import { type RefObject, useLayoutEffect, useRef, useState } from 'react'
 
 const bottomTolerance = 8
 
+export function activityScrollParent(activity: HTMLElement) {
+  let parent = activity.parentElement
+  while (parent && !/^(auto|scroll)$/.test(getComputedStyle(parent).overflowY)) {
+    parent = parent.parentElement
+  }
+  return parent
+}
+
 function latestPosition(viewport: HTMLElement, activity?: HTMLElement | null) {
   const end = Math.max(0, viewport.scrollHeight - viewport.clientHeight)
-  if (!activity) return end
+  if (!activity || activity === viewport) return end
   // A previous assessment can sit below the live transcript in the same drawer.
   const padding = Number.parseFloat(getComputedStyle(viewport).paddingBottom) || 0
   const activityEnd =
@@ -43,15 +51,8 @@ export function useActivityFollow(
 
   useLayoutEffect(() => {
     if (!enabled || !activityRef.current) return
-    let element: HTMLElement | null = activityRef.current
-    if (scrollParent) {
-      element = element.parentElement
-      while (element && !/^(auto|scroll)$/.test(getComputedStyle(element).overflowY)) {
-        element = element.parentElement
-      }
-    }
-    if (!element) return
-    const viewport = element
+    const activity = activityRef.current
+    const viewport = (scrollParent && activityScrollParent(activity)) || activity
     viewportRef.current = viewport
     follow.current = true
     lastRevision.current = undefined

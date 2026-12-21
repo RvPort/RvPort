@@ -1,83 +1,46 @@
+@use '../../../../../styles/mixins.scss' as type;
+
 .card {
-  background: rgba(0, 0, 0, 0.02);
-  border-radius: 8px;
-  padding: 12px 16px;
-  margin-bottom: 12px;
+  @include type.body-text;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 12px;
+  border-radius: 6px;
+  background: var(--ant-color-fill-quaternary);
+  overflow-wrap: anywhere;
 
+  h4,
+  p {
+    margin: 0;
+  }
   h4 {
-    margin: 0 0 8px;
-    font-size: 13px;
+    @include type.body-text;
     font-weight: 600;
+    color: var(--ant-color-text);
+  }
+  p {
+    white-space: pre-wrap;
+  }
+  small,
+  summary,
+  .meta {
+    @include type.helper-text;
+    color: var(--ant-color-text-secondary);
+  }
+  summary {
+    cursor: pointer;
+  }
+  code {
+    display: block;
+    font-size: var(--ant-font-size-sm);
   }
 }
 
-.meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
-.badge {
-  font-size: 12px;
-  font-weight: 600;
-  padding: 1px 8px;
-  border-radius: 4px;
-}
-
-.remove .badge {
-  background: rgba(250, 173, 20, 0.15);
-  color: #d48806;
-}
-
-.adjust .badge {
-  background: rgba(22, 119, 255, 0.1);
-  color: #1677ff;
-}
-
-.keep .badge {
-  background: rgba(82, 196, 26, 0.12);
-  color: #389e0d;
-}
-
-.confidence {
-  font-size: 12px;
-  color: rgba(0, 0, 0, 0.45);
-}
-
-.state {
-  font-size: 12px;
-  color: rgba(0, 0, 0, 0.45);
-}
-
-.diff {
-  font-size: 13px;
-  margin: 4px 0;
-}
-
-.reason {
-  font-size: 13px;
-  margin: 4px 0;
-}
-
-.reasonEn {
-  font-size: 12px;
-  color: rgba(0, 0, 0, 0.45);
-  margin: 2px 0 6px;
-}
-
-.refs {
-  margin: 4px 0 8px;
-  padding-left: 18px;
-
-  li {
-    font-size: 12px;
-    color: rgba(0, 0, 0, 0.45);
-  }
-}
-
+.meta,
 .actions {
   display: flex;
-  gap: 8px;
-  margin-top: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
 }

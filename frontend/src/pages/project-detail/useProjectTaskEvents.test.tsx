@@ -81,6 +81,35 @@ describe('useProjectTaskEvents', () => {
     })
   })
 
+  it.each(['AI_MIGRATION_VERIFY', 'AI_MIGRATION_OPTIMIZE'])(
+    'refreshes run stages on %s completion',
+    (taskType) => {
+      const client = createTestQueryClient()
+      const invalidate = vi.spyOn(client, 'invalidateQueries')
+      renderHook(() => useProjectTaskEvents('project-1', 0), {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        )
+      })
+      const handler = MockEventSource.instances[0].addEventListener.mock.calls.find(
+        ([event]) => event === 'task.succeeded'
+      )?.[1] as EventListener
+      act(() =>
+        handler(
+          new MessageEvent('task.succeeded', {
+            data: JSON.stringify({ stageId: 'kb-scan', taskType, status: 'SUCCEEDED' })
+          })
+        )
+      )
+      expect(invalidate).toHaveBeenCalledWith({
+        queryKey: projectQueryKeys.aiMigrations('project-1')
+      })
+      expect(invalidate).not.toHaveBeenCalledWith({
+        queryKey: ['project-knowledge-base-scans', 'project-1']
+      })
+    }
+  )
+
   it('refreshes migration results when a migration task finishes under the shared scan stage', () => {
     const client = createTestQueryClient()
     const invalidate = vi.spyOn(client, 'invalidateQueries')

@@ -31,3 +31,30 @@ it('normalizes custom filter input before publishing it and tolerates an absent 
   fireEvent.click(screen.getByRole('button', { name: 'old:old' }))
   expect(change).toHaveBeenCalledExactlyOnceWith('keyword', 'next')
 })
+
+it('offers all for select filters and publishes an unset value while keeping other filters', async () => {
+  const { default: userEvent } = await import('@testing-library/user-event')
+  const change = vi.fn()
+  const user = userEvent.setup()
+  render(
+    <FilterForm
+      queryKey={['all-filters']}
+      searchResetVersion={0}
+      values={{ role: 'SOURCE', status: 'AVAILABLE' }}
+      filters={{
+        fields: [
+          {
+            name: 'role',
+            type: 'select',
+            placeholder: '角色',
+            options: [{ label: 'x86 源环境', value: 'SOURCE' }]
+          }
+        ]
+      }}
+      onFieldChange={change}
+    />
+  )
+  await user.click(screen.getByRole('combobox', { name: '角色' }))
+  await user.click(await screen.findByText('全部'))
+  expect(change).toHaveBeenCalledWith('role', undefined)
+})

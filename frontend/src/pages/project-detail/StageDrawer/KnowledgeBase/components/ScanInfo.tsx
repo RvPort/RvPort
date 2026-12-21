@@ -29,19 +29,13 @@ export function ScanInfo({
   error,
   loading,
   scan,
-  onRetry,
-  onEnhance,
-  enhancing,
-  enhancementRun
+  onRetry
 }: {
   artifacts?: PageResponse<ProjectKnowledgeBaseScanArtifact>
   error: boolean
   loading: boolean
   scan?: ProjectKnowledgeBaseScan
   onRetry: () => void
-  onEnhance?: () => void
-  enhancing?: boolean
-  enhancementRun?: { status: string; runId: string } | null
 }) {
   if (loading) {
     return <StageViewLoading description="正在加载扫描信息" />
@@ -208,29 +202,6 @@ export function ScanInfo({
         )}
       </section>
       <section className={styles.scanArtifactsPanel}>
-        <section aria-label="AI 增强扫描">
-          <div className={styles.scanArtifactsHeading}>
-            <h3>AI 增强扫描</h3>
-          </div>
-          {scan.status === 'SUCCEEDED' || enhancementRun ? (
-            enhancementRun ? (
-              <p>
-                增强任务状态：
-                <strong>{enhancementRun.status}</strong>
-              </p>
-            ) : (
-              <p>对本次扫描结果执行 AI 审核（剔除/优化不合理条目），在执行器容器内运行。</p>
-            )
-          ) : null}
-          {scan.status === 'SUCCEEDED' && !enhancementRun ? (
-            <Button type="primary" size="small" loading={enhancing} onClick={onEnhance}>
-              发起 AI 增强扫描
-            </Button>
-          ) : null}
-          {enhancementRun && ['PENDING', 'RUNNING'].includes(enhancementRun.status) ? (
-            <p>任务进行中；完成后增强产物将随本次扫描归档，生成评估报告时自动消费。</p>
-          ) : null}
-        </section>
         <div className={styles.scanArtifactsHeading}>
           <h3>
             <FileTextOutlined />

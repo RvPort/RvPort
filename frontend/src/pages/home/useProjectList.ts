@@ -1,7 +1,9 @@
 import { useMemo } from 'react'
-import { useInfiniteQuery } from '@tanstack/react-query'
+import { type InfiniteData, type QueryClient, useInfiniteQuery } from '@tanstack/react-query'
 
 import { getProjects, type ProjectListParams } from '@/api/project/projects'
+import type { PageResponse } from '@/types'
+import type { ProjectListItem } from '@/types/project'
 
 export type ProjectListFilters = Pick<ProjectListParams, 'keyword' | 'stage' | 'status'>
 
@@ -18,6 +20,16 @@ export function projectListQueryKey(filters: ProjectListFilters) {
       status: filters.status
     }
   ] as const
+}
+
+export function resetProjectListPages(client: QueryClient, filters: ProjectListFilters) {
+  client.setQueryData<InfiniteData<PageResponse<ProjectListItem>, number>>(
+    projectListQueryKey(filters),
+    (data) =>
+      data
+        ? { ...data, pages: data.pages.slice(0, 1), pageParams: data.pageParams.slice(0, 1) }
+        : data
+  )
 }
 
 export function useProjectList(filters: ProjectListFilters) {

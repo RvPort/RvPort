@@ -45,6 +45,10 @@ export interface AiMigrationEdit {
 export interface AiMigrationSavedCommit {
   baseCommit: string
   commit: string
+  runHead?: string
+  published?: boolean | 'true' | 'false' | null
+  projectCommit?: string
+  sourceRevisionId?: string
 }
 
 export interface AiMigrationRun {
@@ -59,14 +63,14 @@ export interface AiMigrationRun {
     missingCount?: number
     artifactVersion?: number
     migrationProjectionState?: string
-    sourcePublication?: { status?: string }
+    sourcePublication?: { status?: string; commit?: string | null }
   } | null
   itemCount: number
   doneCount: number
   falsePositiveCount: number
   pendingCount: number
   createdAt: string
-  artifacts: Array<{ id: string; artifactType: string }>
+  artifacts: Array<{ id: string; artifactType: string; summary?: { runCommit?: string } | null }>
 }
 
 export interface AiMigrationArtifactContent {
@@ -78,12 +82,7 @@ export interface AiMigrationArtifactContent {
 
 /** 构建验证运行（后端 AiMigrationVerifyResponse）：summary 键由后端 Verdict/Runtime 写入。 */
 export type AiMigrationVerificationStatus =
-  | 'PENDING'
-  | 'RUNNING'
-  | 'SUCCEEDED'
-  | 'FAILED'
-  | 'CANCELLED'
-  | 'TIMEOUT'
+  'PENDING' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED' | 'TIMEOUT'
 
 export interface AiMigrationVerificationArtifact {
   id: string
@@ -101,6 +100,8 @@ export interface AiMigrationVerification {
   migrationRunId: string
   status: AiMigrationVerificationStatus
   summary: {
+    verifiedHead?: string | null
+    verifyEndHead?: string | null
     verifyStatus?: 'PASS' | 'PARTIAL' | 'FAIL'
     verifyPartial?: boolean
     finalLine?: string | null
@@ -111,6 +112,13 @@ export interface AiMigrationVerification {
     skippedCases?: number
     roundsExceeded?: boolean
     reportSkipped?: boolean
+    reportPublication?: {
+      status: 'PUBLISHED' | 'SKIPPED' | 'FAILED'
+      reason?: string
+      projectCommit?: string
+      sourceRevisionId?: string
+      targets?: number
+    }
     sourcePublication?: AiMigrationSourcePublication
   } | null
   createdAt: string
@@ -136,14 +144,6 @@ export interface AiMigrationFixDiff {
   patch?: string | null
 }
 
-/** 验证修复发布结果：published=true 时携带回灌产生的项目提交。 */
-export interface AiMigrationFixPublishResult {
-  published: boolean
-  projectCommit?: string
-  sourceRevisionId?: string
-  message?: string
-}
-
 export type AiMigrationResultStatus = 'DONE' | 'NO_WORK_NEEDED' | 'PENDING'
 
 export interface AiMigrationResultEntry {
@@ -164,12 +164,13 @@ export interface AiMigrationResult {
 
 /** 性能优化第三步：AI_MIGRATION_OPTIMIZE 任务运行状态（对齐 verify 状态集）。 */
 export type AiMigrationOptimizationStatus =
-  | 'PENDING'
-  | 'RUNNING'
-  | 'SUCCEEDED'
-  | 'FAILED'
-  | 'CANCELLED'
-  | 'TIMEOUT'
+  'PENDING' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED' | 'TIMEOUT'
+
+export interface OptimizationRegression {
+  correctness?: 'PASS' | 'FAIL' | 'NOT_RUN'
+  l2_regress?: 'PASS' | 'FAIL' | 'NOT_RUN'
+  note?: string
+}
 
 /** optimize_result.json 的单热点条目（技能 §6.1 schema 子集，前端表格消费）。 */
 export interface AiMigrationOptimizeHotspot {
@@ -177,12 +178,16 @@ export interface AiMigrationOptimizeHotspot {
   files?: string[]
   tier?: 'hot' | 'warm' | 'cold'
   conclusion?: string
-  regression?: { correctness: 'PASS' | 'FAIL'; l2_regress: 'PASS' | 'FAIL' | 'NOT_RUN' }
+  regression?: OptimizationRegression
+  strategy?: string
+  environment?: string
+  comparisons?: { label: string; before: number; after: number }[]
 }
 
 /** 发布状态（源码管理 BASELINE_PENDING 语义；OPTIMIZE/VERIFY 自动发布共用形态）。 */
 export interface AiMigrationSourcePublication {
-  status: 'PUBLISHED' | 'NO_FIX' | 'FAST_FORWARD_BLOCKED' | 'PUBLISH_FAILED' | 'WORKSPACE_UNAVAILABLE'
+  status:
+    'PUBLISHED' | 'NO_FIX' | 'FAST_FORWARD_BLOCKED' | 'PUBLISH_FAILED' | 'WORKSPACE_UNAVAILABLE'
   projectCommit?: string
   sourceRevisionId?: string
   published?: boolean

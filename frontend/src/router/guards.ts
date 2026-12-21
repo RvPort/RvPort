@@ -45,10 +45,6 @@ function redirectWhenPasswordChangeRequired(user: User) {
   return user.mustChangePassword ? FORCE_CHANGE_PASSWORD_PATH : null
 }
 
-export async function requireAuth() {
-  return requireUser()
-}
-
 export async function requireFullAccess() {
   return requireUser(redirectWhenPasswordChangeRequired)
 }

@@ -329,7 +329,3 @@ export function getProjectEnvironmentScriptExecutions(
 export function getProjectEnvironmentScriptExecution(executionId: string) {
   return request.get<BackendTask>(`/tasks/${executionId}`).then(toTaskScriptExecution)
 }
-
-export function getProjectEnvironmentScriptLogDownloadUrl(executionId: string, logId: string) {
-  return `/api/tasks/${executionId}/logs/${logId}/download`
-}

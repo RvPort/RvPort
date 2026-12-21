@@ -1,5 +1,4 @@
 import { render, screen, within } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
 import type { ProjectOverview, ProjectOverviewTask } from '@/types/project'
@@ -157,8 +156,7 @@ describe('project summary', () => {
     expect(screen.queryByRole('button', { name: /查看最近/ })).not.toBeInTheDocument()
   })
 
-  it('links a Git source and prioritizes an active task over a recent failure', async () => {
-    const user = userEvent.setup()
+  it('links a Git source and prioritizes an active task over a recent failure', () => {
     const running = task({
       id: 'running',
       progress: 125,
@@ -200,12 +198,9 @@ describe('project summary', () => {
     expect(screen.getByText('源端机器')).toBeInTheDocument()
     expect(screen.getByText('目标机器')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: '查看最近 2 条任务' }))
-    const list = await screen.findByRole('list', { name: '最近任务列表' })
-    expect(within(list).getAllByRole('listitem')).toHaveLength(2)
-    expect(within(list).getByText('当前')).toBeInTheDocument()
-    expect(within(list).getByRole('progressbar')).toHaveAttribute('value', '100')
-    expect(within(list).getByText('任务已结束')).toBeInTheDocument()
+    expect(screen.getByLabelText('当前执行任务')).toHaveTextContent('100%')
+    expect(screen.getByRole('button', { name: '任务历史' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /查看最近/ })).not.toBeInTheDocument()
   })
 
   it('uses archive names and completed task details without a progress bar', () => {
@@ -219,6 +214,7 @@ describe('project summary', () => {
     )
     expect(screen.getByText('snapshot.tar.gz')).toBeInTheDocument()
     expect(screen.getByLabelText('最近任务')).toHaveTextContent('已完成')
+    expect(screen.getByText('上次任务')).toBeInTheDocument()
     expect(screen.getByText('扫描完成')).toBeInTheDocument()
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
     expect(screen.queryByRole('link')).not.toBeInTheDocument()
@@ -242,15 +238,13 @@ describe('project summary', () => {
     expect(screen.getByRole('region', { name: '项目紧凑摘要' })).toHaveTextContent('超时')
   })
 
-  it('replaces previous source and task details after a project refresh', async () => {
-    const user = userEvent.setup()
+  it('replaces previous source and task details after a project refresh', () => {
     const initial = overview({
       source: source({ type: 'ARCHIVE', fileName: 'old-snapshot.tar.gz' }),
       tasks: [task({ id: 'old-task', status: 'FAILED', message: 'old error' })]
     })
     const view = render(<ProjectSummary overview={initial} />)
-    await user.click(screen.getByRole('button', { name: '查看最近 1 条任务' }))
-    expect(screen.getAllByText('old error')).toHaveLength(2)
+    expect(screen.getByText('old error')).toBeInTheDocument()
     view.rerender(<ProjectSummary overview={initial} />)
 
     view.rerender(

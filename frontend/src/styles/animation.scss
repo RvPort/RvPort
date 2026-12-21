@@ -4,7 +4,8 @@
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    // 浮层通过 inset 从屏幕外定位，非零过渡会令测量读到中间位置。
+    transition-duration: 0s !important;
     scroll-behavior: auto !important;
   }
 }

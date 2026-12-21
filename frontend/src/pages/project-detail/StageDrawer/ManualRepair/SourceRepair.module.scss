@@ -1,0 +1,12 @@
+.workbench {
+  display: grid;
+  grid-template-columns: minmax(200px, 28%) minmax(0, 1fr);
+  gap: 16px;
+}
+.workbench textarea {
+  font-family: var(--rv-code-font, monospace);
+}
+.workbench button {
+  max-width: 100%;
+  overflow: hidden;
+}

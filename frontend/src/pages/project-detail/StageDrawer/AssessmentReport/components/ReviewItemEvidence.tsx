@@ -10,6 +10,7 @@ import {
   reviewEvidenceText,
   type ReviewLocation,
   reviewLocations,
+  reviewRisks,
   reviewStateColors,
   reviewStateLabels
 } from '../reviewPresentation'
@@ -69,14 +70,6 @@ export function EvidenceText({ value }: { value: Record<string, unknown> | null 
     </>
   )
 }
-const risks: Record<string, { label: string; color: string }> = {
-  CRITICAL: { label: '严重', color: 'red' },
-  HIGH: { label: '高风险', color: 'volcano' },
-  MEDIUM: { label: '中风险', color: 'orange' },
-  LOW: { label: '低风险', color: 'blue' },
-  INFO: { label: '信息', color: 'default' },
-  COMMENT: { label: '说明', color: 'default' }
-}
 export default function ReviewItemEvidence({
   item,
   loading,
@@ -85,8 +78,8 @@ export default function ReviewItemEvidence({
   retry,
   onLocation,
   actions,
-  onAcceptEnhancement,
-  onOverturnEnhancement
+  enhancementDisabled,
+  onEnhancementDecision
 }: {
   item?: ReviewItemDetail
   loading: boolean
@@ -95,11 +88,11 @@ export default function ReviewItemEvidence({
   retry: () => void
   onLocation: (location: ReviewLocation) => void
   actions?: ReactNode
-  onAcceptEnhancement?: (itemId: string) => void
-  onOverturnEnhancement?: (itemId: string) => void
+  enhancementDisabled?: boolean
+  onEnhancementDecision?: (accept: boolean) => void
 }) {
   const title = item && reviewItemTitle(item)
-  const risk = item?.riskLevel ? risks[item.riskLevel.toUpperCase()] : undefined
+  const risk = item?.riskLevel ? reviewRisks[item.riskLevel.toUpperCase()] : undefined
   return (
     <section
       className={`${styles.evidencePane} ${browserStyles.evidencePane}`}
@@ -152,6 +145,15 @@ export default function ReviewItemEvidence({
               </p>
             )}
           </header>
+          {item.enhancement ? (
+            <EnhancementCard
+              enhancement={item.enhancement}
+              reviewState={item.reviewState}
+              currentRiskLevel={item.riskLevel}
+              disabled={enhancementDisabled}
+              onDecision={onEnhancementDecision}
+            />
+          ) : null}
           {item.exclusionReason ? (
             <section className={browserStyles.evidenceSection}>
               <h4>排除原因</h4>
@@ -162,21 +164,17 @@ export default function ReviewItemEvidence({
             <h4>原始证据</h4>
             <EvidenceText value={item.originalEvidence ?? item.originalSnapshot} />
           </section>
-          {item.aiReview ? (
+          {item.aiReview && item.enhancement ? (
+            <details className={browserStyles.evidenceDisclosure}>
+              <summary>AI 复核依据</summary>
+              <EvidenceText value={item.aiReview} />
+            </details>
+          ) : item.aiReview ? (
             <section className={`${browserStyles.evidenceSection} ${browserStyles.aiEvidence}`}>
               <h4>AI 复核依据</h4>
               <EvidenceText value={item.aiReview} />
             </section>
           ) : null}
-          {item.enhancement && item.enhancement.state !== 'OVERTURNED' && item.enhancement.verdict !== 'KEEP' ? (
-            <EnhancementCard
-              enhancement={item.enhancement}
-              currentRiskLevel={item.riskLevel}
-              onAccept={() => onAcceptEnhancement?.(item.enhancement!.itemId)}
-              onOverturn={() => onOverturnEnhancement?.(item.enhancement!.itemId)}
-            />
-          ) : null}
-          {item.enhancement && item.enhancement.state === 'PROPOSED' && item.enhancement.verdict === 'INSERT' ? null : null}
           {item.manualDetails ? (
             <section className={browserStyles.evidenceSection}>
               <h4>人工说明</h4>

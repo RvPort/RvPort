@@ -79,6 +79,22 @@ describe('login page', () => {
     await waitFor(() => expect(screen.queryByText('请输入密码')).not.toBeInTheDocument())
   })
 
+  it('keeps a pasted password intact and blocks values over 16 UTF-16 units', async () => {
+    const u = userEvent.setup()
+    render(
+      <MemoryRouter>
+        <LoginPage />
+      </MemoryRouter>
+    )
+    await u.type(screen.getByLabelText('账号'), 'admin')
+    const value = 'A23456789012345🎉'
+    await u.click(screen.getByLabelText('密码'))
+    await u.paste(value)
+    await u.click(screen.getByRole('button', { name: /登\s*录/ }))
+    await waitFor(() => expect(screen.getByText('密码不能超过 16 位')).toBeVisible())
+    expect(screen.getByLabelText('密码')).toHaveValue(value)
+    expect(login).not.toHaveBeenCalled()
+  })
   it('stores only the username after a remembered successful login', async () => {
     login.mockResolvedValue({ user })
     const userEventInstance = userEvent.setup()

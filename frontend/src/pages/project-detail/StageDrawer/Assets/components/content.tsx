@@ -246,6 +246,8 @@ function ArtifactInfo({ artifact }: { artifact: ProjectSourceArtifact }) {
   )
 }
 
+const sourceArchiveSuffixes = ['.zip', '.tar.gz', '.tgz', '.tar.xz', '.7z', '.rar', '.gz', '.gzip']
+
 export function UploadSourceFields() {
   return (
     <Form.Item
@@ -256,10 +258,10 @@ export function UploadSourceFields() {
       getValueFromEvent={(event) => event.fileList}
     >
       <Upload.Dragger
-        accept=".zip"
+        accept={sourceArchiveSuffixes.join(',')}
         beforeUpload={(file) => {
-          if (!file.name.toLowerCase().endsWith('.zip')) {
-            feedback.error('仅支持 .zip 格式的源码压缩包')
+          if (!sourceArchiveSuffixes.some((suffix) => file.name.toLowerCase().endsWith(suffix))) {
+            feedback.error(`不支持此源码包格式，请选择 ${sourceArchiveSuffixes.join('、')}`)
             return Upload.LIST_IGNORE
           }
           return false
@@ -269,7 +271,9 @@ export function UploadSourceFields() {
         <p className="ant-upload-drag-icon">
           <InboxOutlined />
         </p>
-        <span className={styles.uploadHint}>拖拽 .zip 文件到此处，或点击选择文件</span>
+        <span className={styles.uploadHint}>
+          拖拽源码包到此处，或点击选择文件（支持 ZIP、TAR.GZ、TGZ、TAR.XZ、7Z、RAR、GZ、GZIP）
+        </span>
       </Upload.Dragger>
     </Form.Item>
   )

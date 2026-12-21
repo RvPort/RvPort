@@ -6,8 +6,10 @@ import ContentState from '@/components/ContentState'
 import MonacoEditor from '@/components/MonacoEditor'
 import { sourceLanguage } from '@/utils/sourceLanguage'
 
+import CommitDirectory from '../../components/CommitDirectory'
 import SourceDirectory from '../../components/SourceDirectory'
 import SourcePathTree from '../../components/SourceDirectory/SourcePathTree'
+import { savedPublicationMessage } from '../../utils/migrationPublication'
 import { editorError, useEditorFile, useMigrationEditor } from '../useMigrationEditor'
 import MigrationViewTitle from './MigrationViewTitle'
 
@@ -26,19 +28,29 @@ export default function MigrationEditor({
   projectId,
   runId,
   initialPath,
+  initialPublication,
   onReturn,
   onTitleChange,
-  onDirtyChange
+  onDirtyChange,
+  blocked
 }: {
   projectId: string
   runId: string
+  blocked?: boolean
   initialPath?: string
+  initialPublication?: { base: string; commit?: string | null }
   onReturn: () => void
   onTitleChange?: (title: ReactNode) => void
   onDirtyChange?: (dirty: boolean) => void
 }) {
   const {
     workspace,
+    directoryCommit,
+    canSave,
+    recheck,
+    checking,
+    checked,
+    project,
     base,
     drafts,
     update,
@@ -48,13 +60,26 @@ export default function MigrationEditor({
     manualHead,
     latestCommit,
     continueFromLatest
-  } = useMigrationEditor(projectId, runId, onDirtyChange)
+  } = useMigrationEditor(projectId, runId, onDirtyChange, initialPublication)
+  const [directory, setDirectory] = useState(false)
+  const [extra, setExtra] = useState<{ commit: string; paths: string[] }>()
   const [selection, setSelection] = useState(initialPath)
   const [filter, setFilter] = useState('')
   const [onlyChanged, setOnlyChanged] = useState(false)
   const [mode, setMode] = useState<Mode>('edit')
   const [confirmLatest, setConfirmLatest] = useState(false)
-  const files = workspace.data?.files
+  const files = useMemo(
+    () =>
+      workspace.data?.files &&
+      Array.from(
+        new Set([
+          ...workspace.data.files,
+          ...(extra?.commit === directoryCommit ? (extra?.paths ?? []) : []),
+          ...drafts.keys()
+        ])
+      ),
+    [workspace.data, extra, directoryCommit, drafts]
+  )
   const selected =
     [selection, selection && `source/${selection}`].find((path) => path && files?.includes(path)) ??
     files?.[0] ??
@@ -121,20 +146,35 @@ export default function MigrationEditor({
           <Button
             type="primary"
             onClick={publish}
-            disabled={!drafts.size || Boolean(latestCommit)}
+            disabled={blocked || !canSave}
             loading={save.isPending}
           >
             保存为修复提交
           </Button>
         </div>
       </header>
-      {save.isError ? (
+      {blocked && (
+        <Alert type="warning" title="当前运行暂不可编辑，已保留草稿。恢复可编辑状态后才能保存。" />
+      )}
+      {save.isError || latestCommit ? (
         <Alert
           type={latestCommit ? 'warning' : 'error'}
           title={
             latestCommit
               ? `起始版本已更新至 ${latestCommit.slice(0, 8)}，草稿已保留。请比对最新版本。`
               : (editorError(save.error)?.message ?? '保存失败，草稿已保留。')
+          }
+          description={
+            <>
+              {checked
+                ? '已回查运行和项目源码，请核对后再保存。'
+                : project.isError || workspace.isError
+                  ? '回查失败，草稿已保留。'
+                  : '请先回查工作区，避免重复提交。'}{' '}
+              <Button size="small" loading={checking} onClick={() => void recheck()}>
+                回查工作区
+              </Button>
+            </>
           }
           action={
             latestCommit ? (
@@ -150,6 +190,7 @@ export default function MigrationEditor({
       ) : saved && !drafts.size ? (
         <Alert
           type="success"
+          description={savedPublicationMessage(saved)}
           title={`已保存人工修复提交 ${saved.commit.slice(0, 8)}`}
           action={
             <Button size="small" onClick={() => setMode('saved')}>
@@ -170,45 +211,80 @@ export default function MigrationEditor({
       ) : (
         <div className={styles.workbench}>
           <aside className={styles.sidebar} aria-label="源码文件">
-            <SourceDirectory
-              heading="源码目录"
-              hint={`${files?.length ?? 0} 个文件`}
-              compact
-              search={{
-                value: filter,
-                onChange: setFilter,
-                onSearch: setFilter
-              }}
-              actions={
-                <Button
-                  type={onlyChanged ? 'default' : 'text'}
-                  size="small"
-                  aria-pressed={onlyChanged}
-                  onClick={() => setOnlyChanged(!onlyChanged)}
-                >
-                  待保存 {drafts.size} 个文件
-                </Button>
-              }
-            >
-              {visible.length ? (
-                <SourcePathTree
-                  key={`${term}:${onlyChanged}`}
-                  paths={visible}
-                  flat={Boolean(term)}
-                  selectedPath={selected}
-                  onSelect={setSelection}
-                  renderFileIndicator={(path) =>
-                    drafts.has(path) ? (
-                      <span className={styles.unsaved} aria-label="未保存">
-                        ●
-                      </span>
-                    ) : null
-                  }
-                />
-              ) : (
-                <ContentState description="没有匹配的文件" compact />
-              )}
-            </SourceDirectory>
+            {directoryCommit && (
+              <Segmented
+                size="small"
+                value={directory ? '完整源码' : '变更文件'}
+                options={['变更文件', '完整源码']}
+                onChange={(value) => setDirectory(value === '完整源码')}
+              />
+            )}
+            {directory && directoryCommit ? (
+              <CommitDirectory
+                key={directoryCommit}
+                projectId={projectId}
+                commit={directoryCommit}
+                onSelect={(row) => {
+                  const path = 'source/' + row.path
+                  setExtra({
+                    commit: directoryCommit,
+                    paths: Array.from(
+                      new Set([...(extra?.commit === directoryCommit ? extra.paths : []), path])
+                    )
+                  })
+                  setSelection(path)
+                }}
+              />
+            ) : (
+              <SourceDirectory
+                heading="变更文件"
+                hint={`${files?.length ?? 0} 个文件`}
+                compact
+                search={{
+                  value: filter,
+                  onChange: setFilter,
+                  onSearch: setFilter
+                }}
+                actions={
+                  <Button
+                    type={onlyChanged ? 'default' : 'text'}
+                    size="small"
+                    aria-pressed={onlyChanged}
+                    onClick={() => setOnlyChanged(!onlyChanged)}
+                  >
+                    待保存 {drafts.size} 个文件
+                  </Button>
+                }
+              >
+                {visible.length ? (
+                  <SourcePathTree
+                    key={`${term}:${onlyChanged}`}
+                    paths={visible}
+                    flat={Boolean(term)}
+                    selectedPath={selected}
+                    onSelect={setSelection}
+                    renderFileIndicator={(path) =>
+                      drafts.has(path) ? (
+                        <span className={styles.unsaved} aria-label="未保存">
+                          ●
+                        </span>
+                      ) : null
+                    }
+                  />
+                ) : (
+                  <ContentState
+                    description={
+                      !files?.length
+                        ? '暂无变更文件'
+                        : onlyChanged && !drafts.size
+                          ? '暂无待保存文件'
+                          : '没有匹配的文件'
+                    }
+                    compact
+                  />
+                )}
+              </SourceDirectory>
+            )}
           </aside>
           <div className={styles.code}>
             <div className={styles.fileHeader}>
@@ -228,7 +304,7 @@ export default function MigrationEditor({
             </div>
             <div className={styles.codeBody}>
               {!selected ? (
-                <ContentState description="修复工作区中没有可编辑文件" />
+                <ContentState description="当前版本没有可编辑的变更文件" />
               ) : original.isError || (canCompare && compareRef && comparison.isError) ? (
                 <ContentState
                   kind="error"

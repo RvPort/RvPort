@@ -11,6 +11,7 @@ import ContentState from '@/components/ContentState'
 import type { ProjectEvaluationReport } from '@/types/project'
 import { formatDateTime } from '@/utils/display'
 
+import TaskLogLink from '../../../components/TaskLogLink'
 import { projectQueryKeys } from '../../../queryKeys'
 import { TaskLogPanel } from '../../components/TaskLogPanel'
 import AssessmentReviewBrowser from './AssessmentReviewBrowser'
@@ -83,6 +84,9 @@ export default function HistoricalAssessmentReport({
           </div>
         </div>
         <div className={styles.actions}>
+          {projectId && data.taskId ? (
+            <TaskLogLink projectId={projectId} taskId={data.taskId} label="生成日志" />
+          ) : null}
           <Button type="text" href={getProjectEvaluationReportDownloadUrl(data.id, 'HTML')}>
             下载 HTML
           </Button>
@@ -114,6 +118,7 @@ export default function HistoricalAssessmentReport({
         key={reportId}
         reportId={reportId}
         projectId={projectId}
+        showSuggestions={data.review?.mode !== 'STANDARD'}
         sourceRevisionId={data.sourceRevisionId}
         active={active}
         readOnly

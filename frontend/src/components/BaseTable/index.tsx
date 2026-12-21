@@ -282,15 +282,4 @@ type BaseTableComponent = <TRecord, TFilters extends object, TSortField extends 
 const BaseTable = forwardRef(BaseTableInner) as BaseTableComponent
 
 export default BaseTable
-export type {
-  BaseTableFilterField,
-  BaseTableFilters,
-  BaseTableHandle,
-  BaseTablePagination,
-  BaseTableProps,
-  BaseTableQuery,
-  BaseTableRequest,
-  BaseTableSelection,
-  BaseTableSize,
-  BaseTableToolbar
-} from './types'
+export type { BaseTableFilterField, BaseTableHandle } from './types'

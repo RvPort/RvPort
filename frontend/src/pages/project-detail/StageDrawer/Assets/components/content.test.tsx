@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ProjectSourceArtifact, UpdateProjectSourceFromGitRequest } from '@/types/project'
 
 import type { UploadValues } from '../types'
-import { AssetsOverview } from './content'
+import { AssetsOverview, UploadSourceFields } from './content'
 
 type OverviewProps = Omit<ComponentProps<typeof AssetsOverview>, 'gitForm' | 'uploadForm'>
 function LiveOverview(props: OverviewProps) {
@@ -277,5 +277,35 @@ describe('AssetsOverview', () => {
 
     expect(onSubmit).toHaveBeenCalledOnce()
     expect(await screen.findByText('request failed')).toBeVisible()
+  })
+})
+
+describe('source archive selection', () => {
+  it.each(['ZIP', 'tar.gz', 'TGZ', 'tar.xz', '7z', 'rar', 'gz', 'gzip'])(
+    'accepts backend-supported %s archives',
+    async (suffix) => {
+      const { container } = render(
+        <Form>
+          <UploadSourceFields />
+        </Form>
+      )
+      const file = new File(['archive'], 'source.' + suffix)
+      await userEvent
+        .setup({ applyAccept: false })
+        .upload(container.querySelector('input[type="file"]')!, file)
+      expect(await screen.findByText(file.name)).toBeInTheDocument()
+    }
+  )
+  it.each(['exe', 'tar', 'tar.bz2', 'zip.exe'])('rejects unsupported %s files', async (suffix) => {
+    const { container } = render(
+      <Form>
+        <UploadSourceFields />
+      </Form>
+    )
+    const file = new File(['archive'], 'source.' + suffix)
+    await userEvent
+      .setup({ applyAccept: false })
+      .upload(container.querySelector('input[type="file"]')!, file)
+    expect(screen.queryByText(file.name)).not.toBeInTheDocument()
   })
 })

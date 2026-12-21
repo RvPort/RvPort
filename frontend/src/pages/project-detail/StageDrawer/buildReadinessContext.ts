@@ -1,11 +1,6 @@
 import { useMemo } from 'react'
 
-import type {
-  ProjectBuildValidation,
-  ProjectRuntimeEnvironmentSummary,
-  ProjectSourceArtifact
-} from '@/types/project'
-import type { ProjectDependencyAnalysis } from '@/types/project/dependency-analysis'
+import type { ProjectRuntimeEnvironmentSummary, ProjectSourceArtifact } from '@/types/project'
 import type { ProjectTaskStatus } from '@/types/project/task'
 
 import { useProjectOverviewData } from '../ProjectOverviewContext'
@@ -28,27 +23,6 @@ export function getSourceDisplayName(source: ProjectSourceArtifact | null | unde
   const repositoryUrl = source.repositoryUrl?.replace(/[\\/]+$/, '')
   const repositoryName = repositoryUrl?.split(/[/:]/).filter(Boolean).at(-1)
   return repositoryName?.replace(/\.git$/i, '') || null
-}
-
-export function isCurrentBuildReadinessRecord(
-  record:
-    | Pick<
-        ProjectBuildValidation,
-        'sourceRevisionId' | 'currentRuntimeEnvironment' | 'environmentConfigVersion'
-      >
-    | Pick<
-        ProjectDependencyAnalysis,
-        'sourceRevisionId' | 'currentRuntimeEnvironment' | 'environmentConfigVersion'
-      >,
-  sourceRevisionId: string | null | undefined,
-  runtimeEnvironmentVersion: number | undefined
-) {
-  return (
-    Boolean(sourceRevisionId) &&
-    record.sourceRevisionId === sourceRevisionId &&
-    record.currentRuntimeEnvironment &&
-    record.environmentConfigVersion === runtimeEnvironmentVersion
-  )
 }
 
 export interface BuildReadinessContext {

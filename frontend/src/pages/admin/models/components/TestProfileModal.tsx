@@ -141,7 +141,7 @@ export default function TestProfileModal({
                   value={runtime.id}
                 >
                   <span className={styles.agentName}>{runtime.name}</span>
-                  <Tag bordered={false}>{runtime.agentType}</Tag>
+                  <Tag variant="filled">{runtime.agentType}</Tag>
                 </Checkbox>
               ))}
             </Checkbox.Group>

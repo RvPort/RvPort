@@ -64,7 +64,6 @@ vi.mock('@/api/project/build-validation', () => ({
 vi.mock('@/api/project/workflow', () => ({ getProjectStageReadiness }))
 
 vi.mock('../buildReadinessContext', () => ({
-  isCurrentBuildReadinessRecord: vi.fn(() => true),
   isTerminalBuildReadinessStatus: vi.fn(() => true),
   useBuildReadinessContext: () => ({
     context: activeBuildContext,

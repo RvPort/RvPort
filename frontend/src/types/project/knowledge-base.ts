@@ -235,5 +235,3 @@ export interface ProjectKnowledgeBaseCodeContext {
     highlighted: boolean
   }>
 }
-
-export type CreateProjectKnowledgeBaseScanRequest = ProjectKnowledgeBaseScanConfig

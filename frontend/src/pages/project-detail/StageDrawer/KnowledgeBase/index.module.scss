@@ -1,20 +1,13 @@
 @use '../../../../styles/mixins' as type;
 @use '../components/FindingDetail/detail';
-@use '../components/viewport';
 
 .drawerTitle {
-  .backButton {
-    flex: 0 0 auto;
-    color: var(--ant-color-text);
-  }
-
   .drawerTitleText {
     @include type.panel-title;
   }
 }
 
-.content,
-.detailView {
+.content {
   display: flex;
   flex-direction: column;
   gap: 24px;
@@ -292,62 +285,6 @@
   }
 }
 
-.severityPanel {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 10px;
-}
-
-.severityHeading {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-
-  > span {
-    color: var(--ant-color-text-secondary);
-    font-size: 13px;
-  }
-
-  > strong {
-    color: var(--ant-color-text);
-    font-size: var(--ant-font-size-heading-3, 20px);
-    font-weight: 600;
-  }
-}
-
-.severityList {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-
-  > span {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    color: var(--ant-color-text-secondary);
-    font-size: 13px;
-    white-space: nowrap;
-  }
-
-  i {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-  }
-
-  strong {
-    color: var(--ant-color-text);
-    font-weight: 600;
-  }
-}
-
-.noSeverityData {
-  color: var(--ant-color-text-tertiary);
-  font-size: 13px;
-}
-
 .resultsSection {
   display: flex;
   flex-direction: column;
@@ -361,11 +298,6 @@
 
 .resultsSection {
   flex: 0 0 auto;
-}
-
-.detailPanel {
-  border: 1px solid var(--ant-color-border-secondary);
-  border-radius: calc(var(--ant-border-radius, 4px) * 2);
 }
 
 .tableLink {
@@ -418,207 +350,6 @@
   color: var(--ant-color-text-secondary);
   font-size: var(--ant-font-size-sm, 12px);
   font-weight: normal;
-}
-
-.findingHeader {
-  --finding-accent: var(--ant-color-primary);
-  --finding-background: var(--ant-color-primary-bg);
-  --finding-border: var(--ant-color-primary-border);
-
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 12px 16px;
-  background: linear-gradient(135deg, var(--finding-background), var(--ant-color-bg-container));
-  border: 1px solid var(--finding-border);
-  border-radius: calc(var(--ant-border-radius, 4px) * 2);
-
-  &[data-severity='critical'] {
-    --finding-accent: #a8071a;
-    --finding-background: var(--ant-color-error-bg);
-    --finding-border: var(--ant-color-error-border);
-  }
-
-  &[data-severity='high'] {
-    --finding-accent: var(--ant-color-error);
-    --finding-background: var(--ant-color-error-bg);
-    --finding-border: var(--ant-color-error-border);
-  }
-
-  &[data-severity='medium'] {
-    --finding-accent: var(--ant-color-warning);
-    --finding-background: var(--ant-color-warning-bg);
-    --finding-border: var(--ant-color-warning-border);
-  }
-
-  &[data-severity='low'] {
-    --finding-accent: var(--ant-color-success);
-    --finding-background: var(--ant-color-success-bg);
-    --finding-border: var(--ant-color-success-border);
-  }
-
-  > :first-child {
-    margin-top: 2px;
-    color: var(--finding-accent);
-    font-size: var(--ant-font-size-heading-3, 20px);
-  }
-
-  > div {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    min-width: 0;
-    gap: 6px;
-
-    > span {
-      color: var(--ant-color-text-secondary);
-      font-family: var(--ant-font-family-code);
-      font-size: var(--ant-font-size-sm, 12px);
-      overflow-wrap: anywhere;
-    }
-  }
-
-  > :last-child:not(:first-child) {
-    flex: 0 0 auto;
-  }
-}
-
-.findingTitleLine {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-
-  strong {
-    font-size: var(--ant-font-size-heading-5, 16px);
-    line-height: 24px;
-  }
-}
-
-.findingLayout {
-  display: grid;
-  grid-template-columns: minmax(0, 1.45fr) minmax(320px, 0.8fr);
-  align-items: stretch;
-  gap: 16px;
-}
-
-.codePanel,
-.findingMeta {
-  padding: 16px;
-  border: 1px solid var(--ant-color-border-secondary);
-  border-radius: calc(var(--ant-border-radius, 4px) * 2);
-}
-
-.codePanel {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-height: 0;
-}
-
-.codeEditor {
-  height: 560px;
-  min-height: 0;
-}
-
-.detailSectionHeading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-
-  > div {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-
-    > :first-child {
-      color: var(--ant-color-primary);
-    }
-  }
-
-  h3 {
-    @include type.section-title;
-    margin: 0;
-  }
-
-  > span {
-    color: var(--ant-color-text-secondary);
-    font-size: var(--ant-font-size-sm, 12px);
-    white-space: nowrap;
-  }
-}
-
-.findingMeta {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-
-  section {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-
-    + section {
-      padding-top: 16px;
-      border-top: 1px solid var(--ant-color-border-secondary);
-    }
-
-    h3,
-    p {
-      margin: 0;
-    }
-
-    h3 {
-      font-size: var(--ant-font-size, 14px);
-    }
-
-    p {
-      color: var(--ant-color-text-secondary);
-      font-size: 13px;
-      line-height: 21px;
-      overflow-wrap: anywhere;
-    }
-  }
-}
-
-.findingMetaList {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px 16px;
-
-  > div {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    gap: 2px;
-
-    span {
-      color: var(--ant-color-text-secondary);
-      font-size: var(--ant-font-size-sm, 12px);
-    }
-
-    strong {
-      font-size: 13px;
-      font-weight: 500;
-      overflow-wrap: anywhere;
-    }
-  }
-}
-
-.findingMetaFullWidth {
-  grid-column: 1 / -1;
-}
-
-.monospace {
-  font-family: var(--ant-font-family-code);
-}
-
-.suggestionPanel {
-  padding: 12px;
-  background: var(--ant-color-success-bg);
-  border: 1px solid var(--ant-color-success-border);
-  border-radius: calc(var(--ant-border-radius, 4px) * 2);
 }
 
 .scanInfo {
@@ -837,20 +568,6 @@
     strong {
       font-size: var(--ant-font-size-heading-5, 16px);
     }
-  }
-}
-
-.evidencePanel {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 16px;
-  border: 1px solid var(--ant-color-border-secondary);
-  border-radius: calc(var(--ant-border-radius, 4px) * 2);
-
-  h3 {
-    @include type.section-title;
-    margin: 0;
   }
 }
 

@@ -20,7 +20,7 @@ export function formatEvidenceValue(value: unknown) {
   return JSON.stringify(value, null, 2) ?? '--'
 }
 
-export function getFindingV2(finding: ProjectKnowledgeBaseFinding) {
+function getFindingV2(finding: ProjectKnowledgeBaseFinding) {
   const detail = finding as ProjectKnowledgeBaseFindingDetail
   const evidenceFinding = asRecord(asRecord(detail.evidence).finding)
   const fact = Object.keys(finding.fact ?? {}).length
@@ -48,14 +48,6 @@ export function findingTitle(finding: ProjectKnowledgeBaseFinding) {
   return localizeFindingTitle(
     getFindingV2(finding).conclusion.title ?? finding.title ?? finding.ruleId
   )
-}
-
-export function findingLocation(finding: ProjectKnowledgeBaseFinding) {
-  const location = getFindingV2(finding).fact.primaryLocation
-  const file = location?.file ?? finding.filePath
-  const start = location?.span?.start?.line ?? finding.lineStart
-  const end = location?.span?.end?.line ?? finding.lineEnd
-  return { end, file, start }
 }
 
 function asArray<T>(value: unknown): T[] {

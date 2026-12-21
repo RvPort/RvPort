@@ -19,8 +19,6 @@ export type ProjectStage =
 
 export type ProjectStageTone = 'primary' | 'warning'
 
-export type ProjectRiskLevel = 'LOW' | 'MEDIUM' | 'HIGH'
-
 export type ProjectPipelineStageStatus = 'DONE' | 'RUNNING' | 'BLOCKED' | 'PENDING'
 export type ProjectStageDetailStatus = 'done' | 'running' | 'blocked' | 'pending'
 
@@ -31,9 +29,6 @@ export type ProjectEnvironmentScriptType = 'COLLECTION' | 'PRECHECK' | 'CUSTOM'
 export type ProjectEnvironmentScriptStatus = 'RUNNING' | 'SUCCEEDED' | 'FAILED'
 
 export type ProjectBuildStatus =
-  'NOT_STARTED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED' | 'TIMEOUT'
-
-export type ProjectTestStatus =
   'NOT_STARTED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED' | 'TIMEOUT'
 
 export type ProjectStagePrerequisiteStatus =
@@ -329,30 +324,6 @@ export interface UpdateProjectSourceFromGitRequest {
   accessToken?: string
 }
 
-export interface ProjectStageDetailInfoItem {
-  label: string
-  value: string | number
-  status?: ProjectStageDetailStatus
-}
-
-export interface ProjectCreateStageBasicInfo {
-  name: string
-  description: string
-  sourceArch: string
-  targetArch: string
-  sourceType: string
-  languages: string[]
-}
-
-export interface ProjectCreateStageData {
-  basicInfo: ProjectCreateStageBasicInfo
-  statusInfo: ProjectStageDetailInfoItem[]
-}
-
-export interface UpdateProjectCreateStageRequest {
-  description: string
-}
-
 export interface ProjectEnvironment {
   id: string
   name: string
@@ -472,31 +443,6 @@ export interface ProjectEnvironmentScriptExecution {
   status: ProjectEnvironmentScriptStatus
   stdout: string
   stderr: string
-}
-
-export type ProjectTaskLogType = 'STDOUT' | 'STDERR' | 'COMBINED' | 'TOOL'
-
-export interface ProjectTaskLog {
-  id: string
-  taskId: string
-  logType: ProjectTaskLogType
-  sizeBytes: number | null
-  sha256: string | null
-  excerpt: string | null
-  createdAt: string
-}
-
-export interface ProjectSourceDeployment {
-  id: string
-  projectId: string
-  taskId: string
-  sourceRevisionId: string
-  environmentId: string
-  remotePath: string
-  status: ProjectTaskStatus
-  startedAt: string | null
-  finishedAt: string | null
-  createdAt: string
 }
 
 export type ProjectBuildBitcodeStatus =
@@ -827,13 +773,6 @@ export interface ProjectArchiveListParams {
   createdTo?: string
   sortBy?: string
   sortDirection?: 'asc' | 'desc'
-}
-
-export interface ProjectStageDetail<TData = unknown> {
-  projectId: string
-  stageId: string
-  data?: TData
-  updatedAt: string
 }
 
 export interface ProjectOverview {

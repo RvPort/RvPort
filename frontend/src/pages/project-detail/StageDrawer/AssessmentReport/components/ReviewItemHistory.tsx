@@ -15,7 +15,10 @@ const actions: Record<string, string> = {
   INCLUDE: '设为待修复',
   EXCLUDE: '排除',
   RESTORE: '恢复',
-  ADD: '人工补充'
+  ADD: '人工补充',
+  ACCEPT_ENHANCEMENT: '采纳 AI 建议',
+  OVERTURN_ENHANCEMENT: '不采纳 AI 建议',
+  CONFIRM_INSERT: '确认新增问题'
 }
 const stateLabel = (value: unknown) =>
   value && typeof value === 'object'

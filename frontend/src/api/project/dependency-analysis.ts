@@ -44,10 +44,6 @@ export function getProjectDependencyAnalysisLatest(projectId: string) {
   )
 }
 
-export function getProjectDependencyAnalysis(analysisId: string) {
-  return request.get<ProjectDependencyAnalysis>(`/dependency-analyses/${analysisId}`)
-}
-
 export function getProjectDependencyAnalysisResults(
   analysisId: string,
   params: ProjectDependencyAnalysisResultListParams

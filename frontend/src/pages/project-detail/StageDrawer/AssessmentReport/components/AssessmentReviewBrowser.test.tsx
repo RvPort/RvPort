@@ -22,6 +22,7 @@ const api = vi.hoisted(() => ({
   getAssessmentReviewItems: vi.fn(),
   getAssessmentReviewItem: vi.fn(),
   getAssessmentSourceFiles: vi.fn(),
+  searchReportSource: vi.fn(),
   getAssessmentSourceContext: vi.fn()
 }))
 vi.mock('@/api/project/assessment-review', () => api)
@@ -134,6 +135,59 @@ beforeEach(() => {
   })
   api.getAssessmentSourceContext.mockResolvedValue(createSourceContext())
 })
+describe('AI suggestion decisions', () => {
+  const suggestion = {
+    itemId: 'item-1',
+    state: 'PROPOSED',
+    verdict: 'REMOVE',
+    reason: '条件分支已保护',
+    reasonEn: '条件分支已保护',
+    confidence: 0.8,
+    sourceRefs: [] as string[],
+    adjustment: null
+  } as const
+  it.each([
+    ['REMOVE', '采纳并排除', 'ACCEPT_ENHANCEMENT'],
+    ['KEEP', '采纳保留建议', 'ACCEPT_ENHANCEMENT'],
+    ['ADJUST', '不采纳', 'OVERTURN_ENHANCEMENT'],
+    ['INSERT', '确认新增', 'CONFIRM_INSERT']
+  ] as const)('submits a versioned %s decision once', async (verdict, label, action) => {
+    const item = createReviewItem({ enhancement: { ...suggestion, verdict } })
+    api.getAssessmentReviewItems.mockResolvedValue(createReviewPage({ items: [item] }))
+    api.getAssessmentReviewItem.mockResolvedValue(item)
+    api.patchAssessmentReviewItems.mockResolvedValue({ ...createReviewPage(), changedItems: [] })
+    render()
+    await userEvent.click(await screen.findByRole('button', { name: label }))
+    await waitFor(() =>
+      expect(api.patchAssessmentReviewItems).toHaveBeenCalledWith(
+        'report-1',
+        { expectedVersion: 3, items: [{ id: item.id, action }] },
+        expect.any(String)
+      )
+    )
+    expect(api.patchAssessmentReviewItems).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(api.getAssessmentReviewItem.mock.calls.length).toBeGreaterThan(1))
+  })
+  it.each(['history', 'context', 'mismatch', 'version'])(
+    'protects suggestion actions for %s',
+    async (scenario) => {
+      api.getAssessmentReviewItem.mockResolvedValue(
+        createReviewItem({
+          enhancement: { ...suggestion, itemId: scenario === 'mismatch' ? 'wrong' : 'item-1' },
+          draftVersion: scenario === 'version' ? 4 : 3,
+          contextValid: scenario !== 'context'
+        })
+      )
+      renderWithQueryClient(<DrawerFooterHost readOnly={scenario === 'history'} />)
+      expect(await screen.findByText(suggestion.reason)).toBeVisible()
+      if (scenario === 'version')
+        expect(screen.getByRole('button', { name: '采纳并排除' })).toBeDisabled()
+      else expect(screen.queryByRole('button', { name: '采纳并排除' })).not.toBeInTheDocument()
+      expect(api.patchAssessmentReviewItems).not.toHaveBeenCalled()
+    }
+  )
+})
+
 describe('real report review workbench', () => {
   it('switches the compact workbench panes and opens a selected file in the source pane', async () => {
     const user = userEvent.setup()
@@ -199,6 +253,23 @@ describe('real report review workbench', () => {
     )
   })
 
+  it('retains selection on sorting but clears hidden issues when searching', async () => {
+    const user = userEvent.setup()
+    render()
+    const first = await screen.findByRole('checkbox', { name: '选择问题：真实扫描问题' })
+    await waitFor(() => expect(first).toBeEnabled())
+    await user.click(first)
+    expect(screen.getByTitle('跨页保留，最多 500 项')).toHaveTextContent('本页 1 · 其他页 0')
+    await user.click(screen.getByRole('button', { name: '排序方向：升序' }))
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '批量设为待修复' })).toBeEnabled()
+    )
+    await user.type(screen.getByLabelText('搜索报告问题'), '不同的问题{Enter}')
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '批量设为待修复' })).toBeDisabled()
+    )
+    expect(api.patchAssessmentReviewItems).not.toHaveBeenCalled()
+  })
   it('keeps sorting in the list heading and requests both sort directions', async () => {
     const user = userEvent.setup()
     render()
@@ -739,9 +810,15 @@ describe('real report review workbench', () => {
     await user.click(screen.getByRole('button', { name: '加载下方' }))
     expect(await screen.findByText('已加载第 1–1000 行')).toBeVisible()
     expect(screen.getByTestId('fixed-source')).toHaveTextContent('line 500 line 501')
+    api.searchReportSource.mockResolvedValue({
+      ...createSourceContext(),
+      available: true,
+      matches: [{ lineNumber: 1150, startColumn: 1, preview: 'unique marker' }],
+      truncated: false
+    })
     await user.type(screen.getByLabelText('查找文件内容'), 'unique marker')
     await user.click(screen.getByRole('button', { name: '搜索源码' }))
-    await user.click(await screen.findByRole('button', { name: '第 1150 行' }))
+    await user.click(await screen.findByRole('button', { name: '第 1150 行 · 第 1 列' }))
     await waitFor(() =>
       expect(screen.getByTestId('fixed-source')).toHaveAttribute('data-first-line', '501')
     )

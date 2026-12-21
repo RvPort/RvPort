@@ -59,14 +59,37 @@ describe('Drawer column layouts', () => {
     )
   })
 
-  it('lets the embedded overview grow with its timeline and scroll with the drawer', () => {
-    const { css } = compile('src/pages/project-detail/MigrationRun/index.module.scss')
-    expect(css).toMatch(/\[data-inline-review\] \.workspace:not\(\[data-review\]\)\s*\{[^}]*flex: none;/)
-    expect(css).toMatch(/\[data-inline-review\] \.workspace:not\(\[data-review\]\) \.activity\s*\{[^}]*overflow: visible;/)
+  it('bounds both workflow columns and scrolls result bodies separately from the controls', () => {
+    const flow = compile('src/pages/project-detail/components/MigrationFlowSteps.module.scss').css
+    const run = compile('src/pages/project-detail/MigrationRun/index.module.scss').css
+    const results = compile(
+      'src/pages/project-detail/MigrationRun/components/Results.module.scss'
+    ).css
+    expect(flow).toMatch(
+      /\.layout\s*\{[^}]*height: 100%;[^}]*grid-template-rows: minmax\(0, 1fr\);/
+    )
+    expect(flow).toMatch(/\.information\s*\{[^}]*overflow: auto;/)
+    expect(flow).toContain('grid-template-rows: auto minmax(0, 1fr) auto;')
+    expect(run).toMatch(/\.workspace:not\(\[data-review\]\)\s*\{[^}]*flex-direction: column;/)
+    expect(run).toMatch(/\.activity\s*\{[^}]*overflow: auto;/)
+    expect(results).toMatch(/\.scrollBody\s*\{[^}]*min-height: 0;[^}]*overflow: auto;/)
+    expect(results).toMatch(/\.tabs\s*\{[^}]*flex: none;/)
+  })
+
+  it('indents verification details below their shared group headers', () => {
+    const { css } = compile(
+      'src/pages/project-detail/MigrationRun/components/StageConclusions.module.scss'
+    )
+    expect(css).toMatch(/\.groupToggle\s*\{[^}]*font-size: var\(--ant-font-size, 14px\);/)
+    expect(css).toMatch(/\.groupToggle\s*\{[^}]*font-weight: 400;/)
+    expect(css).toMatch(/\.groupBody\s*\{[^}]*margin-inline-start: 24px;/)
+    expect(css).toContain('.groupToggle[aria-expanded=true]')
   })
 
   it('truncates action summaries to the available width on one line', () => {
-    const { css } = compile('src/pages/project-detail/MigrationRun/components/MigrationTurns.module.scss')
+    const { css } = compile(
+      'src/pages/project-detail/MigrationRun/components/MigrationTurns.module.scss'
+    )
     const rule = css.match(/\.summary\s*\{([^}]+)\}/)?.[1]
     expect(rule).toContain('white-space: nowrap;')
     expect(rule).toContain('overflow: hidden;')
@@ -76,13 +99,9 @@ describe('Drawer column layouts', () => {
   it('keeps the tree beside the review until the workspace needs a single column', () => {
     const { css } = compile('src/pages/project-detail/MigrationRun/index.module.scss')
 
-    expect(css).toMatch(
-      /\[data-inline-review\] \.workspace\[data-review\]\s*\{[^}]*height: calc\(100dvh - 88px\);/
-    )
-    expect(css).toContain(
-      'grid-template-columns: minmax(168px, 22fr) minmax(0, 59.5fr) minmax(184px, 18.5fr);'
-    )
-    expect(css).toContain('grid-template-columns: minmax(0, 1fr) clamp(180px, 22%, 250px);')
+    expect(css).not.toContain('height: calc(100dvh - 96px)')
+    expect(css).toContain('grid-template-columns: minmax(0, 1fr) clamp(184px, 20%, 260px);')
+    expect(css).toContain('grid-template-columns: minmax(0, 1fr) clamp(220px, 26%, 320px);')
     expect(css).toMatch(
       /\[data-layout=["']?single["']?\]\s*\{\s*grid-template-columns: minmax\(0, 1fr\);/
     )

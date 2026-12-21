@@ -1,6 +1,7 @@
 import type { ProjectTestComparison } from '@/types/project'
 import { formatDateTimeRange } from '@/utils/display'
 
+import { TestFindings } from '../../../components/ComparisonResults'
 import RunRecordSummary from '../../components/RunRecordSummary'
 import { TaskLogPanel } from '../../components/TaskLogPanel'
 import { renderComparisonStatusTag, renderTestRiskTag } from '../presentation'
@@ -28,6 +29,7 @@ export default function ComparisonRecordDetail({
           { label: '测试批次', value: comparison.testBatchId }
         ]}
       />
+      <TestFindings id={comparison.id} refresh={onTaskCompleted} />
       <TaskLogPanel
         ariaLabel="测试结果对比日志"
         className={styles.logSection}

@@ -114,6 +114,10 @@ describe('real report history navigation', () => {
     await user.click(await screen.findByRole('button', { name: '查看' }))
     expect(await screen.findByText('报告条目 report-old · 只读')).toBeInTheDocument()
     expect(api.getProjectEvaluationReport).toHaveBeenCalledWith('report-old')
+    expect(screen.getByRole('link', { name: '生成日志' })).toHaveAttribute(
+      'href',
+      '/projects/project-1/tasks/task-current/logs'
+    )
     expect(screen.queryByText('当前报告底栏')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '重新生成报告' })).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: '下载 JSON' })).toHaveAttribute(

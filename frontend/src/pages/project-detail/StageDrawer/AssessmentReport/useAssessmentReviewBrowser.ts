@@ -99,14 +99,18 @@ export function useAssessmentReviewBrowser(reportId: string, active = true) {
     if (!selection && itemId) setSelection({ kind: 'item', id: itemId, location: file })
   }
   const filter = (change: Partial<ReviewListParams>) => {
+    if (Object.keys(change).some((key) => key !== 'sortBy' && key !== 'sortOrder'))
+      setCheckedIds([])
     setParams((old) => ({
       ...old,
       ...change,
       page: 1,
       draftVersion: migrationState ? undefined : items.data?.draftVersion
     }))
-    if (migrationState) setSelection(undefined)
-    else preserveSelection()
+    if (migrationState || params.enhancement || 'enhancement' in change) {
+      setSelection(undefined)
+      setJump(undefined)
+    } else preserveSelection()
   }
   const paginate = (page: number, pageSize: number) => {
     setParams((old) => ({
@@ -115,7 +119,7 @@ export function useAssessmentReviewBrowser(reportId: string, active = true) {
       pageSize,
       draftVersion: migrationState ? undefined : items.data?.draftVersion
     }))
-    if (migrationState) {
+    if (migrationState || params.enhancement) {
       setSelection(undefined)
       setJump(undefined)
     } else preserveSelection()
@@ -151,6 +155,15 @@ export function useAssessmentReviewBrowser(reportId: string, active = true) {
         queryFn: () => getAssessmentReviewItems(reportId, corrected)
       })
     }
+    if (
+      params.enhancement &&
+      result &&
+      'changedItems' in result &&
+      result.changedItems.some((item) => item.id === itemId)
+    ) {
+      setSelection(undefined)
+      setJump(undefined)
+    }
     if (result && 'item' in result) {
       setSelection({ kind: 'item', id: result.item.id, location: reviewLocations(result.item)[0] })
       setJump(undefined)
@@ -173,6 +186,7 @@ export function useAssessmentReviewBrowser(reportId: string, active = true) {
   }
   const selectItem = (id: string) => navigate({ kind: 'item', id })
   const filterMigrationState = (state?: MigrationReviewState) => {
+    setCheckedIds([])
     setMigrationState(state)
     setParams((old) => ({ ...old, page: 1, draftVersion: undefined }))
     setSelection(undefined)

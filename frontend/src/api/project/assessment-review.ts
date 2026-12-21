@@ -166,3 +166,24 @@ export function getAssessmentConfirmationDownloadUrl(
 ) {
   return `/api${report(reportId)}/download?format=${format}&confirmationId=${encodeURIComponent(confirmationId)}`
 }
+
+export function searchReportSource(
+  reportId: string,
+  fileKey: string,
+  keyword: string,
+  caseSensitive: boolean,
+  signal: AbortSignal
+) {
+  return request.get<{
+    available: boolean
+    fileKey: string
+    sourceRevisionId: string
+    contentHash: string | null
+    matches: { lineNumber: number; startColumn: number; preview: string }[]
+    truncated: boolean
+  }>(report(reportId) + '/source-files/' + encodeURIComponent(fileKey) + '/search', {
+    params: { keyword, caseSensitive, limit: 100 },
+    signal,
+    suppressErrorToast: true
+  })
+}

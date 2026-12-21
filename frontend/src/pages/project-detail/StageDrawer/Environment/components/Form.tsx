@@ -8,6 +8,7 @@ import type { ProjectEnvironment } from '@/types/project'
 import {
   environmentArchitectureOptions,
   environmentAuthTypeOptions,
+  environmentRoleArchitecture,
   environmentRoleOptions
 } from '../constants'
 import type { EnvironmentFormValues } from '../model'
@@ -40,6 +41,11 @@ export default function FormView({
   const credentialMode = Form.useWatch('credentialMode', form)
   const retainCredential = credentialMode === 'retain'
   const role = Form.useWatch('role', form)
+  const architecture = Form.useWatch('architecture', form)
+  const expectedArchitecture =
+    environmentRoleArchitecture[role as keyof typeof environmentRoleArchitecture]
+  const architectureMismatch =
+    architecture && expectedArchitecture && architecture !== expectedArchitecture
   const isCreate = mode === 'create'
   const [privateKeyFileName, setPrivateKeyFileName] = useState<string>()
   const readerRef = useRef<FileReader | null>(null)
@@ -94,6 +100,9 @@ export default function FormView({
             <Select
               options={environmentRoleOptions}
               onChange={(nextRole) => {
+                const architecture =
+                  environmentRoleArchitecture[nextRole as keyof typeof environmentRoleArchitecture]
+                if (architecture) form.setFieldValue('architecture', architecture)
                 if (nextRole === 'JUMP_HOST') form.setFieldValue('jumpHostEnvironmentId', undefined)
               }}
             />
@@ -101,7 +110,25 @@ export default function FormView({
           <Form.Item
             label="架构"
             name="architecture"
-            rules={[{ required: true, message: '请选择架构' }]}
+            dependencies={['role']}
+            validateStatus={architectureMismatch ? 'error' : undefined}
+            help={
+              architectureMismatch ? `当前环境角色要求架构为 ${expectedArchitecture}` : undefined
+            }
+            rules={[
+              { required: true, message: '请选择架构' },
+              ({ getFieldValue }) => ({
+                validator: (_, value) => {
+                  const selectedRole = getFieldValue(
+                    'role'
+                  ) as keyof typeof environmentRoleArchitecture
+                  const expected = environmentRoleArchitecture[selectedRole]
+                  return !value || !expected || value === expected
+                    ? Promise.resolve()
+                    : Promise.reject(new Error(`当前环境角色要求架构为 ${expected}`))
+                }
+              })
+            ]}
           >
             <Select options={environmentArchitectureOptions} />
           </Form.Item>

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  getProjectRecommendedActionText,
+  getProjectTaskMessage,
+  getProjectTaskProgress,
   getProjectTaskTypeText,
   projectArchitectureConfig,
   projectStageConfig,
@@ -36,9 +37,19 @@ describe('projectStageConfig', () => {
 })
 
 describe('project task display mappings', () => {
-  it('maps known task states, types, and next actions', () => {
+  it('clamps progress and only translates recognized task errors', () => {
+    expect(getProjectTaskProgress(-1)).toBe(0)
+    expect(getProjectTaskProgress(0)).toBe(0)
+    expect(getProjectTaskProgress(125)).toBe(100)
+    expect(getProjectTaskMessage('REPORT_GENERATION_FAILED')).toBe('评估报告生成失败，请查看日志。')
+    expect(getProjectTaskMessage('unknown')).toBe('unknown')
+    expect(getProjectTaskMessage(null)).toBeNull()
+  })
+
+  it('maps known task states and types', () => {
     expect(projectTaskStatusText.RUNNING).toBe('执行中')
+    expect(getProjectTaskTypeText('AI_MIGRATION_VERIFY')).toBe('AI 构建验证')
+    expect(getProjectTaskTypeText('AI_MIGRATION_OPTIMIZE')).toBe('AI 性能优化')
     expect(getProjectTaskTypeText('SOURCE_GIT_SYNC')).toBe('Git 同步')
-    expect(getProjectRecommendedActionText('CONFIGURE_ENVIRONMENT')).toBe('配置迁移环境')
   })
 })

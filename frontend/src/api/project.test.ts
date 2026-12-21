@@ -58,7 +58,6 @@ import {
   getProjectKnowledgeBaseScans
 } from './project/knowledge-base'
 import {
-  getProjectOptimizationCycle,
   getProjectOptimizationCycleLatest,
   getProjectOptimizationCycles
 } from './project/optimization-cycle'
@@ -72,7 +71,7 @@ import {
   updateProject
 } from './project/projects'
 import { updateProjectRuntimeEnvironments } from './project/runtime-environments'
-import { getProjectStageReadiness, getProjectWorkflowStatus } from './project/workflow'
+import { getProjectStageReadiness } from './project/workflow'
 
 describe('project API contract', () => {
   beforeEach(() => {
@@ -114,15 +113,13 @@ describe('project API contract', () => {
     request.patch.mockResolvedValue({})
   })
 
-  it('uses the project overview and workflow endpoints', () => {
+  it('uses the project overview endpoint', () => {
     getProjectOverview('project-1')
-    getProjectWorkflowStatus('project-1')
 
     expect(request.get).toHaveBeenNthCalledWith(1, '/projects/project-1/overview')
-    expect(request.get).toHaveBeenNthCalledWith(2, '/projects/project-1/workflow/status')
   })
 
-  it('uses the optimization cycle latest, history, and detail endpoints', () => {
+  it('uses the optimization cycle latest and history endpoints', () => {
     getProjectOptimizationCycleLatest('project-1')
     getProjectOptimizationCycles('project-1', {
       page: 2,
@@ -131,7 +128,6 @@ describe('project API contract', () => {
       sortDirection: 'desc',
       status: 'ACTIVE'
     })
-    getProjectOptimizationCycle('project-1', 'cycle-1')
 
     expect(request.get).toHaveBeenNthCalledWith(1, '/projects/project-1/optimization-cycles/latest')
     expect(request.get).toHaveBeenNthCalledWith(2, '/projects/project-1/optimization/cycles', {
@@ -143,10 +139,6 @@ describe('project API contract', () => {
         status: 'ACTIVE'
       }
     })
-    expect(request.get).toHaveBeenNthCalledWith(
-      3,
-      '/projects/project-1/optimization/cycles/cycle-1'
-    )
   })
 
   it('uses the project archive latest, create, history, detail, and download endpoints', () => {

@@ -180,7 +180,7 @@ export function SourceEvidence({
         <Alert
           className={styles.findingInlineNotice}
           description="当前展示扫描器保存的局部片段。"
-          message="代码上下文读取失败，其余判断依据仍可继续查看。"
+          title="代码上下文读取失败，其余判断依据仍可继续查看。"
           showIcon
           type="warning"
         />
@@ -188,7 +188,7 @@ export function SourceEvidence({
       {location?.context?.budget?.truncated ? (
         <Alert
           className={styles.findingInlineNotice}
-          message="代码上下文已按扫描预算截断"
+          title="代码上下文已按扫描预算截断"
           showIcon
           type="warning"
         />

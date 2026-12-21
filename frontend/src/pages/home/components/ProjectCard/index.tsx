@@ -6,6 +6,7 @@ import EllipsisText from '@/components/EllipsisText'
 import ProjectArchitectureFlow from '@/components/ProjectArchitectureFlow'
 import { projectStageConfig } from '@/config/project-status'
 import type { ProjectBuildStatus, ProjectListItem } from '@/types/project'
+import { PROJECT_PANEL_IDS } from '@/types/project'
 import type { ProjectTaskStatus } from '@/types/project/task'
 import { formatDateTime, formatDisplayValue } from '@/utils/display'
 
@@ -34,6 +35,18 @@ function getResultLabel(
 }
 
 export default function ProjectCard({ project }: ProjectCardProps) {
+  const blocked =
+    project.status === 'ACTIVE' &&
+    project.summaryAvailable &&
+    project.attention?.level === 'BLOCKING'
+  const action = blocked ? project.primaryAction : null
+  const next =
+    action &&
+    !action.disabledReason &&
+    action.targetPanelId &&
+    PROJECT_PANEL_IDS.includes(action.targetPanelId)
+      ? action.targetPanelId
+      : undefined
   const stage = projectStageConfig[project.stage]
   const stageToneClass = stage.tone === 'primary' ? styles.primaryStage : styles.warningStage
 
@@ -41,7 +54,7 @@ export default function ProjectCard({ project }: ProjectCardProps) {
     <Link
       className={clsx(styles.cardBase, styles.card)}
       aria-label={`${project.name} 项目`}
-      to={`/projects/${project.id}/workflow`}
+      to={`/projects/${project.id}/workflow` + (next ? '/' + next : '')}
     >
       <div className={styles.header}>
         <div className={styles.identity}>
@@ -68,23 +81,30 @@ export default function ProjectCard({ project }: ProjectCardProps) {
         <span>• {stage.label}</span>
       </div>
 
-      <dl className={styles.statusGrid}>
-        <div>
-          <dt>最近扫描时间</dt>
-          <dd>{formatDateTime(project.latestScanAt)}</dd>
+      {blocked ? (
+        <div className={styles.blocked}>
+          <strong>{project.attention?.message}</strong>
+          {next ? <span>{action?.label} →</span> : action?.disabledReason}
         </div>
-        <div>
-          <dt>最近构建状态</dt>
-          <dd>{formatDisplayValue(getResultLabel('build', project.latestBuildStatus))}</dd>
-        </div>
-        <div>
-          <dt>最近测试状态</dt>
-          <dd>{formatDisplayValue(getResultLabel('test', project.latestTestStatus))}</dd>
-        </div>
-      </dl>
+      ) : (
+        <dl className={styles.statusGrid}>
+          <div>
+            <dt>最近扫描时间</dt>
+            <dd>{formatDateTime(project.latestScanAt)}</dd>
+          </div>
+          <div>
+            <dt>最近构建状态</dt>
+            <dd>{formatDisplayValue(getResultLabel('build', project.latestBuildStatus))}</dd>
+          </div>
+          <div>
+            <dt>最近测试状态</dt>
+            <dd>{formatDisplayValue(getResultLabel('test', project.latestTestStatus))}</dd>
+          </div>
+        </dl>
+      )}
 
       <div className={styles.hoverAction} aria-hidden="true">
-        进入流水线
+        {next ? action?.label : '进入流水线'}
       </div>
     </Link>
   )

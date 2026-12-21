@@ -5,6 +5,7 @@ import { Card, Flex, Pagination, Tag, Typography } from 'antd'
 import { getProjectTestComparisons } from '@/api/project/automated-test'
 import { formatDateTime, getTaskStatusPresentation } from '@/utils/display'
 
+import { TestFindings } from '../../components/ComparisonResults'
 import { projectQueryKeys } from '../../queryKeys'
 import StageStateNotice from '../components/StageStateNotice'
 import StageSurface from '../components/StageSurface'
@@ -73,6 +74,7 @@ export default function TestComparison({
               extra={<Tag color={status.color}>{status.label}</Tag>}
             >
               <Flex vertical gap={4}>
+                <TestFindings id={record.id} refresh={() => void records.refetch()} />
                 <Typography.Paragraph>{getComparisonSummary(record)}</Typography.Paragraph>
                 <Typography.Text type="secondary">
                   {formatDateTime(record.finishedAt ?? record.createdAt)} · 测试批次{' '}

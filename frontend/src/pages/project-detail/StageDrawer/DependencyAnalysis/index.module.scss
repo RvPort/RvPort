@@ -1,10 +1,5 @@
 @use '../../../../styles/mixins' as type;
 @use '../components/DependencyResultDetail/detail';
-@use '../components/viewport';
-
-.initialState {
-  min-height: 240px;
-}
 
 .section {
   display: flex;
@@ -21,8 +16,7 @@
     color: var(--ant-color-text);
   }
 
-  p,
-  .secondary {
+  p {
     margin-top: 4px;
     color: var(--ant-color-text-secondary);
   }
@@ -33,48 +27,6 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
-}
-
-.analysisOverview {
-  overflow: hidden;
-  border: 1px solid var(--ant-color-border-secondary);
-  border-radius: var(--ant-border-radius-lg, 12px);
-}
-
-.analysisRunSummary {
-  display: grid;
-  grid-template-columns: minmax(180px, 0.85fr) minmax(210px, 1fr) minmax(210px, 1fr);
-  background:
-    linear-gradient(var(--ant-color-fill-quaternary), var(--ant-color-fill-quaternary)),
-    var(--ant-color-bg-container);
-}
-
-.analysisRunStatus,
-.analysisRunMetaItem {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 16px;
-
-  + div {
-    border-left: 1px solid var(--ant-color-border-secondary);
-  }
-
-  > span {
-    flex: none;
-    color: var(--ant-color-text-secondary);
-    font-size: var(--ant-font-size-sm, 12px);
-  }
-
-  > strong {
-    overflow: hidden;
-    font-size: var(--ant-font-size, 14px);
-    font-weight: 600;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
 }
 
 .summaryPanel {
@@ -193,17 +145,6 @@
 
 .artifactActions {
   flex: none;
-}
-
-.notice {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 8px 12px;
-  color: var(--ant-color-warning-text);
-  background: var(--ant-color-warning-bg);
-  border: 1px solid var(--ant-color-warning-border);
-  border-radius: calc(var(--ant-border-radius, 4px) * 2);
 }
 
 .detailStatusRow {

@@ -117,9 +117,6 @@
     outline-offset: -2px;
   }
 }
-.contextPagination {
-  flex-shrink: 0;
-}
 .sourceHeading > :first-child {
   flex: 1;
   min-width: 0;
@@ -129,15 +126,6 @@
     text-overflow: ellipsis;
   }
 }
-.sourceHeading > .contextPagination {
-  flex-direction: row;
-  flex-shrink: 0;
-  padding: 0;
-  gap: 6px;
-  span {
-    white-space: nowrap;
-  }
-}
 .treePath {
   @include type.helper-text;
   display: flex;
@@ -145,16 +133,6 @@
   flex-wrap: wrap;
   padding: 8px;
   overflow-wrap: anywhere;
-}
-.contextPagination {
-  @include type.helper-text;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 12px;
-  flex-wrap: wrap;
-  color: var(--ant-color-text-secondary);
 }
 .browser .paneSwitcher {
   display: none;

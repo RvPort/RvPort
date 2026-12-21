@@ -374,3 +374,22 @@
   display: grid;
   gap: 12px;
 }
+
+.splitDiff {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.splitDiff > div {
+  grid-column: 1/-1;
+}
+.splitDiff code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 2px 8px;
+}
+.splitDiff [data-added='true'] {
+  background: var(--ant-color-success-bg);
+}
+.splitDiff [data-removed='true'] {
+  background: var(--ant-color-error-bg);
+}
