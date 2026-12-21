@@ -1,0 +1,16 @@
+# 服务器组装镜像（分工组装配方，私有部署用）：本机已完成 pnpm build，
+# rsync dist 到服务器后在此构建 nginx runner 层——不跑 pnpm install/build
+# （服务器 corepack 拉不到 npmjs，见部署记忆）。compose 的
+# FRONTEND_IMAGE=rvport-frontend:perf-optimize 引用本文件产物。
+# docker build 前需临时注释 frontend/.dockerignore 中的 dist 行，构建后还原。
+FROM nginx:1.27-alpine AS runner
+
+COPY dist /usr/share/nginx/html
+COPY deploy/nginx/default.conf.template /etc/nginx/templates/default.conf.template
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD wget --quiet --spider http://127.0.0.1/ || exit 1
+
+EXPOSE 80
+
+CMD ["nginx", "-g", "daemon off;"]

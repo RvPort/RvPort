@@ -220,4 +220,44 @@ class AiMigrationVerifyInputSynthesizerBranchTests {
         assertThat(scan.path("suggestion_class").get(0).path("status").asText()).isEqualTo("DONE");
         assertThat(scan.path("suggestion_class").get(0).path("marking").asText()).isEqualTo("无异常");
     }
+
+    @Test
+    void tryApplyCoversConclusionAndMarkingBranches() throws Exception {
+        // tryApply 直测：无 id（false）；有 id 无 changeSummary/reason（基础标注）；有 changeSummary+reason（拼接标注）
+        var mapper = new ObjectMapper();
+        JsonNode conclusionsNode = mapper.readTree(
+                "{\"c1\":{\"status\":\"DONE\"},\"c2\":{\"status\":\"DONE\",\"changeSummary\":\"改了循环边界\",\"reason\":\"热区\"}}");
+        java.util.Map<String, JsonNode> byId = new java.util.HashMap<>();
+        conclusionsNode.properties().forEach(entry -> byId.put(entry.getKey(), entry.getValue()));
+
+        var noId = mapper.createObjectNode();
+        noId.put("filePath", "a.c");
+        Boolean unmatched = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                AiMigrationVerifyInputSynthesizer.class, "tryApply", noId, byId);
+        assertThat(unmatched).isFalse();
+
+        var plain = mapper.createObjectNode();
+        plain.put("id", "c1");
+        Boolean applied = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                AiMigrationVerifyInputSynthesizer.class, "tryApply", plain, byId);
+        assertThat(applied).isTrue();
+        assertThat(plain.path("marking").asText()).isEqualTo("无异常");
+
+        var annotated = mapper.createObjectNode();
+        annotated.put("id", "c2");
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                AiMigrationVerifyInputSynthesizer.class, "tryApply", annotated, byId);
+        assertThat(annotated.path("marking").asText())
+                .isEqualTo("无异常；迁移说明：改了循环边界；热区");
+
+        // resolveItemId 双重退路：id 缺失退 evidence.scannerFindingId；两者皆无 → null
+        var fallback = mapper.createObjectNode();
+        fallback.putObject("evidence").put("scannerFindingId", "sf-9");
+        Object resolved = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                AiMigrationVerifyInputSynthesizer.class, "resolveItemId", fallback);
+        assertThat(resolved).isEqualTo("sf-9");
+        Object unresolved = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                AiMigrationVerifyInputSynthesizer.class, "resolveItemId", mapper.createObjectNode());
+        assertThat(unresolved).isNull();
+    }
 }

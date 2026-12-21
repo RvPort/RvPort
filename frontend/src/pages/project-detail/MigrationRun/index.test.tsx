@@ -460,6 +460,30 @@ it('limits editing to the selected current successful commit', async () => {
 })
 
 it.each([
+  ['optimize-apply', '性能优化落盘'],
+  ['editor-save', null],
+  ['agent-finish', null]
+])('keeps the editor available after stage completion reason=%s', async (reason, label) => {
+  // 方案 B：编辑对象是项目当前源码状态——走完验证/优化后的完成态同样可编辑
+  api.run.mockResolvedValue({
+    ...completed(),
+    artifacts: [...artifacts, { id: 'source', artifactType: 'MIGRATION_SOURCE_V1' }]
+  })
+  api.history.mockResolvedValue([
+    {
+      hash: 'head',
+      shortHash: 'head',
+      current: true,
+      reason,
+      structured: true,
+      label: label ?? reason
+    }
+  ])
+  render()
+  expect(await screen.findByRole('button', { name: '编辑修复结果' })).toBeVisible()
+})
+
+it.each([
   [true, 'stage-end-success', 'run-1'],
   [false, 'agent-start', 'run-1'],
   [false, 'stage-end-success', 'newer-run']

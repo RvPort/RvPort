@@ -139,6 +139,6 @@ class SourceDeployRepositoryTests {
     private static SourceDeployRunsRecord record(Long configVersion, TaskStatus status) {
         return new SourceDeployRunsRecord(
                 ID, PROJECT_ID, TASK_ID, REVISION_ID, ENVIRONMENT_ID, "/remote", SourceDeployStrategy.TAR_OVER_SSH.name(),
-                true, status.name(), 10, 2048L, 0, JSONB.valueOf("{}"), NOW, NOW, NOW, configVersion);
+                true, status.name(), 10, 2048L, 0, JSONB.valueOf("{}"), NOW, NOW, NOW, configVersion, null, null);
     }
 }

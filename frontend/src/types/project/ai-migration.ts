@@ -111,6 +111,7 @@ export interface AiMigrationVerification {
     skippedCases?: number
     roundsExceeded?: boolean
     reportSkipped?: boolean
+    sourcePublication?: AiMigrationSourcePublication
   } | null
   createdAt: string
   startedAt: string | null
@@ -119,6 +120,13 @@ export interface AiMigrationVerification {
 }
 
 /** 验证修复 diff 预览（后端 FixDiffView）：hasFixes=false 时后四项为 null。 */
+/** 验证报告（docs/verification/<目标>/）单目标视图：文本未读取到的字段为 null。 */
+export interface AiMigrationVerifyReportView {
+  target: string
+  report: string | null
+  coverage: string | null
+}
+
 export interface AiMigrationFixDiff {
   hasFixes: boolean
   baseRef?: string | null
@@ -152,4 +160,61 @@ export interface AiMigrationResult {
   unknownIds: string[]
   duplicateIds: string[]
   entries: AiMigrationResultEntry[]
+}
+
+/** 性能优化第三步：AI_MIGRATION_OPTIMIZE 任务运行状态（对齐 verify 状态集）。 */
+export type AiMigrationOptimizationStatus =
+  | 'PENDING'
+  | 'RUNNING'
+  | 'SUCCEEDED'
+  | 'FAILED'
+  | 'CANCELLED'
+  | 'TIMEOUT'
+
+/** optimize_result.json 的单热点条目（技能 §6.1 schema 子集，前端表格消费）。 */
+export interface AiMigrationOptimizeHotspot {
+  hotspot: string
+  files?: string[]
+  tier?: 'hot' | 'warm' | 'cold'
+  conclusion?: string
+  regression?: { correctness: 'PASS' | 'FAIL'; l2_regress: 'PASS' | 'FAIL' | 'NOT_RUN' }
+}
+
+/** 发布状态（源码管理 BASELINE_PENDING 语义；OPTIMIZE/VERIFY 自动发布共用形态）。 */
+export interface AiMigrationSourcePublication {
+  status: 'PUBLISHED' | 'NO_FIX' | 'FAST_FORWARD_BLOCKED' | 'PUBLISH_FAILED' | 'WORKSPACE_UNAVAILABLE'
+  projectCommit?: string
+  sourceRevisionId?: string
+  published?: boolean
+  reason?: string
+  workspaceState?: string
+}
+
+/** 性能优化 diff 预览（appliedCommit 相对父提交；hasDiff=false 时后两项为 null）。 */
+export interface AiMigrationOptimizeDiff {
+  hasDiff: boolean
+  files: string[] | null
+  patch: string | null
+}
+
+/** 性能优化运行（含归档产物；summary 携带热点数与 verifiedHead 锚点）。 */
+export interface AiMigrationOptimization {
+  id: string
+  projectId: string
+  taskId: string | null
+  migrationRunId: string
+  verifyRunId: string | null
+  status: AiMigrationOptimizationStatus
+  summary: {
+    verifiedHead?: string
+    hotspotCount?: number
+    firstHotspot?: string | null
+    failureReason?: string | null
+    appliedCommit?: string
+    sourcePublication?: AiMigrationSourcePublication
+  } | null
+  createdAt: string
+  startedAt?: string | null
+  finishedAt?: string | null
+  artifacts: AiMigrationVerificationArtifact[]
 }

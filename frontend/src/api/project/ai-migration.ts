@@ -8,6 +8,8 @@ import type {
   AiMigrationFixDiff,
   AiMigrationFixPublishResult,
   AiMigrationHistoryEntry,
+  AiMigrationOptimization,
+  AiMigrationOptimizeDiff,
   AiMigrationRollbackRequest,
   AiMigrationRollbackResponse,
   AiMigrationRun,
@@ -176,4 +178,52 @@ export function getAiMigrationManualCommits(runId: string, signal?: AbortSignal)
 
 export function getAiMigrationManualPatchUrl(runId: string, commit: string) {
   return `/api/ai-migrations/${runId}/editor/commits/${commit}/patch?download=true`
+}
+
+/** 性能优化第三步（AI_MIGRATION_OPTIMIZE）API。 */
+export function createMigrationOptimization(projectId: string, migrationRunId: string) {
+  return request.post<ProjectTask>(
+    `/projects/${projectId}/ai-migrations/${migrationRunId}/optimization`,
+    {},
+    { suppressErrorToast: true }
+  )
+}
+
+export function getMigrationOptimizations(
+  projectId: string,
+  migrationRunId: string,
+  signal?: AbortSignal
+) {
+  return request.get<AiMigrationOptimization[]>(
+    `/projects/${projectId}/ai-migrations/${migrationRunId}/optimizations`,
+    { signal, suppressErrorToast: true }
+  )
+}
+
+export function getMigrationOptimization(optimizeRunId: string, signal?: AbortSignal) {
+  return request.get<AiMigrationOptimization>(`/ai-migrations/optimizations/${optimizeRunId}`, {
+    signal,
+    suppressErrorToast: true
+  })
+}
+
+/** 性能优化产物下载地址（OPTIMIZE_RESULT：optimize_result.json）。 */
+export function getMigrationOptimizationArtifactDownloadUrl(optimizeRunId: string) {
+  return `/api/ai-migrations/optimizations/${optimizeRunId}/optimize-result`
+}
+
+/** 性能优化 diff 预览（appliedCommit 相对父提交；hasDiff=false 时后两项为 null）。 */
+export function getOptimizationDiff(optimizeRunId: string, signal?: AbortSignal) {
+  return request.get<AiMigrationOptimizeDiff>(`/ai-migrations/optimizations/${optimizeRunId}/optimize-diff`, {
+    signal,
+    suppressErrorToast: true
+  })
+}
+
+/** 读取已发布进源码树的验证报告（docs/verification/<目标>/report.md+coverage.txt 文本）。 */
+export function getVerificationReports(verifyRunId: string, signal?: AbortSignal) {
+  return request.get<import('@/types/project/ai-migration').AiMigrationVerifyReportView[]>(
+    `/ai-migrations/verifications/${verifyRunId}/reports`,
+    { signal, suppressErrorToast: true }
+  )
 }

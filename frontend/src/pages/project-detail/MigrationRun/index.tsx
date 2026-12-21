@@ -28,7 +28,6 @@ import MigrationViewTitle from './components/MigrationViewTitle'
 import { RunActivity } from './components/RunActivity'
 import RunHistory from './components/RunHistory'
 import RunOverview from './components/RunOverview'
-import VerificationPanel from './components/VerificationPanel'
 import { groupMigrationFiles, parseMigrationPatch, summarizeMigrationPatch } from './patch'
 import { parseAiMigrationResult } from './result'
 import { findMigrationArtifact, isActiveMigration, useLatestSuccessfulMigration } from './runs'
@@ -38,6 +37,20 @@ import { accessStatus, useMigrationArtifact, useMigrationRun } from './useMigrat
 import styles from './index.module.scss'
 
 const MigrationEditor = lazy(() => import('./components/MigrationEditor'))
+
+// 可编辑 = 当前版本处于"阶段完成态"（方案 B：编辑对象是项目当前源码状态，与走完哪个阶段无关）。
+// 排除法：排除中间态/失败态 reason——迁移完成（stage-end-success）、优化落盘（optimize-apply）、
+// 人工编辑保存（editor-save）、agent 完成（agent-finish）等完成态均可编辑；
+// 验证失败/回滚/中断/基线初始化不可编辑。
+const EDITABLE_REASON_EXCLUDED = new Set([
+  'first-init',
+  'agent-start',
+  'stage-end-error',
+  'stage-end-cancel',
+  'intermediate-user-stop',
+  'intermediate-error',
+  'migration-rollback'
+])
 
 export default function MigrationRun({
   projectId,
@@ -133,7 +146,7 @@ export default function MigrationRun({
     !fromHistory &&
     version.history.isSuccess &&
     version.entry?.current &&
-    version.entry.reason === 'stage-end-success' &&
+    (version.entry.reason === null || !EDITABLE_REASON_EXCLUDED.has(version.entry.reason)) &&
     Boolean(findMigrationArtifact(run, 'source'))
   const checkLatest = Boolean(editableVersion && !inlineReview)
   const firstPage = useQuery({
@@ -298,7 +311,6 @@ export default function MigrationRun({
         initialPath={file?.path}
         readOnly={historical}
       />
-      {ready ? <VerificationPanel projectId={projectId} migrationRun={run} /> : null}
       {cancelError ? <Alert type="error" title={cancelError} showIcon /> : null}
       {runQuery.isRefetchError ? (
         <Alert

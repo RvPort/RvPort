@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import cn.rvport.backend.kb.FindingView;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -258,5 +259,50 @@ class AiMigrationProjectorJsonTest {
                 "fp-" + suffix,
                 "DETECTED",
                 null);
+    }
+
+    @Test
+    void projectorHelperBranchesCoverNullBlankAndFormatVariants() {
+        // normalizeRoot：null/空白回落默认；尾斜杠收敛；反斜杠归一
+        assertThat(AiMigrationProjector.normalizeRoot((Path) null)).isEqualTo("/app/source");
+        assertThat(AiMigrationProjector.normalizeRoot("")).isEqualTo("/app/source");
+        assertThat(AiMigrationProjector.normalizeRoot("src/")).isEqualTo("src");
+        assertThat(AiMigrationProjector.normalizeRoot("src\\sub\\")).isEqualTo("src/sub");
+        assertThat(AiMigrationProjector.normalizeRoot("/")).isEqualTo("/");
+
+        // isCmakeFile：null 安全、大小写、两种后缀
+        Object nullFile = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                AiMigrationProjector.class, "isCmakeFile", (Object) null);
+        Object cmakeLower = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                AiMigrationProjector.class, "isCmakeFile", "a/CMakeLists.txt");
+        Object cmakeUpper = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                AiMigrationProjector.class, "isCmakeFile", "a/x.CMAKE");
+        Object nonCmake = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                AiMigrationProjector.class, "isCmakeFile", "a/main.c");
+        assertThat((Boolean) nullFile).isFalse();
+        assertThat((Boolean) cmakeLower).isTrue();
+        assertThat((Boolean) cmakeUpper).isTrue();
+        assertThat((Boolean) nonCmake).isFalse();
+
+        // itemId：evidence 优先 scannerFindingId，缺失回落指纹派生
+        var withId = finding("has-id", Map.of("scannerFindingId", "sf-1"), "a.c", 1, null);
+        var withoutId = finding("no-id", Map.of(), "a.c", 1, null);
+        Object idA = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                AiMigrationProjector.class, "itemId", withId);
+        Object idB = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                AiMigrationProjector.class, "itemId", withoutId);
+        assertThat(idA).isEqualTo("sf-1");
+        assertThat((CharSequence) idB).isNotBlank();
+
+        // boolValue：Boolean 直通、字符串解析、其他类型 null
+        Object boolDirect = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                AiMigrationProjector.class, "boolValue", Boolean.TRUE);
+        Object boolText = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                AiMigrationProjector.class, "boolValue", "false");
+        Object boolOther = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                AiMigrationProjector.class, "boolValue", 42);
+        assertThat((Boolean) boolDirect).isTrue();
+        assertThat((Boolean) boolText).isFalse();
+        assertThat(boolOther).isNull();
     }
 }

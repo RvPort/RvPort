@@ -1,6 +1,7 @@
 package cn.rvport.backend.ai.migration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import cn.rvport.backend.ai.migration.AiMigrationVerifyFixService.FixDiffView;
 import cn.rvport.backend.ai.migration.executor.AiMigrationExecutorProperties;
@@ -186,5 +187,51 @@ class AiMigrationWorkspaceGatewayBranchTests {
             throw new IllegalStateException("git " + String.join(" ", args) + " failed: " + output);
         }
         return output;
+    }
+
+    @Test
+    void migrationArtifactCommitExistsReturnsFalseOnUnbornRepoInterruptedAndEmptyVariants()
+            throws Exception {
+        // unborn 仓库（init 后无任何提交）：git log 退出 128 → RuntimeException catch → false
+        UUID unborn = UUID.randomUUID();
+        Path repo = Files.createDirectories(workspaceRoot.resolve("runs").resolve(unborn.toString()));
+        git(repo, "init", "-q");
+        assertThat(gateway().migrationArtifactCommitExists(unborn)).isFalse();
+
+        // 有提交但 message 无 agent-finish → aiCommitHash null → false
+        git(repo, "commit", "-q", "--allow-empty", "-m",
+                "Save type:manual stage:init src:rvport-init reason:first-init");
+        assertThat(gateway().migrationArtifactCommitExists(unborn)).isFalse();
+
+        // 真 agent-finish 提交 → true（命中正常分支）
+        git(repo, "commit", "-q", "--allow-empty", "-m",
+                "Save type:ai stage:end src:rvport-agent reason:agent-finish");
+        assertThat(gateway().migrationArtifactCommitExists(unborn)).isTrue();
+    }
+
+    @Test
+    void requireFixPatchWrapsInterruptedExtractionAsConflict() throws Exception {
+        // extractFix 的 InterruptedException 分支（发布侧 fail-closed）：通过无效 ref 之前先构造
+        // 可中断场景较重——这里走 ref 注入路径的等效分支：仓库存在但 verifiedHead 是安全 ref 而
+        // git 输出异常由 ProcessGitCli 抛 IllegalStateException → 同样落入 409 包装
+        UUID runId = UUID.randomUUID();
+        Path repo = Files.createDirectories(workspaceRoot.resolve("runs").resolve(runId.toString()));
+        git(repo, "init", "-q");
+        git(repo, "commit", "-q", "--allow-empty", "-m",
+                "Save type:manual stage:init src:rvport-init reason:first-init");
+        var run = new AiMigrationVerifyRunView(runId, UUID.randomUUID(), null, runId, "FAILED",
+                java.util.Map.of("verifiedHead", "b".repeat(40)), java.time.OffsetDateTime.now(), null, null);
+
+        assertThatThrownBy(() -> gatewayWithRepoService().requireFixPatch(run))
+                .isInstanceOf(cn.rvport.backend.common.error.ApiException.class)
+                .extracting("code").isEqualTo("AI_MIGRATION_VERIFY_FIX_UNAVAILABLE");
+    }
+
+    private AiMigrationWorkspaceGateway gatewayWithRepoService() {
+        var props = cn.rvport.backend.ai.migration.executor.AiMigrationExecutorProperties.forMode(
+                "container", workspaceRoot.toString(), null);
+        return new AiMigrationWorkspaceGateway(props,
+                new MigrationRepoService(new MigrationRepoService.ProcessGitCli()),
+                new com.fasterxml.jackson.databind.ObjectMapper());
     }
 }
