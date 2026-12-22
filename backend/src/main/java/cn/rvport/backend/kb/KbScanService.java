@@ -483,7 +483,7 @@ public class KbScanService {
 
     private int timeoutSeconds() {
         Integer configured = properties.kbScan() == null ? null : properties.kbScan().timeoutSeconds();
-        return configured == null ? 1800 : configured;
+        return configured == null || configured <= 0 ? 1800 : configured;
     }
 
     private int contextLines() {

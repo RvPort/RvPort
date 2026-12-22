@@ -71,6 +71,7 @@ class FindingPages:
         self.store = store
         self.size = 0
         validator = validator or V2ReferentialIntegrityValidator()
+        from ...progress import advance
         memo = ProjectionMemo()
         with store.write() as gen:
             self.generation = gen
@@ -88,6 +89,7 @@ class FindingPages:
                 if scope:
                     store.put(gen, "s/" + item.id, "", "scope", "", ((s + "\n").encode() for s in scope))
                 self.size += 1
+                advance("findings", only="projector")
         if sum(1 for _ in store.rows(gen,kind="json",keys_only=True)) != self.size:
             raise V2ValidationError("result.finding-id-unique", "duplicate id")
 

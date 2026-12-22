@@ -19,6 +19,8 @@ class AtomicArtifactPublisher:
         self._replace = replace
 
     def publish(self, output: Path, rendered: dict[str, bytes | Iterable[bytes]]) -> tuple[ArtifactRef, ...]:
+        from ..progress import advance, step
+        step("output")
         output.mkdir(parents=True, exist_ok=True)
         staging = Path(tempfile.mkdtemp(prefix=".kb-scanner-stage-", dir=output))
         backup = staging / ".backup"
@@ -40,6 +42,7 @@ class AtomicArtifactPublisher:
                         if stream.write(chunk) != len(chunk):
                             raise OSError("incomplete artifact write")
                         digest.update(chunk)
+                        advance("bytes", len(chunk))
                 digests[name] = digest.hexdigest()
             for name in rendered:
                 target = output / name

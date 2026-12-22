@@ -118,7 +118,9 @@ def _apply_memory_budget() -> tuple[str, ...]:
 def run_scan(args: argparse.Namespace) -> int:
     """执行 scan 子命令：组装默认应用并运行扫描，返回退出码。"""
     session = DiagnosticSession()
+    from . import progress
     token = ACTIVE.set(session)
+    live_token = progress.begin(session.attempt)
     try:
         budget_notes = _apply_memory_budget()
         session.emit("scan-started")
@@ -142,6 +144,7 @@ def run_scan(args: argparse.Namespace) -> int:
         session.emit(classify("", session.stage), fatal=True, exception_type=type(exc).__name__)
         return 2
     finally:
+        progress.CURRENT.reset(live_token)
         ACTIVE.reset(token)
 
 

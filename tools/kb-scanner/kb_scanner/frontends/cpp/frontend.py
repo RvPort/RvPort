@@ -102,6 +102,7 @@ class CppFrontend:
         test_remaining = 100000
         total_source_bytes = 0
 
+        from ...progress import advance
         for file_index, relative_path in enumerate(workspace.files):
             observe("frontend", relative_path, file_index, len(workspace.files))
             # 正式流水线越过累计阈值即提交续批。仅无存储适配器沿用旧限制。
@@ -148,6 +149,7 @@ class CppFrontend:
                 if self._clang is not None and context.compile_contexts and item.kind == "function_declaration" and item.location is not None:
                     location = item.location.start
                     function_targets.setdefault(location.path, set()).add((location.line, location.column))
+            advance("files")
             del result
 
         if self._clang is not None:

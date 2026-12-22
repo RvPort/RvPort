@@ -20,6 +20,8 @@ from ..intermediate import CURRENT
 
 
 def observe(stage):
+    from ..progress import step
+    step(stage)
     _observe(stage)
     store = CURRENT.get()
     if store is not None:
@@ -158,6 +160,8 @@ class StagedPipelineRunner:
         if stopped:
             return self._stopped_result(projection_result.status, diagnostics)
 
+        from ..progress import step
+        step()
         exit_code = 1 if any(item.affects_exit_code for item in diagnostics) else 0
         return PipelineResult(
             success=exit_code == 0,

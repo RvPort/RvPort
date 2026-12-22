@@ -141,7 +141,7 @@ public class KbScanRuntimeService {
                         "KB 扫描执行上下文已失效: " + ex.details().get("prerequisite"), null);
             }
             context.publish(() -> { kbScanRepository.markRunning(run.id()); return null; });
-            context.progress(5, "准备 KB 扫描");
+            KbScanUpdates.send(context, 5, "准备 KB 扫描", "Preparing scan", false);
             Files.createDirectories(outputDir);
             var plan = run.executionContext() == null ? null : run.executionContext().inputPlan();
             if (plan != null) {
@@ -165,6 +165,7 @@ public class KbScanRuntimeService {
                     safeList(input.excludePaths()), "runtime-inventory@1") : plan.identity();
             KbSourceInventory.Inventory inventory = plan != null || "PATHS".equals(inventoryIdentity.scanScope().get("mode"))
                     ? KbSourceInventory.inspect(sourceRoot, inventoryIdentity, 100_000) : null;
+            KbScanUpdates.send(context, 10, "准备扫描输入", "Preparing scanner input", false);
             if (inventory != null) safeProcessLog(context, TaskLogType.STDOUT,
                     "KB_SCAN_SCOPE enumeratedFiles=" + inventory.files().size()
                     + " prunedDirectories=" + inventory.scanScope().get("prunedDirectoryCount")
@@ -181,7 +182,7 @@ public class KbScanRuntimeService {
             ));
 
             phase = "SCAN";
-            context.progress(15, "执行 KB Scanner");
+            KbScanUpdates.send(context, 15, "执行 KB Scanner", "Starting scanner", false);
             // 重试不能把上次尝试的残留文件当成本次输出。
             for (String name : List.of("scan-result.json", "scan-report.html", "scan.log")) Files.deleteIfExists(outputDir.resolve(name));
             CompileCommandsContext compileCommands = resolveCompileCommands(boundBuild, run, sourceRoot, outputDir, context);
@@ -209,7 +210,7 @@ public class KbScanRuntimeService {
             }
 
             phase = "IMPORT_RESULT";
-            context.progress(75, "导入 KB 扫描结果");
+            KbScanUpdates.send(context, 75, "导入 KB 扫描结果", "Importing results", false);
             Path resultFile = outputDir.resolve("scan-result.json");
             Path reportFile = outputDir.resolve("scan-report.html");
             Path logFile = outputDir.resolve("scan.log");
@@ -251,6 +252,7 @@ public class KbScanRuntimeService {
                 throw diagnosticFailure("KB_SCAN_RESULT_INVALID",phase,context,run,toolRunId,process,false,
                         Map.of("batch",batch.batches()+1));
             }
+            KbScanUpdates.send(context, 85, "保存扫描制品", "Saving artifacts", false);
             var result=imported.header();
             sanitizeTextArtifact(sourceRoot, output, reportFile);
             sanitizeTextArtifact(sourceRoot, output, logFile);
@@ -273,6 +275,7 @@ public class KbScanRuntimeService {
                 artifacts.add(saveArtifact(context, pending, run, KbScanArtifactType.SCAN_LOG, logFile, Map.of("format", "text", "schemaVersion", result.schemaVersion())));
             }
 
+            KbScanUpdates.send(context, 92, "发布扫描结果", "Publishing results", false);
             phase = "PUBLISH";
             UUID completedToolId = toolRunId;
             context.publish(() -> {
@@ -296,7 +299,7 @@ public class KbScanRuntimeService {
                 safeProcessLog(context, TaskLogType.STDERR, "KB 归档候选登记失败，继续发布扫描结果");
             }
             // 已提交的成功结果不得因为辅助进度/日志失败而反转为导入失败。
-            try { context.progress(95, "KB 扫描结果已导入"); }
+            try { KbScanUpdates.send(context, 95, "KB 扫描结果已导入", "Scan results imported", false); }
             catch (cn.rvport.backend.worker.TaskAttemptLostException lost) { throw lost; }
             catch (RuntimeException unavailable) {
                 LOG.warn("KB_SUCCESS_PROGRESS_UNAVAILABLE taskId={} attemptId={}", context.task().id(), context.attemptId());
@@ -330,33 +333,7 @@ public class KbScanRuntimeService {
         builder.directory(scannerRoot().toFile());
         // 工具尝试应用地址空间限制；这不是 RSS 或容器 OOM 的保证。
         builder.environment().put("KB_SCANNER_MEMORY_LIMIT_MIB", String.valueOf(memoryLimitMib()));
-        builder.environment().put("KB_SCANNER_DIAGNOSTIC_ATTEMPT_ID", context.attemptId().toString());
-        long started = System.nanoTime();
-        Process process = builder.start();
-        context.registerLocalProcess(process, Duration.ofSeconds(5));
-        var stdout = new KbDiagnosticOutput(process.getInputStream(), context.attemptId(), false, process::isAlive);
-        var stderr = new KbDiagnosticOutput(process.getErrorStream(), context.attemptId(), true, process::isAlive);
-        Thread out = Thread.ofVirtual().start(stdout);
-        Thread err = Thread.ofVirtual().start(stderr);
-        boolean finished;
-        try {
-            finished = process.waitFor(timeoutSeconds(), TimeUnit.SECONDS);
-        } finally {
-            if (process.isAlive()) {
-                process.descendants().forEach(ProcessHandle::destroyForcibly);
-                process.destroyForcibly();
-            }
-        }
-        long drainDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        for (Thread thread : List.of(out, err)) {
-            long remaining = drainDeadline - System.nanoTime();
-            if (remaining > 0) thread.join(Duration.ofNanos(remaining));
-        }
-        if (out.isAlive()) { stdout.abandon(); out.interrupt(); }
-        if (err.isAlive()) { stderr.abandon(); err.interrupt(); }
-        return new ProcessResult(process.isAlive() ? null : process.exitValue(), stdout.safeLog(), stderr.safeLog(),
-                Duration.ofNanos(System.nanoTime() - started), !finished, stderr.records(), stderr.status(),
-                stdout.truncated() || stderr.truncated(), stdout.incomplete() || stderr.incomplete());
+        return KbScannerProcess.run(builder, context, timeoutSeconds(context));
     }
 
     private List<String> command(KbScanInput input, Path sourceRoot, Path outputDir, Path compileCommandsPath, List<String> excludedPaths) {
@@ -823,10 +800,11 @@ public class KbScanRuntimeService {
             UUID tool, ProcessResult process, boolean retryable, Map<String,Object> facts) {
         KbScanFailure failure = KbScanFailure.create(code, phase, context, run, tool,
                 process == null ? null : process.exitCode(), process != null && process.timedOut(),
-                process == null ? 0 : process.duration().toMillis(), memoryLimitMib(), timeoutSeconds(),
+                process == null ? 0 : process.duration().toMillis(), memoryLimitMib(), timeoutSeconds(context),
                 process == null ? List.of() : process.diagnostics(), process == null ? "UNAVAILABLE" : process.diagnosticStatus(),
                 process != null && process.truncated(), process == null || process.incomplete(), retryable);
         failure.addFacts(facts);
+        if (process != null && process.lastStage() != null) failure.addFacts(Map.of("lastObservedStage",process.lastStage()));
         var details = failure.diagnostics();
         var summary = new LinkedHashMap<String, Object>(details);
         summary.put("failureDiagnostics", details);
@@ -915,9 +893,9 @@ public class KbScanRuntimeService {
         return properties.kbScan() == null ? "x86" : defaultText(properties.kbScan().sourceArch(), "x86");
     }
 
-    private int timeoutSeconds() {
+    private int timeoutSeconds(TaskExecutionContext context) {
         Integer configured = properties.kbScan() == null ? null : properties.kbScan().timeoutSeconds();
-        return configured == null ? 1800 : configured;
+        return KbScanUpdates.seconds(context.task().timeoutSeconds(), configured);
     }
 
     private int memoryLimitMib() {
@@ -1026,8 +1004,8 @@ public class KbScanRuntimeService {
         return value == null || value.isBlank() ? null : value.trim();
     }
 
-    private record ProcessResult(Integer exitCode, String stdout, String stderr, Duration duration, boolean timedOut,
-            List<JsonNode> diagnostics, String diagnosticStatus, boolean truncated, boolean incomplete) {
+    record ProcessResult(Integer exitCode, String stdout, String stderr, Duration duration, boolean timedOut,
+            List<JsonNode> diagnostics, String diagnosticStatus, boolean truncated, boolean incomplete, String lastStage) {
     }
 
     private record CompileCommandsContext(Path path, Map<String, Object> summary) {

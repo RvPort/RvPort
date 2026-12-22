@@ -16,6 +16,12 @@ final class KbDiagnosticOutput implements Runnable {
     static final int MAX_LINE = 16 * 1024;
     private final InputStream input;
     private final UUID attempt;
+    private KbProgress progress;
+
+    KbDiagnosticOutput progress(KbProgress sink) {
+        progress = sink;
+        return this;
+    }
     private final boolean protocol;
     private final ObjectMapper mapper = new ObjectMapper();
     private final List<JsonNode> records = new ArrayList<>();
@@ -54,9 +60,14 @@ final class KbDiagnosticOutput implements Runnable {
                         overlong = false;
                     } else if (line.size() < MAX_LINE) {
                         line.write(buffer[i]);
-                    } else {
+                    } else if (!overlong) {
                         overlong = true;
-                        synchronized (this) { truncated = true; }
+                        // 超长进度只计入进度丢弃数，不能污染失败诊断的截断标志。
+                        if (progress != null && line.toString(StandardCharsets.UTF_8).startsWith(KbProgress.PREFIX)) {
+                            progress.accept(line.toByteArray());
+                        } else {
+                            synchronized (this) { truncated = true; }
+                        }
                     }
                 }
             }
@@ -81,6 +92,10 @@ final class KbDiagnosticOutput implements Runnable {
 
     private synchronized void accept(byte[] line) {
         String text = new String(line, StandardCharsets.UTF_8);
+        if (progress != null && text.startsWith(KbProgress.PREFIX)) {
+            progress.accept(line);
+            return;
+        }
         if (!text.startsWith(PREFIX)) return;
         try {
             JsonNode value = mapper.readTree(text.substring(PREFIX.length()));
@@ -109,7 +124,8 @@ final class KbDiagnosticOutput implements Runnable {
     synchronized boolean incomplete() { return incomplete; }
     synchronized String status() { return invalid ? "INVALID" : records.isEmpty() ? "UNAVAILABLE" : "AVAILABLE"; }
     synchronized String safeLog() {
-        return "KB_OUTPUT bytes=" + bytes + " omitted=true truncated=" + truncated() + " incomplete=" + incomplete + "\n";
+        return "KB_OUTPUT bytes=" + bytes + " omitted=true truncated=" + truncated() + " incomplete=" + incomplete
+                + (progress == null ? "" : " progressDiscarded=" + progress.discarded()) + "\n";
     }
     void abandon() { abandoned = true; synchronized (this) { incomplete = true; } }
 }

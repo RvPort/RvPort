@@ -108,6 +108,8 @@ class DefaultTaskExecutionContextTests {
 
         SampleInput input = context.input(SampleInput.class);
         context.progress(35, "正在处理");
+        context.progress(35, "正在处理", "Processing");
+        verify(taskEventService).appendProgress(updated, "Processing");
         Optional<TaskLogResponse> response = context.log(TaskLogType.STDOUT, "hello");
 
         assertThat(input.name()).isEqualTo("demo");

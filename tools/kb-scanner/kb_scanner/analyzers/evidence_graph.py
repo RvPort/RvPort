@@ -857,6 +857,8 @@ class EvidenceGraphAnalyzer:
         knowledge: KnowledgeSnapshot,
     ) -> StageResult[AnalysisSnapshot]:
         try:
+            from ..progress import step
+            step("analyzer", "entity_index")
             _validate_snapshot(facts)
             demand = None if self._demand_selector is None else self._demand_selector(facts, knowledge)
             if (isinstance(facts.evidence, Records) and demand is not None and type(self._indexer) is GraphEntityIndexer
@@ -865,8 +867,10 @@ class EvidenceGraphAnalyzer:
             else:
                 index = self._indexer.index(context, facts, knowledge)
             # 六个建边步骤只消费实体和证据。延迟去重必须在引用校验和证明搜索之前完成。
+            step("analyzer", "relations")
             relations, diagnostics = RelationBuilder(context, facts, knowledge, index, defer_edges=True).build()
             _validate_relations(index, facts, relations)
+            step("analyzer", "proof_paths")
             session = CURRENT.get()
             if session is not None and self._store_factory is NetworkXGraphStore:
                 store = DiskGraph(session, index.entities, relations)

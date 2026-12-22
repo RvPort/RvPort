@@ -99,7 +99,7 @@ class KbScanRuntimeServiceTests {
         if(scenario.equals("log-failed"))when(context.log(any(),any())).thenThrow(new IllegalStateException("SECRET log"));
         if(scenario.equals("lost"))org.mockito.Mockito.doThrow(new cn.rvport.backend.worker.TaskAttemptLostException()).when(kbScanRepository).markFailed(any(),any());
         if(scenario.equals("import-transient"))org.mockito.Mockito.doThrow(new org.springframework.dao.TransientDataAccessResourceException("SECRET SQL")).when(kbScanRepository).publishStorage(any(),any(),org.mockito.ArgumentMatchers.anyInt(),org.mockito.ArgumentMatchers.anyLong(),any());
-        if(scenario.equals("success-log"))lenient().doThrow(new IllegalStateException("SECRET log")).when(context).progress(eq(95),any());
+        if(scenario.equals("success-log"))lenient().doThrow(new IllegalStateException("SECRET log")).when(context).progress(eq(95),any(),any());
         var runtime=service(scanner);
         if(scenario.equals("success-log")) {
             runtime.scan(input(project,source),context);
@@ -237,7 +237,7 @@ class KbScanRuntimeServiceTests {
             if (Integer.valueOf(15).equals(call.getArgument(0)))
                 current.set(new cn.rvport.backend.kb.KbScanContextService.Selection(project, revision, binding.sourceEnvironmentId(), 8L, null));
             return null;
-        }).when(context).progress(org.mockito.ArgumentMatchers.anyInt(), any());
+        }).when(context).progress(org.mockito.ArgumentMatchers.anyInt(), any(), any());
         service(fakeScannerWithBody("""
                 {"schemaVersion":"2.0","findings":[],"diagnostics":[],"summary":{}}
                 """, true)).scan(input(project, revision), context);
@@ -309,15 +309,16 @@ class KbScanRuntimeServiceTests {
         verify(kbScanRepository).markRunning(scanId);
         verify(kbScanRepository).markSucceeded(eq(scanId), any());
         verify(toolRunRepository).finish(eq(toolRunId), eq(TaskStatus.SUCCEEDED), eq(0), any());
-        verify(context).progress(5, "准备 KB 扫描");
-        verify(context).progress(15, "执行 KB Scanner");
-        verify(context).progress(75, "导入 KB 扫描结果");
-        verify(context).progress(95, "KB 扫描结果已导入");
+        verify(context).progress(5, "准备 KB 扫描", "Preparing scan");
+        verify(context).progress(15, "执行 KB Scanner", "Starting scanner");
+        verify(context).progress(75, "导入 KB 扫描结果", "Importing results");
+        verify(context).progress(95, "KB 扫描结果已导入", "Scan results imported");
         ArgumentCaptor<String> stdoutCaptor = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<String> stderrCaptor = ArgumentCaptor.forClass(String.class);
-        verify(context).log(eq(TaskLogType.STDOUT), stdoutCaptor.capture());
+        verify(context, org.mockito.Mockito.atLeastOnce()).log(eq(TaskLogType.STDOUT), stdoutCaptor.capture());
         verify(context).log(eq(TaskLogType.STDERR), stderrCaptor.capture());
-        assertThat(stdoutCaptor.getValue()).doesNotContain(sourceRoot.toString()).doesNotContain("runtime/kb-scans");
+        assertThat(stdoutCaptor.getAllValues()).anyMatch(line -> line.startsWith("KB_OUTPUT"))
+                .allMatch(line -> !line.contains(sourceRoot.toString()) && !line.contains("runtime/kb-scans"));
         assertThat(stderrCaptor.getValue()).doesNotContain(sourceRoot.toString()).doesNotContain("runtime/kb-scans");
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<String, Object>> summaryCaptor = ArgumentCaptor.forClass(Map.class);

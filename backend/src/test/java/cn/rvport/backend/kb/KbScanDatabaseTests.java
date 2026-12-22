@@ -159,7 +159,8 @@ class KbScanDatabaseTests {
         var sourceGate=mock(cn.rvport.backend.source.baseline.SourceTaskGate.class);
         when(sourceGate.freeze(any())).thenAnswer(call->call.getArgument(0));
         var taskService = new TaskService(tasks, new TaskEventService(new TaskEventRepository(dsl, mapper), broker, broadcaster),
-                dispatch, mapper, access, null, null, null, new TaskMetadataResolver(), sourceGate);
+                dispatch, mapper, access, null, null, null, new TaskMetadataResolver(), sourceGate,
+                mock(cn.rvport.backend.worker.TaskDomainFinalizationService.class));
         var audit = mock(AuditLogService.class);
         var properties = new RvPortProperties(null, new RvPortProperties.KbScan(null,null,sourcePath.toString(),
                 null,null,null,"c,cpp","x86","riscv64",null,null), null);

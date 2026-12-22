@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import replace
 from collections import defaultdict
 from ..spool import Records, put
+from ..progress import advance, step
 from ..intermediate import CURRENT
 
 from ..analyzers import BuildSelectionAnalyzer, EvidenceGraphAnalyzer, TestAssetAnalyzer, TestSelectionAnalyzer
@@ -124,6 +125,7 @@ class CompositeProjectFrontend:
                     if item.subject_id not in entities:
                         return StageResult(None, CompletionStatus.FAILED, diagnostics)
                     put(store, gen, item)
+                advance("files")
                 del result
         return StageResult(FrontendSnapshot(tuple(entities.values())), status, diagnostics)
 
@@ -187,6 +189,7 @@ class CompositeNormalizer:
                     status = CompletionStatus.PARTIAL
                 for fact in result.value.facts:
                     put(records.store, gen, fact)
+                advance("records", len(items))
                 del items, batch, result
 
         built = self._build.normalize(context, FrontendSnapshot(frontend.entities, tuple(build)))
@@ -255,33 +258,41 @@ class CompositeAnalyzer:
             source_ids = {item.subject_id for item in source_evidence}
             source_facts = tuple(item for item in facts.facts if not item.kind.startswith("build_"))
         source_entities = tuple(item for item in facts.entities if item.id in source_ids or item.kind == "source_file")
+        step("analyzer", "evidence_graph")
         source_result = self._source.analyze(context, NormalizedSnapshot(source_entities, source_evidence, source_facts), knowledge)
         if source_result.status in {CompletionStatus.FAILED, CompletionStatus.UNAVAILABLE} or source_result.value is None:
             return source_result
+        step("analyzer", "build_selection")
         build_result = self._build.analyze(context, facts, knowledge, source_result.value)
         diagnostics = merge_diagnostics(source_result.diagnostics, build_result.diagnostics)
         if build_result.status in {CompletionStatus.FAILED, CompletionStatus.UNAVAILABLE} or build_result.value is None:
             return StageResult(None, build_result.status, diagnostics)
+        step("analyzer", "test_assets")
         asset_result = self._test_assets.analyze(context, facts, knowledge, build_result.value)
         diagnostics = merge_diagnostics(diagnostics, asset_result.diagnostics)
         if asset_result.status in {CompletionStatus.FAILED, CompletionStatus.UNAVAILABLE} or asset_result.value is None:
             return StageResult(None, asset_result.status, diagnostics)
+        step("analyzer", "test_content")
         content_result = self._test_content.analyze(context, facts, knowledge, asset_result.value)
         diagnostics = merge_diagnostics(diagnostics, content_result.diagnostics)
         if content_result.status in {CompletionStatus.FAILED, CompletionStatus.UNAVAILABLE} or content_result.value is None:
             return StageResult(None, content_result.status, diagnostics)
+        step("analyzer", "test_selection")
         test_result = self._test_selection.analyze(context, facts, knowledge, content_result.value)
         diagnostics = merge_diagnostics(diagnostics, test_result.diagnostics)
         if test_result.status in {CompletionStatus.FAILED, CompletionStatus.UNAVAILABLE} or test_result.value is None:
             return StageResult(None, test_result.status, diagnostics)
+        step("analyzer", "architecture_family")
         family_result = self._family.analyze(context, facts, knowledge, test_result.value)
         diagnostics = merge_diagnostics(diagnostics, family_result.diagnostics)
         if family_result.status in {CompletionStatus.FAILED, CompletionStatus.UNAVAILABLE} or family_result.value is None:
             return StageResult(None, family_result.status, diagnostics)
+        step("analyzer", "function_multiversion")
         multiversion_result = self._multiversion.analyze(context, facts, knowledge, family_result.value)
         diagnostics = merge_diagnostics(diagnostics, multiversion_result.diagnostics)
         if multiversion_result.status in {CompletionStatus.FAILED, CompletionStatus.UNAVAILABLE} or multiversion_result.value is None:
             return StageResult(None, multiversion_result.status, diagnostics)
+        step("analyzer", "candidate_usage")
         usage_result = self._usage.analyze(context, facts, knowledge, multiversion_result.value)
         diagnostics = merge_diagnostics(diagnostics, usage_result.diagnostics)
         if usage_result.status in {CompletionStatus.FAILED, CompletionStatus.UNAVAILABLE} or usage_result.value is None:

@@ -161,6 +161,7 @@ class GraphTable(Mapping):
         self.store._account(size)
 
 
+from ..progress import advance as report_count
 
 
 class Nodes(GraphTable):
@@ -190,6 +191,7 @@ class Nodes(GraphTable):
                             "data=excluded.data,digest=excluded.digest,marks=excluded.marks RETURNING rowid",
                             (key, entity.kind, entity.name, data, digest, _marks(entity.properties))).fetchone()
             self._recent = key, row[0]
+            report_count("entities", only="entity_index")
 
     def bind(self, evidence_id, item, header=None):
         # 行号来自同一张表的 UPSERT，重复 ID 保留原行号。共享符号仍按稳定 ID 取回。
@@ -491,6 +493,7 @@ class Edges(GraphTable):
                              _marks(item.metadata)))
             if self.deferred:
                 self._appended += 1
+            report_count("relations", only="relations")
 
     def __delitem__(self, key):
         self.charge(64)

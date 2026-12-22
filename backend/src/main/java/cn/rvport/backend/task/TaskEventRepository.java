@@ -42,7 +42,13 @@ public class TaskEventRepository {
     ) {
         TaskEventMetadata metadata = taskId == null ? TaskEventMetadata.empty() : metadataForTask(taskId);
         return append(projectId, taskId, eventType, status, progress, message, logLevel, logExcerpt,
-                metadata.stageId(), metadata.resource(), List.of());
+                metadata.stageId(), metadata.resource(), List.of(), null);
+    }
+
+    TaskEventView appendProgress(TaskView task, String messageEn) {
+        var metadata = metadataForTask(task.id());
+        return append(task.projectId(), task.id(), TaskEventType.PROGRESS, TaskStatus.RUNNING, task.progress(),
+                task.message(), null, null, metadata.stageId(), metadata.resource(), List.of(), messageEn);
     }
 
     public TaskEventView appendProjectContextChanged(
@@ -53,7 +59,7 @@ public class TaskEventRepository {
             String message
     ) {
         return append(projectId, null, TaskEventType.PROJECT_CONTEXT_CHANGED, null, null, message, null, null,
-                stageId, resource, changedFields);
+                stageId, resource, changedFields, null);
     }
 
     public TaskEventView appendSource(UUID projectId,UUID taskId,TaskEventType type,Map<String,Object> source,String message,String messageEn) {
@@ -83,9 +89,11 @@ public class TaskEventRepository {
             String logExcerpt,
             String stageId,
             TaskEventResource resource,
-            List<String> changedFields
+            List<String> changedFields,
+            String messageEn
     ) {
         TaskEventsRecord record = dsl.insertInto(TASK_EVENTS)
+                .set(MESSAGE_EN, messageEn)
                 .set(TASK_EVENTS.EVENT_ID, "evt_" + UUID.randomUUID())
                 .set(TASK_EVENTS.PROJECT_ID, projectId)
                 .set(TASK_EVENTS.TASK_ID, taskId)
@@ -102,7 +110,8 @@ public class TaskEventRepository {
                 .returning()
                 .fetchOne();
         TaskEventMetadata metadata = taskId == null ? TaskEventMetadata.empty() : metadataForTask(taskId);
-        return TaskEventView.from(record, metadata.taskType(), metadata.stageId(), resource(record, metadata.resource()), changedFields(record));
+        return TaskEventView.from(record, metadata.taskType(), metadata.stageId(), resource(record, metadata.resource()), changedFields(record))
+                .withSource(null, messageEn);
     }
 
     public List<TaskEventView> listAfter(UUID projectId, long lastEventId, int limit) {
@@ -163,7 +172,7 @@ public class TaskEventRepository {
             try { return result.withSource(objectMapper.readValue(record.get(SOURCE).data(),new TypeReference<Map<String,Object>>(){}),record.get(MESSAGE_EN)); }
             catch(JsonProcessingException ex) { throw new IllegalStateException("SOURCE_EVENT_PAYLOAD_INVALID",ex); }
         }
-        return result;
+        return result.withSource(null, record.get(MESSAGE_EN));
     }
 
     private TaskEventMetadata metadataForTask(UUID taskId) {

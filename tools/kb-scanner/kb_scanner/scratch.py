@@ -65,13 +65,25 @@ def reclaim(root, now):
 
 @contextmanager
 def scratch(excluded, warn, parent=None):
+    managed = os.environ.get("KB_SCANNER_SCRATCH_PARENT") if parent is None else None
+    if managed is not None:
+        parent = Path(managed)
+        try:
+            info = parent.lstat()
+            if (not parent.is_absolute() or parent.resolve(strict=True) != parent
+                    or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+                    or stat.S_IMODE(info.st_mode) != 0o700):
+                raise ResourceFailure("scratch-unavailable")
+        except (OSError, RuntimeError) as exc:
+            raise ResourceFailure("scratch-unavailable") from exc
     base = Path(parent or tempfile.gettempdir()).resolve()
     root = base / f"kb-scanner-{os.getuid()}"
     ready = False
     try:
         for entry in excluded:
             path = Path(entry).resolve()
-            if root.is_relative_to(path) or path.is_relative_to(root):
+            boundary = base if managed is not None else root
+            if boundary.is_relative_to(path) or path.is_relative_to(boundary):
                 raise ResourceFailure("scratch-unavailable")
         root.mkdir(mode=0o700, exist_ok=True)
         info = root.lstat()
@@ -84,6 +96,9 @@ def scratch(excluded, warn, parent=None):
             lock = (directory / ".owner").open("xb")
             with lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
+                # Java FileChannel uses POSIX record locks, independent of flock.
+                if managed is not None:
+                    fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 lock.write(MARK)
                 lock.flush()
                 ready = True
