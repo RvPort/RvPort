@@ -3,15 +3,21 @@ import {
   ArrowRightOutlined,
   CloudServerOutlined,
   CodeOutlined,
-  DownOutlined,
   ProjectOutlined,
   ThunderboltOutlined
 } from '@ant-design/icons'
-import { Popover, Tooltip } from 'antd'
+import { Tooltip } from 'antd'
 
-import { getProjectTaskTypeText, projectTaskStatusText } from '@/config/project-status'
+import {
+  getProjectTaskMessage,
+  getProjectTaskProgress,
+  getProjectTaskTone,
+  getProjectTaskTypeText,
+  projectTaskStatusText
+} from '@/config/project-status'
 import type { ProjectOverview, ProjectOverviewTask } from '@/types/project'
-import { formatDateTime } from '@/utils/display'
+
+import ProjectHistory from './ProjectHistory'
 
 import styles from '../index.module.scss'
 const activeTaskStatuses: ProjectOverviewTask['status'][] = ['RUNNING', 'QUEUED', 'PENDING']
@@ -40,84 +46,6 @@ function getTaskStatusClass(status: ProjectOverviewTask['status']) {
   return styles.taskStatusPending
 }
 
-function getTaskTone(task?: ProjectOverviewTask) {
-  if (!task) return 'empty'
-  if (task.status === 'FAILED' || task.status === 'TIMEOUT') return 'error'
-  if (task.status === 'RUNNING' || task.status === 'QUEUED') return 'running'
-  if (task.status === 'SUCCEEDED') return 'success'
-  return 'pending'
-}
-
-function isActiveTask(task: ProjectOverviewTask) {
-  return activeTaskStatuses.includes(task.status)
-}
-
-function getTaskDisplayTime(task: ProjectOverviewTask) {
-  if (isActiveTask(task)) {
-    return task.startedAt ?? task.queuedAt ?? task.createdAt
-  }
-  return task.finishedAt ?? task.startedAt ?? task.createdAt
-}
-
-function RecentTasksList({
-  currentTaskId,
-  tasks
-}: {
-  currentTaskId?: string
-  tasks: ProjectOverviewTask[]
-}) {
-  return (
-    <div className={styles.recentTasksPopover}>
-      <div className={styles.recentTasksPopoverHeading}>
-        <strong>最近任务</strong>
-        <span>最多 5 条</span>
-      </div>
-      <ol aria-label="最近任务列表" className={styles.recentTasksList}>
-        {tasks.slice(0, 5).map((task) => {
-          const active = isActiveTask(task)
-          const progress = Math.min(100, Math.max(0, task.progress ?? 0))
-
-          return (
-            <li className={styles.recentTaskItem} data-task-tone={getTaskTone(task)} key={task.id}>
-              <div className={styles.recentTaskTitleLine}>
-                <span aria-hidden="true" className={styles.recentTaskDot} />
-                <strong>{getProjectTaskTypeText(task.type)}</strong>
-                {active && task.id === currentTaskId ? (
-                  <span className={styles.recentTaskCurrent}>当前</span>
-                ) : null}
-                <span className={styles.recentTaskStatus}>
-                  {projectTaskStatusText[task.status]}
-                </span>
-              </div>
-              <div className={styles.recentTaskDetailLine}>
-                <time dateTime={getTaskDisplayTime(task)}>
-                  {formatDateTime(getTaskDisplayTime(task))}
-                </time>
-                <span aria-hidden="true" className={styles.recentTaskSeparator}>
-                  ·
-                </span>
-                <span className={styles.recentTaskMessage} title={task.message ?? undefined}>
-                  {task.message || (active ? '任务正在执行' : '任务已结束')}
-                </span>
-                {active && task.progress !== null ? (
-                  <span className={styles.recentTaskProgressValue}>{task.progress}%</span>
-                ) : null}
-              </div>
-              {active && task.progress !== null ? (
-                <progress
-                  aria-label={`${getProjectTaskTypeText(task.type)}进度`}
-                  max={100}
-                  value={progress}
-                />
-              ) : null}
-            </li>
-          )
-        })}
-      </ol>
-    </div>
-  )
-}
-
 export default function SummaryCards({
   compact = false,
   overview
@@ -133,6 +61,13 @@ export default function SummaryCards({
   const currentTask = getCurrentTask(overview.recentTasks)
   const hasActiveTask = currentTask ? activeTaskStatuses.includes(currentTask.status) : false
 
+  const history = (
+    <ProjectHistory
+      projectId={overview.project.id}
+      currentTaskId={hasActiveTask ? currentTask?.id : undefined}
+    />
+  )
+  const message = getProjectTaskMessage(currentTask?.message)
   if (compact) {
     return (
       <section aria-label="项目紧凑摘要" className={styles.compactSummary}>
@@ -204,7 +139,7 @@ export default function SummaryCards({
         <article
           aria-label="执行上下文"
           className={`${styles.compactSummaryItem} ${styles.compactSummaryTask}`}
-          data-task-tone={getTaskTone(currentTask)}
+          data-task-tone={getProjectTaskTone(currentTask?.status)}
         >
           <ThunderboltOutlined aria-hidden="true" className={styles.compactSummaryIcon} />
           <div>
@@ -219,6 +154,7 @@ export default function SummaryCards({
                   {projectTaskStatusText[currentTask.status]}
                 </small>
               ) : null}
+              {history}
             </div>
           </div>
         </article>
@@ -298,36 +234,18 @@ export default function SummaryCards({
 
         <article
           className={`${styles.summaryCard} ${styles.taskSummaryCard}`}
-          data-task-tone={getTaskTone(currentTask)}
+          data-task-tone={getProjectTaskTone(currentTask?.status)}
         >
           <div className={styles.cardHeading}>
             <span>执行上下文</span>
-            {overview.recentTasks.length > 0 ? (
-              <Popover
-                arrow={false}
-                content={
-                  <RecentTasksList currentTaskId={currentTask?.id} tasks={overview.recentTasks} />
-                }
-                placement="bottomRight"
-                trigger="click"
-              >
-                <button
-                  aria-label={`查看最近 ${overview.recentTasks.length} 条任务`}
-                  className={styles.recentTasksTrigger}
-                  type="button"
-                >
-                  最近任务 {overview.recentTasks.length}
-                  <DownOutlined aria-hidden="true" />
-                </button>
-              </Popover>
-            ) : null}
+            {history}
           </div>
           <div className={styles.endpointBody}>
             <span className={`${styles.endpointIcon} ${styles.taskIcon}`}>
               <ThunderboltOutlined aria-hidden="true" />
             </span>
             <div className={styles.endpointContent}>
-              <span>当前任务</span>
+              <span>{currentTask && !hasActiveTask ? '上次任务' : '当前任务'}</span>
               {currentTask ? (
                 <Fragment>
                   <div
@@ -339,13 +257,13 @@ export default function SummaryCards({
                       <span className={getTaskStatusClass(currentTask.status)}>
                         {projectTaskStatusText[currentTask.status]}
                       </span>
-                      {hasActiveTask && currentTask.progress !== null ? (
-                        <span>{currentTask.progress}%</span>
+                      {hasActiveTask && currentTask.progress != null ? (
+                        <span>{getProjectTaskProgress(currentTask.progress)}%</span>
                       ) : null}
                     </div>
                   </div>
-                  <small className={styles.taskMessage} title={currentTask.message ?? undefined}>
-                    {currentTask.message || (hasActiveTask ? '任务正在执行' : '最近任务已结束')}
+                  <small className={styles.taskMessage} title={message || undefined}>
+                    {message || (hasActiveTask ? '任务正在执行' : '最近任务已结束')}
                   </small>
                 </Fragment>
               ) : (

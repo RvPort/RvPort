@@ -8,6 +8,7 @@ import StageSurface from '../components/StageSurface'
 import type { StageDrawerProps } from '../types'
 import AnalysisHistory from './components/AnalysisHistory'
 import AnalysisResults from './components/AnalysisResults'
+import FixHistory from './components/FixHistory'
 import { isCurrentAnalysisContext } from './components/presentation'
 import { dependencyReadinessPresentation } from './components/readinessPresentation'
 import { DependencyResultFooter, ResultDetail } from './components/ResultDetail'
@@ -101,6 +102,11 @@ export default function RvDependencyAnalysis({
         ) : undefined
       }
     >
+      {projectId && (view.type === 'history' || view.type === 'latest') && (
+        <div>
+          <FixHistory projectId={projectId} />
+        </div>
+      )}
       {view.type === 'latest-result' || view.type === 'history-result' ? (
         <ResultDetail
           isError={selectedResultQuery.isError}

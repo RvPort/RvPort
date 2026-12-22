@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Input, Select } from 'antd'
 
 import type { ReviewListParams } from '@/types/project/assessment-review'
+import { normalizeFilterValue, withAllFilterOption } from '@/utils/filterOptions'
 
 import {
   type MigrationReviewState,
@@ -15,10 +16,12 @@ import styles from './AssessmentWorkspace.module.scss'
 
 export default function ReviewListFilters({
   params,
+  showSuggestions = true,
   filter,
   migrationState,
   onMigrationStateChange
 }: {
+  showSuggestions?: boolean
   params: ReviewListParams
   filter: (key: keyof ReviewListParams, value: string | undefined) => void
   migrationState?: MigrationReviewState
@@ -40,58 +43,72 @@ export default function ReviewListFilters({
           onSearch={(value) => filter('keyword', value.trim())}
         />
         <Select
+          virtual={false}
           allowClear
           aria-label="筛选问题状态"
           placeholder="全部状态"
           value={params.reviewState}
-          options={Object.entries(reviewStateLabels).map(([value, label]) => ({
-            value,
-            label
-          }))}
-          onChange={(value) => filter('reviewState', value)}
+          options={withAllFilterOption(
+            Object.entries(reviewStateLabels).map(([value, label]) => ({
+              value,
+              label
+            }))
+          )}
+          onChange={(value) => filter('reviewState', normalizeFilterValue(value))}
         />
         <Select
+          virtual={false}
           allowClear
           aria-label="筛选迁移状态"
           placeholder="全部迁移状态"
           value={migrationState}
-          options={migrationStateOptions}
-          onChange={onMigrationStateChange}
+          options={withAllFilterOption(migrationStateOptions)}
+          onChange={(value) =>
+            onMigrationStateChange(normalizeFilterValue(value) as MigrationReviewState | undefined)
+          }
         />
         <Select
+          virtual={false}
           allowClear
           aria-label="筛选问题来源"
           placeholder="全部分析来源"
           value={params.sourceType}
-          options={Object.entries(reviewSourceLabels).map(([value, label]) => ({
-            value,
-            label
-          }))}
-          onChange={(value) => filter('sourceType', value)}
+          options={withAllFilterOption(
+            Object.entries(reviewSourceLabels).map(([value, label]) => ({
+              value,
+              label
+            }))
+          )}
+          onChange={(value) => filter('sourceType', normalizeFilterValue(value))}
         />
         <Select
+          virtual={false}
           allowClear
           aria-label="筛选条目来源"
           placeholder="扫描与人工"
           value={params.origin}
-          options={[
+          options={withAllFilterOption([
             { value: 'SCANNER', label: '扫描发现' },
             { value: 'MANUAL', label: '人工补充' }
-          ]}
-          onChange={(value) => filter('origin', value)}
+          ])}
+          onChange={(value) => filter('origin', normalizeFilterValue(value))}
         />
-        <Select
-          allowClear
-          aria-label="筛选 AI 增强建议"
-          placeholder="AI 建议过滤"
-          value={params.enhancement}
-          options={[
-            { value: 'PROPOSED', label: '有 AI 建议' },
-            { value: 'REMOVE', label: 'AI 建议剔除' },
-            { value: 'ADJUST', label: 'AI 建议优化' }
-          ]}
-          onChange={(value) => filter('enhancement', value)}
-        />
+        {showSuggestions ? (
+          <Select
+            virtual={false}
+            allowClear
+            aria-label="筛选 AI 建议"
+            placeholder="全部 AI 建议"
+            value={params.enhancement}
+            options={withAllFilterOption([
+              { value: 'PROPOSED', label: '全部待处理建议' },
+              { value: 'REMOVE', label: '待处理 · 排除' },
+              { value: 'ADJUST', label: '待处理 · 调整' },
+              { value: 'INSERT', label: '待处理 · 新增' }
+            ])}
+            onChange={(value) => filter('enhancement', normalizeFilterValue(value))}
+          />
+        ) : null}
       </div>
     </div>
   )

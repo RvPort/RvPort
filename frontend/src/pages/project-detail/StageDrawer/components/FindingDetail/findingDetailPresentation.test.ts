@@ -6,7 +6,6 @@ import {
   formatFindingLocation,
   getCompletionLabel,
   getEvidenceKindLabel,
-  getEvidenceRelationLabel,
   getFindingDetailModel,
   getFindingSourceLocation,
   getReachabilityLabel,
@@ -142,8 +141,6 @@ it('represents missing legacy line bounds and source positions without invented 
   expect(
     formatFindingLocation({ file: 'a.c', span: { start: { line: 2 }, end: { line: 2 } } })
   ).toBe('a.c:2')
-  expect(getEvidenceRelationLabel()).toBeUndefined()
-  expect(getEvidenceRelationLabel('plugin-relation')).toBe('plugin-relation')
   expect(getEvidenceKindLabel()).toBe('证据')
   expect(getEvidenceKindLabel('plugin-step')).toBe('plugin-step')
   expect(getReasonCodeLabel()).toBe('暂无数据')

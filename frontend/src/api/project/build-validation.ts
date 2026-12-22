@@ -71,6 +71,17 @@ export function getProjectTask(taskId: string, config?: { suppressErrorToast?: b
   return request.get<BackendTask>(`/tasks/${taskId}`, config)
 }
 
+// 合并预览可能借用 stdout 或 stderr 的编号，下载前须核对实际日志类型。
+export function getCombinedTaskLog(taskId: string, signal: AbortSignal) {
+  return request.get<
+    PageResponse<{ id: string; projectId: string; taskId: string; logType: string }>
+  >(`/tasks/${taskId}/logs`, {
+    params: { logType: 'COMBINED', page: 1, pageSize: 1 },
+    signal,
+    suppressErrorToast: true
+  })
+}
+
 export function getProjectTaskLogContent(
   taskId: string,
   params: { lines?: number; offset?: number; type: ProjectTaskLogContentType },

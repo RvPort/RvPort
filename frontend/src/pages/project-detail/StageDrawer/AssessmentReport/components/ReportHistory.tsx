@@ -5,7 +5,9 @@ import BaseTable from '@/components/BaseTable'
 import type { ProjectEvaluationReport } from '@/types/project'
 import { formatDateTime, getTaskStatusPresentation } from '@/utils/display'
 
+import { HistoryButton } from '../../../components/RunHistory'
 import { projectQueryKeys } from '../../../queryKeys'
+import ReportCompare from './ReportCompare'
 
 import tableButtons from '@/styles/tableButtons.module.scss'
 
@@ -84,9 +86,20 @@ export default function ReportHistory({
         {
           title: '操作',
           render: (_, row) => (
-            <Button className={tableButtons.textButton} type="link" onClick={() => onOpen(row.id)}>
-              查看
-            </Button>
+            <>
+              <Button
+                className={tableButtons.textButton}
+                type="link"
+                onClick={() => onOpen(row.id)}
+              >
+                查看
+              </Button>
+              {row.status === 'SUCCEEDED' && (
+                <HistoryButton title="报告对比" label="对比">
+                  <ReportCompare target={row} />
+                </HistoryButton>
+              )}
+            </>
           )
         }
       ]}

@@ -7,10 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createPatchModels } from '@/pages/project-detail/MigrationRun/patch'
 
 import { evidence, example, listings, reviewFile, scanFinding } from './fixture'
-import {
-  demoPauseMs,
-  isTourHidden
-} from './model'
+import { demoPauseMs, isTourHidden } from './model'
 import ProjectActions from './ProjectActions'
 
 vi.mock('@/pages/project-detail/Workflow', () => ({
@@ -74,12 +71,21 @@ describe('项目首页导览', () => {
     expect(original.value).toBe(evidence.snippet)
     expect(original.value).toBe(listings.x86.lines.join('\n'))
     expect(modified.value).toBe(listings.riscv.lines.join('\n'))
-    expect(original.value.split('\n')[original.lineNumbers.indexOf(example.line)]).toContain('cmovl eax, esi')
-    expect(modified.value.split('\n')[modified.lineNumbers.indexOf(example.line)]).toContain('max a0, a0, a1')
+    expect(original.value.split('\n')[original.lineNumbers.indexOf(example.line)]).toContain(
+      'cmovl eax, esi'
+    )
+    expect(modified.value.split('\n')[modified.lineNumbers.indexOf(example.line)]).toContain(
+      'max a0, a0, a1'
+    )
   })
 
   it('仅沿用明确选择过的不再显示偏好，忽略旧的计时和浏览记录', () => {
-    for (const value of ['dismissed', 'completed', '{', JSON.stringify({ nextShowAt: Date.now() + 86400000 })]) {
+    for (const value of [
+      'dismissed',
+      'completed',
+      '{',
+      JSON.stringify({ nextShowAt: Date.now() + 86400000 })
+    ]) {
       localStorage.setItem('rvport.project-onboarding.v1.legacy', value)
       expect(isTourHidden('legacy')).toBe(false)
     }
@@ -103,7 +109,7 @@ describe('项目首页导览', () => {
 
     const revisit = showActions('first-visit')
     await actor.click(await screen.findByRole('checkbox', { name: '不再显示此导览' }))
-    expect(screen.getByRole('dialog')).toBeVisible()
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeVisible())
     revisit.unmount()
     const hidden = showActions('first-visit', vi.fn(), true)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -113,8 +119,12 @@ describe('项目首页导览', () => {
   })
 
   it('浏览器禁用存储时仍可在当前会话记住勾选', async () => {
-    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked') })
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked') })
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('blocked')
+    })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('blocked')
+    })
     const actor = userEvent.setup()
     const first = showActions('storage-blocked')
     await actor.click(await screen.findByRole('checkbox', { name: '不再显示此导览' }))
@@ -139,7 +149,8 @@ describe('项目首页导览', () => {
     await actor.click(within(canvas).getByRole('button', { name: 'assets' }))
     expect(screen.getByText('本例上传 ZIP，也可从 Git 导入。')).toBeVisible()
     expect(screen.getByRole('button', { name: '上传源码' })).toBeVisible()
-    for (const name of ['进入知识库扫描', '进入结果评估', '进入AI 迁移流程']) await clickButton(actor, name)
+    for (const name of ['进入知识库扫描', '进入结果评估', '进入AI 迁移流程'])
+      await clickButton(actor, name)
     const repair = await screen.findByRole('group', { name: 'AI 迁移流程导览' })
     expect(screen.getByTestId('workflow-preview')).toBe(canvas)
     expect(canvas).toHaveTextContent('manual')
@@ -156,7 +167,10 @@ describe('项目首页导览', () => {
     const preference = controls.getByRole('checkbox', { name: '不再显示此导览' })
     expect(preference).toBeChecked()
     await actor.click(preference)
-    expect(controls.getByRole('button', { name: '迁移后 · RISC-V' })).toHaveAttribute('aria-pressed', 'true')
+    expect(controls.getByRole('button', { name: '迁移后 · RISC-V' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
     expect(controls.getByRole('mark')).toHaveTextContent(/^max$/)
     await actor.click(controls.getByRole('button', { name: '迁移前 · x86' }))
     expect(controls.getByRole('mark')).toHaveTextContent('cmovl')

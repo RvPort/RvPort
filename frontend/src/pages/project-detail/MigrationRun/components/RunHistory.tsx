@@ -36,12 +36,14 @@ export default function RunHistory({
   run,
   initialPath,
   version,
-  readOnly
+  readOnly,
+  expanded
 }: {
   projectId: string
   run: AiMigrationRun
   version: ReturnType<typeof useMigrationVersion>
   initialPath?: string
+  expanded?: boolean
   readOnly?: boolean
 }) {
   const [pathOverride, setPath] = useState<string>()
@@ -71,7 +73,13 @@ export default function RunHistory({
       />
     ) : null
   }
-  const locked = readOnly || active || rollback.isPending || history.isFetching || history.isError
+  const locked =
+    readOnly ||
+    !version.current ||
+    active ||
+    rollback.isPending ||
+    history.isFetching ||
+    history.isError
   const snapshot = workspace.isSuccess && !workspace.isFetching ? workspace.data : undefined
   const hasSnapshot = Boolean(snapshot?.headCommit) && Number.isInteger(snapshot?.workspaceVersion)
   const canConfirm =
@@ -94,20 +102,25 @@ export default function RunHistory({
         }
       }
     }
-    rollback.mutate(submission, {
-      onSuccess: (result) => {
-        if (result.state === 'COMPLETED') setDialog(undefined)
+    rollback.mutate(
+      { ...submission, resume: Boolean(attempt) },
+      {
+        onSuccess: (result) => {
+          if (result.state === 'COMPLETED') setDialog(undefined)
+        }
       }
-    })
+    )
   }
 
-  return (
+  const content = (
     <section className={styles.history} aria-label="运行版本历史">
       <div className={styles.historyToolbar}>
-        <h3>
-          <HistoryOutlined aria-hidden />
-          版本历史
-        </h3>
+        {(!active || expanded) && (
+          <h3>
+            <HistoryOutlined aria-hidden />
+            版本历史
+          </h3>
+        )}
         <Select
           className={styles.historySelect}
           size="small"
@@ -135,12 +148,12 @@ export default function RunHistory({
               size="small"
               disabled={locked}
               onClick={() => {
-                setTarget(attempt?.body.target ?? (entry.current ? undefined : 'hard'))
+                setTarget(attempt?.body.target)
                 model.prepareRollback()
                 setDialog('rollback')
               }}
             >
-              回滚版本
+              {entry.current ? '丢弃未提交修改' : '回滚到此版本'}
             </Button>
           )}
         </div>
@@ -204,6 +217,9 @@ export default function RunHistory({
       >
         <Flex vertical gap={12}>
           <div>
+            当前迁移提交：<code>{version.current?.shortHash}</code>
+          </div>
+          <div>
             所选提交：<code>{entry.shortHash}</code>
           </div>
           {attempt || hasSnapshot ? (
@@ -248,11 +264,27 @@ export default function RunHistory({
             </Flex>
           </Radio.Group>
           {target ? (
-            <div>{rollbackModes.find((mode) => mode.value === target)?.description}</div>
+            <div role="note">
+              <p>{rollbackModes.find((mode) => mode.value === target)?.description}</p>
+              {target === 'hard' ? (
+                <p>如果本次运行曾发布，回滚也会更新项目源码。请先核对项目版本。</p>
+              ) : (
+                <p>此操作只改变迁移工作区，不发布到项目源码。</p>
+              )}
+              <p>无法预览完整文件差异。回滚后请重新验证，原验证记录仅供参考。</p>
+            </div>
           ) : null}
           {model.error ? <Alert type="error" title={model.error} showIcon /> : null}
         </Flex>
       </BaseModal>
     </section>
+  )
+  return active && !expanded ? (
+    <details className={styles.runningHistory}>
+      <summary>版本历史</summary>
+      {content}
+    </details>
+  ) : (
+    content
   )
 }

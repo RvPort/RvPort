@@ -9,7 +9,11 @@ const { request } = vi.hoisted(() => ({
 
 vi.mock('../request', () => ({ default: request }))
 
-import { getProjectTaskLogContent, getProjectTaskLogIncrements } from './build-validation'
+import {
+  getCombinedTaskLog,
+  getProjectTaskLogContent,
+  getProjectTaskLogIncrements
+} from './build-validation'
 
 describe('task log API contract', () => {
   beforeEach(() => {
@@ -36,5 +40,15 @@ describe('task log API contract', () => {
         stderrOffset: 200
       }
     })
+  })
+})
+
+it('checks the combined resource without using the preview log id', () => {
+  const { signal } = new AbortController()
+  getCombinedTaskLog('task-1', signal)
+  expect(request.get).toHaveBeenCalledWith('/tasks/task-1/logs', {
+    params: { pageSize: 1, page: 1, logType: 'COMBINED' },
+    suppressErrorToast: true,
+    signal
   })
 })

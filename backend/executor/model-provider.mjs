@@ -109,7 +109,9 @@ export default function (pi) {
   pi.registerProvider("model-provider", {
     name: "Model Provider",
     baseUrl: baseUrl,
-    apiKey: "API_KEY",
+    // pi 1.x：apiKey 支持 "$NAME" / "${NAME}" 环境插值、字面值与 "!command"；
+    // 裸 "API_KEY" 会被当成字面密钥（0.73 的"环境变量名"语义已变，否则网关 401）。
+    apiKey: "$API_KEY",
     api: "openai-completions",
     models: [
       {

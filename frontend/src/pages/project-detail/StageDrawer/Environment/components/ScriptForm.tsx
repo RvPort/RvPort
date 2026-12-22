@@ -46,7 +46,7 @@ export default function ScriptForm({ environment, busy = false }: ScriptFormProp
             { type: 'number', min: 1, max: 86400, message: '超时时间需介于 1 至 86400 秒' }
           ]}
         >
-          <InputNumber addonAfter="秒" className={styles.fullWidth} max={86400} min={1} />
+          <InputNumber suffix="秒" className={styles.fullWidth} max={86400} min={1} />
         </Form.Item>
       </div>
       {isCustomScript ? (

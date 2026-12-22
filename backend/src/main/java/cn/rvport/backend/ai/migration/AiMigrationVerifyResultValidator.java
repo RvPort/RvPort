@@ -131,36 +131,14 @@ public final class AiMigrationVerifyResultValidator {
                 roundsExceeded, null);
     }
 
-    /** DONE 合同分支：verify_result.json 存在可解析且 status ∈ {PASS, PARTIAL} 才判成功。 */
+    /**
+     * DONE 合同分支：stdout 说 DONE 但结论文件缺失/坏 JSON/status=FAIL 或杂值（与 DONE 矛盾），
+     * 或 status ∈ {PASS, PARTIAL}——后者在 validate 主通道（judgeDoneFromConclusion）已判成功，
+     * 到达此方法时该形态不可复现；统一收敛为不可重试 OUTPUT_INVALID。
+     */
     private Verdict judgeDone(String finalLine, Path verifyResultJson) {
-        JsonNode verifyResult = readVerifyResult(verifyResultJson);
-        JsonNode statusNode = verifyResult == null ? null : verifyResult.get("status");
-        String status = statusNode == null || statusNode.isNull() ? null : statusNode.asText();
-        if (!"PASS".equals(status) && !"PARTIAL".equals(status)) {
-            // json 缺失/坏 JSON/status=FAIL（与 DONE 合同行矛盾）/status 杂值 → 不可重试
-            return new Verdict(false, finalLine, null, false, 0, 0, 0, 0, false,
-                    TaskErrorCode.AI_MIGRATION_VERIFY_OUTPUT_INVALID);
-        }
-        boolean partial = verifyResult.path("partial").asBoolean(false);
-        int targetCount = 0;
-        int passed = 0;
-        int failed = 0;
-        int skipped = 0;
-        boolean roundsExceeded = false;
-        for (JsonNode target : verifyResult.path("targets")) {
-            targetCount++;
-            JsonNode caseStats = target.get("caseStats");
-            if (caseStats != null && caseStats.isObject()) {
-                passed += caseStats.path("passed").asInt(0);
-                failed += caseStats.path("failed").asInt(0);
-                skipped += caseStats.path("skipped").asInt(0);
-            }
-            if (target.path("reflow").path("rounds").asInt(0) > REFLOW_ROUNDS_LIMIT) {
-                roundsExceeded = true;
-            }
-        }
-        return new Verdict(true, finalLine, status, partial, targetCount, passed, failed, skipped,
-                roundsExceeded, null);
+        return new Verdict(false, finalLine, null, false, 0, 0, 0, 0, false,
+                TaskErrorCode.AI_MIGRATION_VERIFY_OUTPUT_INVALID);
     }
 
     /**

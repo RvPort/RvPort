@@ -14,6 +14,14 @@ import MigrationRun from '.'
 import { makeMigrationRun, makeMigrationTask, samplePatch, sampleResult } from './testFixtures'
 
 const api = vi.hoisted(() => ({
+  verifications: vi.fn(),
+  optimizationResult: vi.fn(),
+  optimizations: vi.fn(),
+  reports: vi.fn(),
+  fixDiff: vi.fn(),
+  optimizeDiff: vi.fn(),
+  createVerify: vi.fn(),
+  createOptimize: vi.fn(),
   run: vi.fn(),
   runs: vi.fn(),
   artifact: vi.fn(),
@@ -29,6 +37,15 @@ const api = vi.hoisted(() => ({
   save: vi.fn()
 }))
 vi.mock('@/api/project/ai-migration', () => ({
+  getMigrationVerifications: api.verifications,
+  getOptimizationResult: api.optimizationResult,
+  getMigrationOptimizationArtifactDownloadUrl: () => '/download',
+  getMigrationOptimizations: api.optimizations,
+  createMigrationVerification: api.createVerify,
+  createMigrationOptimization: api.createOptimize,
+  getVerificationReports: api.reports,
+  getVerificationFixDiff: api.fixDiff,
+  getOptimizationDiff: api.optimizeDiff,
   getAiMigrationRun: api.run,
   getProjectAiMigrations: api.runs,
   getAiMigrationHistory: api.history,
@@ -93,10 +110,6 @@ vi.mock('@monaco-editor/react', () => ({
     </div>
   )
 }))
-vi.mock('../StageDrawer/components/TaskLogPanel', () => ({
-  TaskLogPanel: ({ taskId }: { taskId: string }) => <div>日志 {taskId}</div>
-}))
-
 const artifacts = [
   { id: 'artifact-diff', artifactType: 'MIGRATION_DIFF_V1' },
   { id: 'artifact-result', artifactType: 'MIGRATION_RESULT_V1' }
@@ -130,6 +143,10 @@ async function openDownloads() {
 beforeEach(() => {
   vi.restoreAllMocks()
   vi.resetAllMocks()
+  api.verifications.mockResolvedValue([])
+  api.optimizations.mockResolvedValue([])
+  api.reports.mockResolvedValue([])
+  api.fixDiff.mockResolvedValue({ hasFixes: false })
   api.content.mockResolvedValue({ logs: {} })
   const empty = { content: '', returnedEvents: 0 }
   api.increments.mockResolvedValue({
@@ -142,7 +159,14 @@ beforeEach(() => {
   api.runs.mockResolvedValue({ items: [completed()], page: 0, total: 1, pageSize: 20 })
   api.run.mockResolvedValue(completed())
   api.history.mockResolvedValue([
-    { hash: 'head', shortHash: 'head', reason: 'stage-end-success', label: '运行成功', structured: true, current: true }
+    {
+      hash: 'head',
+      shortHash: 'head',
+      reason: 'stage-end-success',
+      label: '运行成功',
+      structured: true,
+      current: true
+    }
   ])
   api.artifact.mockImplementation(async (_, kind) => ({
     kind,
@@ -167,7 +191,8 @@ it.each(['', '?view=review'])(
     })
     api.history.mockRejectedValue(new Error('历史提交不可用'))
     render(view)
-    await userEvent.click(await screen.findByRole('button', { name: /AI 迁移.*已完成/ }))
+    if (view) await userEvent.click(await screen.findByRole('button', { name: '返回运行概览' }))
+    await userEvent.click(await screen.findByRole('button', { name: '执行记录' }))
     expect(await screen.findByRole('button', { name: /模型说明.*检查结束/ })).toBeInTheDocument()
     expect(api.content).toHaveBeenCalledExactlyOnceWith(
       'task-1',
@@ -176,7 +201,7 @@ it.each(['', '?view=review'])(
     )
     expect(api.history).toHaveBeenCalledTimes(1)
     expect(api.increments).not.toHaveBeenCalled()
-    expect(screen.queryByRole('button', { name: /查看.*日志/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /日志/ })).toBeVisible()
   }
 )
 
@@ -201,8 +226,9 @@ it.each([false, true])(
     render('?view=review')
     await screen.findByRole('region', { name: '文件审阅' })
     await waitFor(() => expect(api.content).toHaveBeenCalled())
-    const activity = screen.getByRole('region', { name: '运行流程' })
-    await userEvent.click(within(activity).getByRole('button', { name: /AI 迁移.*已完成/ }))
+    await userEvent.click(screen.getByRole('button', { name: '返回运行概览' }))
+    await userEvent.click(screen.getByRole('button', { name: '执行记录' }))
+    const activity = screen.getByRole('region', { name: '迁移执行记录' })
     Object.defineProperties(activity, {
       clientHeight: { value: 200 },
       scrollHeight: { get: () => (activity.textContent?.includes('迁移结束') ? 800 : 400) }
@@ -211,7 +237,7 @@ it.each([false, true])(
     fireEvent.scroll(activity)
     await act(async () => finish())
     await within(activity).findByRole('button', { name: /模型说明.*迁移结束/ })
-    expect(activity.scrollTop).toBe(readingEarlier ? 60 : 600)
+    expect(activity.scrollTop).toBe(readingEarlier ? 60 : 200)
   }
 )
 
@@ -237,6 +263,7 @@ it('shows version history on entry and refreshes the commits when the workspace 
       exact: true
     })
   )
+  await userEvent.click(await screen.findByRole('button', { name: '版本历史' }))
   const history = await screen.findByRole('region', { name: '运行版本历史' })
   const version = await within(history).findByRole('combobox', { name: '历史提交' })
   expect(within(history).queryByRole('button', { name: '查看该版本文件' })).not.toBeInTheDocument()
@@ -251,7 +278,7 @@ it('enables the full source and patch series downloads only when the run publish
   const page = render()
   await waitFor(() => expect(screen.getByRole('button', { name: '下载产物' })).toBeEnabled())
   const downloads = await openDownloads()
-  expect(downloads.getByRole('menuitem', { name: '下载完整源码' })).toHaveAttribute(
+  expect(downloads.getByRole('menuitem', { name: '下载源码快照' })).toHaveAttribute(
     'aria-disabled',
     'true'
   )
@@ -274,7 +301,7 @@ it('enables the full source and patch series downloads only when the run publish
       queryKey: projectQueryKeys.aiMigrationRun('project-1', 'run-1')
     })
   )
-  expect(await downloads.findByRole('link', { name: '下载完整源码' })).toHaveAttribute(
+  expect(await downloads.findByRole('link', { name: '下载源码快照' })).toHaveAttribute(
     'href',
     '/api/ai-migrations/run-1/artifacts/source/download?artifactVersion=3'
   )
@@ -282,7 +309,7 @@ it('enables the full source and patch series downloads only when the run publish
     'href',
     '/api/ai-migrations/run-1/artifacts/patch-series/download?artifactVersion=3'
   )
-  expect(await downloads.findByRole('link', { name: '下载补丁' })).toHaveAttribute(
+  expect(await downloads.findByRole('link', { name: '下载迁移补丁' })).toHaveAttribute(
     'href',
     '/api/ai-migrations/run-1/artifacts/diff/download?artifactVersion=3'
   )
@@ -314,10 +341,8 @@ it('shows active migration progress when there is no associated KB scan', async 
   api.run.mockResolvedValue(makeMigrationRun({ scanRunId: null }))
   api.task.mockResolvedValue(makeMigrationTask({ message: '正在生成迁移补丁' }))
   render()
-  const activity = await screen.findByRole('region', { name: '运行流程' })
+  const activity = await screen.findByRole('region', { name: '迁移执行记录' })
   expect(await within(activity).findByText('正在生成迁移补丁')).toBeVisible()
-  const header = within(activity).getByText('运行流程').closest('header')!
-  expect(within(header).queryByRole('button', { name: /查看.*日志/ })).not.toBeInTheDocument()
   const execution = within(activity).getByRole('region', { name: '执行动态' })
   expect(within(execution).queryByRole('button', { name: '查看原始日志' })).not.toBeInTheDocument()
   expect(within(activity).queryByText(/关联扫描/)).not.toBeInTheDocument()
@@ -349,7 +374,7 @@ it.each(['RUNNING', 'SUCCEEDED'] as const)(
     expect(command).toBeVisible()
     expect(command).toHaveTextContent('$ make check')
     expect(api.content).toHaveBeenCalledTimes(status === 'RUNNING' ? 0 : 1)
-    expect(Boolean(screen.queryByRole('button', { name: '查看诊断日志' }))).toBe(
+    expect(Boolean(screen.queryByRole('link', { name: '查看诊断日志' }))).toBe(
       status === 'SUCCEEDED'
     )
   }
@@ -361,7 +386,7 @@ it.each(['FAILED', 'TIMEOUT', 'CANCELLED'] as const)(
     api.run.mockResolvedValue(makeMigrationRun({ status }))
     api.task.mockResolvedValue(makeMigrationTask({ status }))
     render()
-    expect(await screen.findByRole('button', { name: '查看诊断日志' })).toBeVisible()
+    expect(await screen.findByRole('link', { name: '查看诊断日志' })).toBeVisible()
   }
 )
 
@@ -369,7 +394,7 @@ it('uses historical logs if the run has ended and task details cannot be read', 
   api.run.mockResolvedValue(completed())
   api.task.mockRejectedValue(new Error('offline'))
   render()
-  await userEvent.click(await screen.findByRole('button', { name: /AI 迁移.*已完成/ }))
+  await userEvent.click(await screen.findByRole('button', { name: '执行记录' }))
   expect(await screen.findByText('任务详情读取失败')).toBeVisible()
   await waitFor(() =>
     expect(api.content).toHaveBeenCalledWith(
@@ -406,7 +431,7 @@ it('keeps tool failures visible after folding a recovered turn', async () => {
     logs: { stdout, merged: stdout, stderr: { content: '', returnedEvents: 0 } }
   })
   render()
-  await userEvent.click(await screen.findByRole('button', { name: /AI 迁移.*已完成/ }))
+  await userEvent.click(await screen.findByRole('button', { name: '执行记录' }))
   const turn = await screen.findByRole('button', { name: /^执行命令\s*1 项工具失败$/ })
   await userEvent.click(turn)
   expect(turn).toHaveAttribute('aria-expanded', 'false')
@@ -416,7 +441,7 @@ it('keeps tool failures visible after folding a recovered turn', async () => {
   expect(screen.getByRole('button', { name: /执行命令.*build error/ })).toBeVisible()
 })
 
-it('opens diagnostics for partially readable stdout and returns to the same flow', async () => {
+it('links partially readable stdout to diagnostics without replacing the current flow', async () => {
   const stdout = {
     content:
       '{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"准备检查"}}\n{broken\n',
@@ -434,12 +459,10 @@ it('opens diagnostics for partially readable stdout and returns to the same flow
     </MemoryRouter>
   )
   expect(await screen.findByRole('button', { name: /模型说明.*准备检查/ })).toBeVisible()
-  const trigger = screen.getByRole('button', { name: '查看诊断日志' })
-  await userEvent.click(trigger)
-  const detail = await screen.findByRole('region', { name: '诊断日志' })
-  expect(await within(detail).findByText('日志 task-1')).toBeVisible()
-  await userEvent.click(screen.getByRole('button', { name: '返回执行概览' }))
-  expect(trigger).toHaveFocus()
+  const trigger = screen.getByRole('link', { name: '查看诊断日志' })
+  expect(trigger).toHaveAttribute('href', '/projects/project-1/tasks/task-1/logs')
+  expect(trigger).toHaveAttribute('target', '_blank')
+  expect(trigger).toHaveAttribute('rel', 'noopener noreferrer')
   expect(screen.getByRole('button', { name: /模型说明.*准备检查/ })).toBeVisible()
 })
 
@@ -449,58 +472,133 @@ it('limits editing to the selected current successful commit', async () => {
     artifacts: [...artifacts, { id: 'source', artifactType: 'MIGRATION_SOURCE_V1' }]
   })
   api.history.mockResolvedValue([
-    { hash: 'head', shortHash: 'head', current: true, reason: 'stage-end-success', structured: true, label: '运行成功' },
-    { hash: 'base', shortHash: 'base', current: false, reason: 'first-init', structured: true, label: '基线初始化' }
+    {
+      hash: 'head',
+      shortHash: 'head',
+      current: true,
+      reason: 'stage-end-success',
+      structured: true,
+      label: '运行成功'
+    },
+    {
+      hash: 'base',
+      shortHash: 'base',
+      current: false,
+      reason: 'first-init',
+      structured: true,
+      label: '基线初始化'
+    }
   ])
   render()
   expect(await screen.findByRole('button', { name: '编辑修复结果' })).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: '版本历史' }))
   await userEvent.click(screen.getByLabelText('历史提交'))
   await userEvent.click(await screen.findByText('base · 基线初始化'))
   expect(screen.queryByRole('button', { name: '编辑修复结果' })).not.toBeInTheDocument()
 })
 
 it.each([
+  ['optimize-apply', '性能优化落盘'],
+  ['editor-save', null],
+  ['agent-finish', null]
+])('keeps the editor available after stage completion reason=%s', async (reason, label) => {
+  // 方案 B：编辑对象是项目当前源码状态——走完验证/优化后的完成态同样可编辑
+  api.run.mockResolvedValue({
+    ...completed(),
+    artifacts: [...artifacts, { id: 'source', artifactType: 'MIGRATION_SOURCE_V1' }]
+  })
+  api.history.mockResolvedValue([
+    {
+      hash: 'head',
+      shortHash: 'head',
+      current: true,
+      reason,
+      structured: true,
+      label: label ?? reason
+    }
+  ])
+  render()
+  expect(await screen.findByRole('button', { name: '编辑修复结果' })).toBeVisible()
+})
+
+it.each([
   [true, 'stage-end-success', 'run-1'],
   [false, 'agent-start', 'run-1'],
   [false, 'stage-end-success', 'newer-run']
-])('guards editor URLs for history=%s and reason=%s latest=%s', async (fromMigrationHistory, reason, latestId) => {
-  api.runs.mockResolvedValue({ items: [{ ...completed(), id: latestId }], page: 0, total: 1, pageSize: 20 })
-  api.run.mockResolvedValue({
-    ...completed(),
-    artifacts: [...artifacts, { id: 'source', artifactType: 'MIGRATION_SOURCE_V1' }]
-  })
-  api.history.mockResolvedValue([{ hash: 'head', shortHash: 'head', current: true, reason }])
-  renderWithQueryClient(
-    <MemoryRouter initialEntries={[{ pathname: '/', search: '?view=editor', state: { fromMigrationHistory } }]}>
-      <MigrationRun projectId="project-1" runId="run-1" />
-    </MemoryRouter>
-  )
-  expect(await screen.findByLabelText('历史提交')).toBeVisible()
-  if (latestId === 'newer-run') await waitFor(() => expect(api.runs).toHaveBeenCalled())
-  expect(screen.queryByRole('button', { name: '编辑修复结果' })).not.toBeInTheDocument()
-  expect(api.editor).not.toHaveBeenCalled()
-})
+])(
+  'guards editor URLs for history=%s and reason=%s latest=%s',
+  async (fromMigrationHistory, reason, latestId) => {
+    api.runs.mockResolvedValue({
+      items: [{ ...completed(), id: latestId }],
+      page: 0,
+      total: 1,
+      pageSize: 20
+    })
+    api.run.mockResolvedValue({
+      ...completed(),
+      artifacts: [...artifacts, { id: 'source', artifactType: 'MIGRATION_SOURCE_V1' }]
+    })
+    api.history.mockResolvedValue([{ hash: 'head', shortHash: 'head', current: true, reason }])
+    renderWithQueryClient(
+      <MemoryRouter
+        initialEntries={[
+          { pathname: '/', search: '?view=editor', state: { fromMigrationHistory } }
+        ]}
+      >
+        <MigrationRun projectId="project-1" runId="run-1" />
+      </MemoryRouter>
+    )
+    expect(await screen.findByRole('button', { name: '版本历史' })).toBeVisible()
+    if (latestId === 'newer-run') await waitFor(() => expect(api.runs).toHaveBeenCalled())
+    expect(screen.queryByRole('button', { name: '编辑修复结果' })).not.toBeInTheDocument()
+    expect(api.editor).not.toHaveBeenCalled()
+  }
+)
 
-it.each([true, false])('offers an existing patch only for a manual head (%s)', async (manual) => {
+function renderPatchEditor() {
   api.run.mockResolvedValue({
     ...completed(),
     artifacts: [...artifacts, { id: 'source', artifactType: 'MIGRATION_SOURCE_V1' }]
   })
-  api.editor.mockResolvedValue({ head: 'current', aiCommit: 'agent', files: [] })
-  api.manualCommits.mockResolvedValue(manual ? [{ hash: 'current' }] : [])
-  render('?view=editor')
-  await waitFor(() =>
-    expect(api.manualCommits).toHaveBeenCalledWith('run-1', expect.any(AbortSignal))
+  api.editor.mockResolvedValue({ head: 'current', aiCommit: 'agent', files: ['main.c'] })
+  api.file.mockResolvedValue('int main();')
+  return render('?view=editor')
+}
+
+it.each(['verify-report', 'optimize-apply', null])(
+  'hides the manual patch for a non-editor head (%s) even with a previous edit',
+  async (reason) => {
+    api.manualCommits.mockResolvedValue([
+      { hash: 'current', type: 'manual', reason },
+      { hash: 'previous', type: 'manual', reason: 'editor-save' }
+    ])
+    const { queryClient } = renderPatchEditor()
+    const key = projectQueryKeys.aiMigrationManualCommits('project-1', 'run-1', 'current')
+    await waitFor(() => expect(queryClient.getQueryState(key)?.status).toBe('success'))
+    expect(screen.queryByRole('link', { name: '下载人工补丁' })).not.toBeInTheDocument()
+  }
+)
+
+it('offers only the saved editor head and hides it while a draft is pending', async () => {
+  api.manualCommits.mockResolvedValue([{ hash: 'current', type: 'manual', reason: 'editor-save' }])
+  renderPatchEditor()
+  const patch = { name: '下载人工补丁' }
+  expect(await screen.findByRole('link', patch)).toHaveAttribute(
+    'href',
+    '/api/ai-migrations/run-1/editor/commits/current/patch?download=true'
   )
-  if (manual) expect(await screen.findByRole('link', { name: '下载人工补丁' })).toBeVisible()
-  else expect(screen.queryByRole('link', { name: '下载人工补丁' })).not.toBeInTheDocument()
+  const file = await screen.findByRole('textbox', { name: '源码编辑器' })
+  fireEvent.change(file, { target: { value: 'int main(void);' } })
+  expect(screen.queryByRole('link', patch)).not.toBeInTheDocument()
+  fireEvent.change(file, { target: { value: 'int main();' } })
+  expect(screen.getByRole('link', patch)).toBeVisible()
 })
 
 it('updates in place on completion and keeps the activity and focus', async () => {
   api.run.mockResolvedValue(makeMigrationRun())
   api.task.mockResolvedValue(makeMigrationTask({ message: '正在生成迁移补丁' }))
   const { queryClient } = render()
-  const activity = await screen.findByRole('region', { name: '运行流程' })
+  const activity = await screen.findByRole('region', { name: '迁移执行记录' })
   expect(await within(activity).findByText('正在生成迁移补丁')).toBeVisible()
   expect(within(activity).queryByText('开始执行任务')).not.toBeInTheDocument()
   await userEvent.click(within(activity).getByRole('button', { name: '任务准备' }))
@@ -508,12 +606,12 @@ it('updates in place on completion and keeps the activity and focus', async () =
   expect(within(activity).getByText('任务已提交')).toBeVisible()
   expect(within(activity).queryByText(/scan-1|关联扫描/)).not.toBeInTheDocument()
   const execution = within(activity).getByRole('region', { name: '执行动态' })
-  const liveReply = within(execution).getByRole('status')
+  expect(within(execution).getByRole('status')).toHaveTextContent('运行中')
   expect(within(execution).getByRole('log')).toHaveTextContent('正在生成迁移补丁')
   expect(within(activity).getByText('任务已排队')).toBeVisible()
   expect(within(activity).queryByText('AI 迁移完成')).not.toBeInTheDocument()
-  expect(liveReply).toHaveTextContent('运行中')
-  expect(liveReply).not.toHaveTextContent('0%')
+  expect(screen.getByText('正在执行 AI 迁移')).toBeVisible()
+  expect(execution).not.toHaveTextContent('0%')
   expect(screen.queryByRole('region', { name: '文件审阅' })).not.toBeInTheDocument()
   expect(screen.queryByRole('complementary', { name: '文件列表' })).not.toBeInTheDocument()
   activity.focus()
@@ -529,25 +627,24 @@ it('updates in place on completion and keeps the activity and focus', async () =
   const card = await screen.findByRole('region', { name: '迁移变更' })
   expect(card.compareDocumentPosition(activity) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(within(card).getByText('2 个文件有改动')).toBeVisible()
-  const fileEntry = within(card).getByRole('button', { name: 'a/main.c' })
-  expect(within(fileEntry).getByText('main.c')).toBeVisible()
-  expect(within(fileEntry).getByText('a/')).toBeVisible()
-  expect(fileEntry).toHaveAttribute('title', 'a/main.c')
-  expect(within(card).getByText('2 条结论')).toBeVisible()
+  const fileEntry = within(card).getByTitle('a/main.c')
+  expect(fileEntry).toHaveAttribute('aria-expanded', 'true')
+  expect(within(card).getByText('a_new')).toBeVisible()
   expect(within(card).getByText('+2')).toBeVisible()
   expect(within(card).getByText('−2')).toBeVisible()
-  const completedStep = within(activity).getByRole('button', { name: /AI 迁移.*已完成/ })
-  expect(completedStep).toHaveAttribute('aria-expanded', 'false')
+  await userEvent.click(screen.getByRole('button', { name: '执行记录' }))
+  const completedStep = within(activity).getByRole('button', { name: /执行记录.*已完成/ })
+  expect(completedStep).toHaveAttribute('aria-expanded', 'true')
   expect(completedStep.querySelector('time')).toHaveAttribute('datetime', finishedAt)
   expect(within(activity).queryByText('AI 迁移完成')).not.toBeInTheDocument()
   expect(api.content).not.toHaveBeenCalled()
   expect(within(activity).queryByText('运行中')).not.toBeInTheDocument()
   expect(screen.queryByTestId('migration-monaco')).not.toBeInTheDocument()
-  expect(activity).toHaveFocus()
-  expect(screen.getByRole('region', { name: '运行流程' })).toBe(activity)
+  expect(screen.getByRole('button', { name: '执行记录' })).toHaveFocus()
+  expect(screen.getByRole('region', { name: '迁移执行记录' })).toBe(activity)
   expect(activity.scrollTop).toBe(40)
   const downloads = await openDownloads()
-  expect(downloads.getByRole('link', { name: '下载补丁' })).toHaveAttribute(
+  expect(downloads.getByRole('link', { name: '下载迁移补丁' })).toHaveAttribute(
     'href',
     '/api/ai-migrations/run-1/artifacts/diff/download?artifactVersion=1'
   )
@@ -557,7 +654,7 @@ it('keeps earlier activity in view until the user returns to the latest record',
   api.run.mockResolvedValue(makeMigrationRun())
   api.task.mockResolvedValue(makeMigrationTask({ message: '正在读取源码' }))
   const { queryClient } = render()
-  const activity = await screen.findByRole('region', { name: '运行流程' })
+  const activity = await screen.findByRole('region', { name: '迁移执行记录' })
   await within(activity).findByText('正在读取源码')
   let height = 500
   let top = 300
@@ -604,61 +701,283 @@ it('keeps earlier activity in view until the user returns to the latest record',
   expect(screen.queryByRole('button', { name: '回到最新' })).not.toBeInTheDocument()
 })
 
-it('groups the migration record and validation links into collapsible workflow steps', async () => {
-  render('', [
-    { id: 'build', status: 'DONE' },
-    { id: 'test', status: 'PENDING', canStart: true }
-  ])
-  expect(await screen.findByRole('heading', { name: 'AI 迁移完成' })).toBeVisible()
-  expect(screen.getByText('1 条已迁移，1 条无需迁移')).toBeVisible()
-  expect(screen.queryByText('运行信息')).not.toBeInTheDocument()
-  expect(screen.getByRole('link', { name: '性能优化' })).toHaveAttribute(
-    'href',
-    '/projects/project-1/workflow/performance-optimization'
-  )
-  const flow = within(screen.getByRole('region', { name: '运行流程' }))
-  expect(flow.getByText('2 / 3 完成')).toBeVisible()
-  const migration = flow.getByRole('button', { name: /AI 迁移\s*已完成/ })
-  expect(flow.getAllByText(/^[123]\.$/).map((label) => label.textContent)).toEqual([
-    '1.',
-    '2.',
-    '3.'
-  ])
-  expect(migration).toHaveAttribute('aria-expanded', 'false')
-  expect(flow.queryByRole('button', { name: '任务准备' })).not.toBeInTheDocument()
-  expect(flow.getByRole('button', { name: /构建验证\s*已完成/ })).toBeVisible()
-  await userEvent.click(migration)
-  expect(flow.getByRole('button', { name: '任务准备' })).toBeVisible()
-  expect(flow.queryByText('AI 迁移完成')).not.toBeInTheDocument()
-  expect(
-    within(flow.getByText('运行流程').closest('header')!).queryByRole('button', {
-      name: /查看.*日志/
-    })
-  ).not.toBeInTheDocument()
-  const build = flow.getByRole('button', { name: /构建验证\s*已完成/ })
-  expect(build).toHaveAttribute('aria-expanded', 'false')
-  expect(flow.queryByRole('link', { name: '前往构建验证' })).not.toBeInTheDocument()
-  await userEvent.click(build)
-  const buildPanel = within(document.getElementById(build.getAttribute('aria-controls')!)!)
-  expect(buildPanel.getByRole('link', { name: '前往构建验证' })).toHaveAttribute(
-    'href',
-    '/projects/project-1/workflow/build'
-  )
-  expect(buildPanel.getByText('使用项目当前启用的源码')).toBeVisible()
-  await userEvent.click(flow.getByRole('button', { name: /自动化测试\s*就绪/ }))
-  expect(flow.getByRole('link', { name: '前往自动化测试' })).toHaveAttribute(
-    'href',
-    '/projects/project-1/workflow/test'
-  )
-  await userEvent.click(await screen.findByRole('button', { name: '查看审查' }))
-  const review = within(screen.getByRole('region', { name: '文件审阅' }))
-  expect(flow.getByRole('link', { name: '前往自动化测试' })).toBeVisible()
-  const path = await review.findByText('a/main.c')
-  const actions = review.getByRole('group', { name: '文件审阅内容' })
-  expect(path.closest('header')).toContainElement(actions)
+it('collapses information groups independently and returns focus to a folded version section', async () => {
+  render()
+  const rail = within(await screen.findByRole('complementary', { name: '迁移流程' }))
+  const summary = rail.getByRole('button', { name: '运行信息' })
+  const versions = rail.getByRole('button', { name: '版本与发布' })
+  expect(summary).toHaveAttribute('aria-expanded', 'true')
+  expect(versions).toHaveAttribute('aria-expanded', 'true')
+  summary.focus()
+  await userEvent.keyboard(' ')
+  expect(rail.getByText('运行编号')).not.toBeVisible()
+  expect(rail.getByRole('list', { name: '迁移进度' })).toBeVisible()
+  await userEvent.click(await rail.findByRole('button', { name: '版本历史' }))
+  await userEvent.click(versions)
+  await userEvent.click(screen.getByRole('button', { name: '返回工作区' }))
+  expect(versions).toHaveFocus()
+  expect(versions).toHaveAttribute('aria-expanded', 'false')
+  await userEvent.click(versions)
+  expect(rail.getByRole('button', { name: '版本历史' })).toBeVisible()
+  expect(summary).toHaveAttribute('aria-expanded', 'false')
 })
 
-it('keeps project verification links in a historical run without assigning it current stage results', async () => {
+it.each([
+  ['verify-report', '验证通过', '验证通过', true],
+  ['editor-save', '历史版本记录', '历史版本记录 · 验证通过', false]
+] as const)(
+  'keeps the verification heading and step consistent after %s',
+  async (reason, step, heading, applies) => {
+    api.history.mockResolvedValue([
+      {
+        hash: 'new',
+        shortHash: 'new',
+        current: true,
+        structured: true,
+        type: 'manual',
+        stage: 'end',
+        src: 'rvport-agent',
+        reason
+      },
+      {
+        hash: 'head',
+        shortHash: 'head',
+        current: false,
+        structured: true,
+        reason: 'stage-end-success'
+      }
+    ])
+    api.verifications.mockResolvedValue([
+      {
+        id: 'verify-1',
+        projectId: 'project-1',
+        migrationRunId: 'run-1',
+        status: 'SUCCEEDED',
+        summary: { verifyStatus: 'PASS', verifiedHead: 'head', verifyEndHead: 'head' },
+        artifacts: []
+      }
+    ])
+    render()
+    await userEvent.click(await screen.findByRole('button', { name: 'AI 构建验证，' + step }))
+    const panel = within(screen.getByRole('region', { name: 'AI 构建验证' }))
+    const title = await panel.findByRole('heading', { name: heading })
+    expect(title.getAttribute('data-status')).toBe(applies ? 'success' : null)
+    expect(Boolean(panel.queryByText(/结论不适用于当前提交/))).toBe(!applies)
+    expect(panel.queryByRole('button', { name: '专注审阅' })).toBeNull()
+  }
+)
+
+it('switches between results and verification from one workspace navigation without losing expanded files', async () => {
+  api.verifications.mockResolvedValue([
+    {
+      id: 'verify-1',
+      projectId: 'project-1',
+      migrationRunId: 'run-1',
+      status: 'SUCCEEDED',
+      summary: { verifyStatus: 'PASS', verifiedHead: 'head' },
+      artifacts: []
+    }
+  ])
+  renderWithQueryClient(
+    <MemoryRouter initialEntries={['/projects/project-1/workflow/manual/runs/run-1']}>
+      <ManualRepair projectId="project-1" migrationRunId="run-1" visible onClose={vi.fn()} />
+    </MemoryRouter>
+  )
+  const steps = await screen.findByRole('list', { name: '迁移进度' })
+  expect(screen.getByRole('complementary', { name: '迁移流程' })).toContainElement(steps)
+  expect(within(steps).getByRole('listitem', { name: 'AI 迁移，已完成' })).toBeVisible()
+  expect(
+    await within(steps).findByRole('listitem', { name: 'AI 构建验证，验证通过' })
+  ).toBeVisible()
+  expect(within(steps).getAllByRole('button')).toHaveLength(3)
+  expect(within(steps).getByRole('button', { name: '性能优化，待优化' })).toBeVisible()
+  const card = within(await screen.findByRole('region', { name: '迁移变更' }))
+  await userEvent.click(card.getByRole('button', { name: '全部展开' }))
+  expect(screen.queryByRole('region', { name: 'AI 构建验证' })).not.toBeInTheDocument()
+  const inputs = screen.getByRole('button', { name: '迁移输入' })
+  await userEvent.click(inputs)
+  const verify = within(steps).getByRole('button', { name: /AI 构建验证/ })
+  verify.focus()
+  await userEvent.keyboard('{Enter}')
+  expect(verify).toHaveAttribute('aria-pressed', 'true')
+  expect(inputs).toHaveAttribute('aria-expanded', 'true')
+  expect(api.createVerify).not.toHaveBeenCalled()
+  expect(screen.queryByRole('region', { name: '迁移变更' })).not.toBeInTheDocument()
+  const panel = within(screen.getByRole('region', { name: 'AI 构建验证' }))
+  expect(panel.getByText('验证通过')).toBeVisible()
+  expect(await panel.findByRole('button', { name: '重新验证' })).toBeVisible()
+  expect(api.verifications).toHaveBeenCalledTimes(1)
+  expect(api.verifications).toHaveBeenCalledWith('project-1', 'run-1', expect.any(AbortSignal))
+  await userEvent.click(panel.getByRole('button', { name: /前往性能优化/ }))
+  expect(await screen.findByRole('button', { name: '发起性能优化' })).toBeVisible()
+  expect(api.createOptimize).not.toHaveBeenCalled()
+  expect(api.optimizations).toHaveBeenCalledWith('project-1', 'run-1', expect.any(AbortSignal))
+  await userEvent.click(within(steps).getByRole('button', { name: /AI 迁移/ }))
+  expect(card.getByTitle('a/main.c')).toBeVisible()
+  await userEvent.click(await screen.findByRole('button', { name: '专注审阅' }))
+  expect(screen.getByRole('region', { name: '文件审阅' })).toBeVisible()
+  expect(screen.queryByRole('list', { name: '迁移进度' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('region', { name: 'AI 构建验证' })).not.toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: '返回运行概览' }))
+  expect(await screen.findByRole('list', { name: '迁移进度' })).toBeVisible()
+  expect(screen.getByRole('button', { name: '迁移输入' })).toHaveAttribute('aria-expanded', 'true')
+  expect(card.getByRole('button', { name: '全部收起' })).toBeVisible()
+  expect(api.verifications).toHaveBeenCalledTimes(1)
+})
+
+it('retains the draft but locks saving if a verification starts while editing', async () => {
+  api.run.mockResolvedValue({
+    ...completed(),
+    artifacts: [...artifacts, { id: 'source', artifactType: 'MIGRATION_SOURCE_V1' }]
+  })
+  api.editor.mockResolvedValue({
+    head: 'a'.repeat(40),
+    aiCommit: 'a'.repeat(40),
+    files: ['lib/main.c']
+  })
+  api.file.mockResolvedValue('original')
+  const { queryClient } = render('?view=editor')
+  const editor = await screen.findByRole('textbox', { name: '源码编辑器' })
+  fireEvent.change(editor, { target: { value: 'draft' } })
+  await act(async () => {
+    queryClient.setQueryData(projectQueryKeys.aiMigrationVerifications('project-1', 'run-1'), [
+      { id: 'v1', status: 'RUNNING' }
+    ])
+  })
+  expect(await screen.findByText(/已保留草稿/)).toBeVisible()
+  expect(editor).toHaveValue('draft')
+  expect(screen.getByRole('button', { name: '保存为修复提交' })).toBeDisabled()
+})
+it('submits optimization only on demand and locks edits while its task runs', async () => {
+  api.run.mockResolvedValue({
+    ...completed(),
+    artifacts: [...artifacts, { id: 'source', artifactType: 'MIGRATION_SOURCE_V1' }]
+  })
+  api.verifications.mockResolvedValue([
+    {
+      id: 'v1',
+      migrationRunId: 'run-1',
+      projectId: 'project-1',
+      status: 'SUCCEEDED',
+      summary: {
+        verifyStatus: 'PASS',
+        verifiedHead: 'base',
+        verifyEndHead: 'head',
+        sourcePublication: { status: 'PUBLISHED', projectCommit: 'abcd1234' }
+      },
+      artifacts: []
+    }
+  ])
+  render()
+  expect(await screen.findByRole('button', { name: 'AI 构建验证，验证通过' })).toBeVisible()
+  expect(screen.getByText('已发布')).toBeVisible()
+  await userEvent.click(await screen.findByRole('button', { name: '性能优化，待优化' }))
+  expect(api.createOptimize).not.toHaveBeenCalled()
+  api.optimizations.mockResolvedValue([
+    {
+      id: 'opt1',
+      projectId: 'project-1',
+      migrationRunId: 'run-1',
+      status: 'RUNNING',
+      taskId: 'opt-task',
+      artifacts: []
+    }
+  ])
+  await userEvent.click(await screen.findByRole('button', { name: '发起性能优化' }))
+  expect(await screen.findByRole('link', { name: '查看实时日志' })).toHaveAttribute(
+    'href',
+    '/projects/project-1/tasks/opt-task/logs'
+  )
+  expect(api.createOptimize).toHaveBeenCalledExactlyOnceWith('project-1', 'run-1')
+  await userEvent.click(screen.getByRole('button', { name: /AI 构建验证，/ }))
+  expect(screen.queryByRole('button', { name: '重新验证' })).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: /AI 迁移，/ }))
+  expect(screen.queryByRole('button', { name: '编辑修复结果' })).toBeNull()
+})
+it('rejects unrelated records without unlocking optimization or editing', async () => {
+  api.verifications.mockResolvedValue([
+    { id: 'foreign', projectId: 'project-1', migrationRunId: 'run-2', status: 'SUCCEEDED' }
+  ])
+  render('?view=editor')
+  expect(await screen.findByRole('button', { name: 'AI 构建验证，读取失败' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: /性能优化，/ })).toBeNull()
+  expect(api.editor).not.toHaveBeenCalled()
+  expect(api.fixDiff).not.toHaveBeenCalled()
+})
+it('opens active verification once and respects a manual return during refresh', async () => {
+  api.verifications.mockResolvedValue([
+    {
+      id: 'verify-1',
+      projectId: 'project-1',
+      migrationRunId: 'run-1',
+      status: 'RUNNING',
+      artifacts: []
+    }
+  ])
+  const { queryClient } = render()
+  expect(await screen.findByRole('region', { name: 'AI 构建验证' })).toBeVisible()
+  const navigation = within(screen.getByRole('list', { name: '迁移进度' }))
+  await userEvent.click(navigation.getByRole('button', { name: /AI 迁移/ }))
+  expect(screen.getByRole('region', { name: '迁移变更' })).toBeVisible()
+  expect(
+    screen.queryByRole('button', { name: /丢弃未提交修改|回滚到此版本/ })
+  ).not.toBeInTheDocument()
+  await act(() =>
+    queryClient.invalidateQueries({
+      queryKey: projectQueryKeys.aiMigrationVerifications('project-1', 'run-1')
+    })
+  )
+  expect(navigation.getByRole('button', { name: /AI 迁移/ })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  )
+  expect(api.createVerify).not.toHaveBeenCalled()
+})
+
+it('returns from direct review to the migration even when verification is active', async () => {
+  api.verifications.mockResolvedValue([
+    {
+      id: 'verify-1',
+      projectId: 'project-1',
+      migrationRunId: 'run-1',
+      status: 'RUNNING',
+      artifacts: []
+    }
+  ])
+  render('?view=review')
+  await userEvent.click(await screen.findByRole('button', { name: '返回运行概览' }))
+  expect(await screen.findByRole('region', { name: '迁移变更' })).toBeVisible()
+  const verify = await screen.findByRole('button', { name: 'AI 构建验证，验证进行中' })
+  expect(verify).toHaveAttribute('aria-pressed', 'false')
+})
+
+it('lets readers retry a failed verification lookup without creating a task', async () => {
+  api.verifications.mockRejectedValueOnce(new Error('offline'))
+  render()
+  const retryStage = await screen.findByRole('button', { name: 'AI 构建验证，读取失败' })
+  await userEvent.click(retryStage)
+  await userEvent.click(screen.getByRole('button', { name: '重新读取验证记录' }))
+  expect(await screen.findByRole('button', { name: '发起 AI 构建验证' })).toBeVisible()
+  expect(api.createVerify).not.toHaveBeenCalled()
+})
+
+it('opens the verification workspace without launching a job from the overview', async () => {
+  render()
+  await userEvent.click(await screen.findByRole('button', { name: '前往构建验证' }))
+  expect(await screen.findByRole('button', { name: '发起 AI 构建验证' })).toBeVisible()
+  expect(api.createVerify).not.toHaveBeenCalled()
+})
+it('keeps historical verification read-only without borrowing project build results', async () => {
+  api.verifications.mockResolvedValue([
+    {
+      id: 'verify-1',
+      projectId: 'project-1',
+      migrationRunId: 'run-1',
+      status: 'SUCCEEDED',
+      summary: { verifyStatus: 'PASS', verifiedHead: 'head' },
+      artifacts: []
+    }
+  ])
   api.run.mockResolvedValue({ ...completed(), sourceRevisionId: 'historical-source' })
   render('?view=review', [
     { id: 'build', status: 'DONE' },
@@ -666,42 +985,13 @@ it('keeps project verification links in a historical run without assigning it cu
   ])
   expect(await screen.findByText('历史源码')).toBeVisible()
   await screen.findByRole('region', { name: '文件审阅' })
-  const activity = screen.getByRole('region', { name: '运行流程' })
-  Object.defineProperties(activity, {
-    clientHeight: { value: 200 },
-    scrollHeight: { value: 500 }
-  })
-  const step = within(activity).getByRole('button', { name: /AI 迁移/ }).parentElement!
-  vi.spyOn(step, 'getBoundingClientRect').mockImplementation(
-    () => ({ bottom: 420 - activity.scrollTop }) as DOMRect
-  )
-  fireEvent.scroll(activity)
-  expect(
-    screen.getByRole('button', { name: '回到最新' }).querySelector('[data-icon="arrow-down"]')
-  ).toBeTruthy()
-  activity.scrollTop = 220
-  fireEvent.scroll(activity)
-  await userEvent.click(screen.getByRole('button', { name: '回到最新' }))
-  expect(activity.scrollTop).toBe(300)
-  activity.scrollTop = 295
-  fireEvent.scroll(activity)
-  expect(screen.queryByRole('button', { name: '回到最新' })).not.toBeInTheDocument()
-  const flow = within(activity)
-  expect(flow.queryByText('2 / 3 完成')).not.toBeInTheDocument()
-  for (const [title, stage] of [
-    ['构建验证', 'build'],
-    ['自动化测试', 'test']
-  ]) {
-    const step = flow.getByRole('button', { name: title })
-    expect(step).toHaveAttribute('aria-expanded', 'false')
-    await userEvent.click(step)
-    const panel = within(document.getElementById(step.getAttribute('aria-controls')!)!)
-    expect(panel.getByText('使用项目当前分析基线')).toBeVisible()
-    expect(panel.getByRole('link', { name: `查看项目${title}` })).toHaveAttribute(
-      'href',
-      `/projects/project-1/workflow/${stage}`
-    )
-  }
+  expect(screen.queryByRole('region', { name: '迁移执行记录' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('list', { name: '迁移进度' })).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: '返回运行概览' }))
+  await userEvent.click(screen.getByRole('button', { name: /AI 构建验证/ }))
+  const panel = within(screen.getByRole('region', { name: 'AI 构建验证' }))
+  expect(panel.getByRole('heading', { name: '验证通过' })).toBeVisible()
+  expect(panel.queryByRole('button', { name: /发起|重新验证/ })).not.toBeInTheDocument()
   expect(screen.queryByRole('link', { name: '性能优化' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '编辑修复结果' })).not.toBeInTheDocument()
 })
@@ -729,12 +1019,16 @@ it('opens the inline result overview before file review and editing', async () =
   )
   const changes = within(await screen.findByRole('region', { name: '迁移变更' }))
   expect(screen.queryByRole('region', { name: '文件审阅' })).not.toBeInTheDocument()
-  await userEvent.click(changes.getByRole('button', { name: 'b/main.c' }))
+  await userEvent.click(changes.getByRole('button', { name: '全部展开' }))
+  await userEvent.click(changes.getByRole('button', { name: '审阅 b/main.c' }))
   expect(await screen.findByTestId('migration-monaco')).toHaveTextContent('b_new')
+  const review = within(screen.getByRole('region', { name: '文件审阅' }))
+  expect(review.getByLabelText('新增 1 行')).toBeVisible()
+  expect(review.getByLabelText('删除 1 行')).toBeVisible()
   await userEvent.click(screen.getByRole('button', { name: '返回运行概览' }))
   expect(screen.queryByRole('region', { name: '文件审阅' })).not.toBeInTheDocument()
   expect(screen.getByLabelText('当前路由')).toHaveTextContent('/projects/project-1/workflow/manual')
-  await userEvent.click(screen.getByRole('button', { name: '查看审查' }))
+  await userEvent.click(screen.getByRole('button', { name: '专注审阅' }))
   expect(await screen.findByRole('region', { name: '文件审阅' })).toBeVisible()
   const tree = within(screen.getByRole('complementary', { name: '文件列表' }))
   expect(tree.getByTitle('a/main.c')).toBeVisible()
@@ -743,6 +1037,28 @@ it('opens the inline result overview before file review and editing', async () =
   expect(screen.getByLabelText('当前路由')).toHaveTextContent(
     '/projects/project-1/workflow/manual/runs/run-1?view=editor'
   )
+})
+
+it('keeps a separate reading position for each result tab and restores it after switching steps', async () => {
+  const user = userEvent.setup()
+  render()
+  const changes = await screen.findByRole('region', { name: '迁移变更' })
+  const files = changes.parentElement!
+  files.scrollTop = 130
+  await user.click(screen.getByRole('button', { name: /迁移结论/ }))
+  const conclusions = screen.getByRole('region', { name: '迁移结论' })
+  expect(conclusions.scrollTop).toBe(0)
+  conclusions.scrollTop = 75
+  await user.click(screen.getByRole('button', { name: '执行记录' }))
+  expect(conclusions).not.toBeVisible()
+  await user.click(screen.getByRole('button', { name: /AI 构建验证，/ }))
+  await user.click(screen.getByRole('button', { name: /AI 迁移，/ }))
+  await user.click(screen.getByRole('button', { name: /迁移结论/ }))
+  expect(conclusions).toBeVisible()
+  expect(conclusions.scrollTop).toBe(75)
+  await user.click(screen.getByRole('button', { name: /代码变更/ }))
+  expect(files).toBeVisible()
+  expect(files.scrollTop).toBe(130)
 })
 
 it('searches full paths, distinguishes same-name files and preserves the view while switching files', async () => {
@@ -793,19 +1109,20 @@ it('enables downloads independently and lets the user retry artifact errors', as
   expect(await screen.findByText('本次未修改源码')).toBeInTheDocument()
   expect(await screen.findByText('逐条结论读取失败')).toBeInTheDocument()
   const downloads = await openDownloads()
-  expect(downloads.getByRole('link', { name: '下载补丁' })).toBeInTheDocument()
+  expect(downloads.getByRole('link', { name: '下载迁移补丁' })).toBeInTheDocument()
   expect(downloads.getByRole('menuitem', { name: '下载逐条结论' })).toHaveAttribute(
     'aria-disabled',
     'true'
   )
   api.artifact.mockResolvedValue({ kind: 'result', content: sampleResult, truncated: false })
   await userEvent.click(screen.getByRole('button', { name: /^重\s*试$/ }))
-  await userEvent.click(await screen.findByRole('button', { name: '查看结论' }))
-  expect(await screen.findByText('改用可移植的位操作')).toBeInTheDocument()
+  await userEvent.click(await screen.findByRole('button', { name: '专注审阅' }))
+  const review = within(await screen.findByRole('region', { name: '文件审阅' }))
+  expect(await review.findByText('改用可移植的位操作')).toBeVisible()
   expect((await openDownloads()).getByRole('link', { name: '下载逐条结论' })).toBeInTheDocument()
   const files = within(screen.getByRole('complementary', { name: '文件列表' }))
   await userEvent.click(files.getByText(/未关联文件的结论/))
-  expect(await screen.findByText('需核对目标依赖版本')).toBeInTheDocument()
+  expect(await review.findByText('需核对目标依赖版本')).toBeVisible()
   expect(screen.queryByText(/条待处理/)).not.toBeInTheDocument()
 })
 
@@ -819,7 +1136,7 @@ it('handles missing, truncated and forbidden artifacts', async () => {
   expect(await screen.findByText('没有权限读取补丁')).toBeInTheDocument()
   expect(await screen.findByText('逐条结论预览已截断，可在概览下载完整文件。')).toBeInTheDocument()
   const downloads = await openDownloads()
-  expect(downloads.getByRole('menuitem', { name: '下载补丁' })).toHaveAttribute(
+  expect(downloads.getByRole('menuitem', { name: '下载迁移补丁' })).toHaveAttribute(
     'aria-disabled',
     'true'
   )
@@ -845,22 +1162,21 @@ it('opens a specific file from the expanded card and returns to the same reading
     truncated: false
   }))
   render()
-  const activity = await screen.findByRole('region', { name: '运行流程' })
+  const activity = await screen.findByRole('region', { name: '迁移修复运行' })
   const card = within(await screen.findByRole('region', { name: '迁移变更' }))
-  expect(card.getAllByRole('listitem')).toHaveLength(3)
-  await user.click(card.getByRole('button', { name: '再显示 1 个文件' }))
+  expect(card.getByTitle('d/main.c')).toHaveAttribute('aria-expanded', 'false')
+  await user.click(card.getByRole('button', { name: '全部展开' }))
+  expect(card.getAllByRole('listitem')).toHaveLength(4)
   Object.defineProperties(activity, {
     clientHeight: { value: 200 },
     scrollHeight: { value: 800 }
   })
   activity.scrollTop = 90
-  const opener = card.getByRole('button', { name: 'd/main.c' })
+  const opener = card.getByRole('button', { name: '审阅 d/main.c' })
   await user.click(opener)
   const review = await screen.findByRole('region', { name: '文件审阅' })
   expect(review).toHaveFocus()
-  expect(activity.scrollTop).toBe(600)
-  activity.scrollTop = 120
-  fireEvent.scroll(activity)
+  expect(screen.queryByRole('region', { name: '迁移执行记录' })).not.toBeInTheDocument()
   expect(within(review).getByTitle('d/main.c')).toBeVisible()
   const directory = within(screen.getByRole('complementary', { name: '文件列表' }))
   expect(directory.getByTitle('d/main.c')).toHaveAttribute('aria-current', 'true')
@@ -868,8 +1184,8 @@ it('opens a specific file from the expanded card and returns to the same reading
   await user.click(screen.getByRole('button', { name: '返回运行概览' }))
   expect(activity.scrollTop).toBe(90)
   expect(opener).toHaveFocus()
-  await user.click(card.getByRole('button', { name: '查看审查' }))
-  expect(activity.scrollTop).toBe(600)
+  await user.click(card.getByRole('button', { name: '专注审阅' }))
+  expect(await screen.findByRole('region', { name: '文件审阅' })).toHaveFocus()
   expect(
     within(await screen.findByRole('region', { name: '文件审阅' })).getByTitle('d/main.c')
   ).toBeVisible()
@@ -886,12 +1202,12 @@ it('keeps queued and syncing runs in the timeline until artifacts arrive', async
     queryClient.invalidateQueries({ queryKey: projectQueryKeys.aiMigrations('project-1') })
   )
   expect(await screen.findByText('正在同步本次迁移的产物…')).toBeVisible()
-  expect(screen.queryByRole('button', { name: '查看审查' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '专注审阅' })).not.toBeInTheDocument()
   api.run.mockResolvedValue(completed())
   await act(() =>
     queryClient.invalidateQueries({ queryKey: projectQueryKeys.aiMigrations('project-1') })
   )
-  expect(await screen.findByRole('button', { name: '查看审查' })).toBeVisible()
+  expect(await screen.findByRole('button', { name: '专注审阅' })).toBeVisible()
   expect(screen.queryByRole('region', { name: '文件审阅' })).not.toBeInTheDocument()
 })
 
@@ -932,8 +1248,12 @@ it('counts pending conclusions and offers navigation to the exact report and reg
   })
   render()
   expect(await screen.findByText('0 条已迁移，1 条无需迁移，2 条待处理')).toBeVisible()
-  expect(await screen.findByText('3 条结论')).toBeVisible()
-  expect(screen.getByRole('link', { name: '查看本次输入报告' })).toHaveAttribute(
+  expect(await screen.findByRole('button', { name: /迁移结论.*3/ })).toBeVisible()
+  expect(screen.queryByRole('link', { name: '查看当前评估' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: '查看本次输入报告' })).not.toBeInTheDocument()
+  const inputs = within(screen.getByLabelText('本次迁移输入'))
+  await userEvent.click(inputs.getByRole('button', { name: '迁移输入' }))
+  expect(inputs.getByRole('link', { name: '查看报告' })).toHaveAttribute(
     'href',
     '/projects/project-1/workflow/report?reportId=input-report'
   )
@@ -952,8 +1272,7 @@ it('cancels only after confirmation and shows the task terminal state', async ()
     api.task.mockResolvedValue(cancelled)
     return cancelled
   })
-  render('', undefined, true)
-  expect(await screen.findByText('只读结果')).toBeVisible()
+  render()
   await user.click(await screen.findByRole('button', { name: '中断迁移' }))
   expect(api.cancel).not.toHaveBeenCalled()
   await user.click(await screen.findByRole('button', { name: '确认中断' }))
@@ -1021,8 +1340,8 @@ it('uses the drawer header for editor navigation and returns to the originating 
   const reviewDrawer = await screen.findByRole('dialog', { name: /迁移修复 · 文件审阅/ })
   expect(within(reviewDrawer).getByRole('button', { name: '返回运行概览' })).toBeVisible()
   const projectActions = within(reviewDrawer).getByRole('navigation', { name: '迁移相关操作' })
-  expect(reviewDrawer.querySelector('.ant-drawer-header')).toContainElement(projectActions)
-  expect(within(projectActions).getByRole('link', { name: '查看当前评估' })).toBeVisible()
+  expect(reviewDrawer.querySelector('.ant-drawer-header')).not.toContainElement(projectActions)
+  expect(within(projectActions).getByRole('link', { name: '重新生成评估' })).toBeVisible()
   await userEvent.click(await screen.findByRole('button', { name: '编辑修复结果' }))
   const editor = within(await screen.findByRole('region', { name: 'Web IDE' }))
   const back = await screen.findByRole('button', { name: '返回迁移结果' })
@@ -1038,7 +1357,7 @@ it('uses the drawer header for editor navigation and returns to the originating 
   expect(await screen.findByRole('dialog', { name: 'AI 迁移流程' })).toBeVisible()
 })
 
-it('opens a full source workspace for an empty AI patch and saves an independent multi-file commit', async () => {
+it('opens the editor for an empty AI patch and saves an independent multi-file commit', async () => {
   const user = userEvent.setup()
   const base = 'a'.repeat(40)
   const commit = 'b'.repeat(40)
@@ -1055,24 +1374,30 @@ it('opens a full source workspace for an empty AI patch and saves an independent
   }))
   api.editor.mockResolvedValue({ head: base, aiCommit: base, files: ['lib/main.c', 'lib/util.c'] })
   api.file.mockImplementation(async (_, __, path) => `/* ${path} */\n`)
-  api.save.mockResolvedValue({ baseCommit: base, commit })
+  api.save.mockImplementation(async () => {
+    api.editor.mockResolvedValue({
+      head: commit,
+      aiCommit: base,
+      files: ['lib/main.c', 'lib/util.c']
+    })
+    return { baseCommit: base, commit }
+  })
   render()
 
-  const summary = within(await screen.findByRole('region', { name: '迁移变更' }))
+  const summary = within(await screen.findByRole('region', { name: '迁移结论' }))
   expect(summary.getByText('本次未修改源码')).toBeInTheDocument()
-  expect(summary.getByText('8 条结论')).toBeInTheDocument()
+  expect(summary.getByText('3 条结论')).toBeVisible()
+  expect(summary.getByText('缺少 1 条结论')).toBeVisible()
   expect(screen.getByText('8 条均无需迁移')).toBeVisible()
-  expect(screen.getByRole('link', { name: '查看当前评估' })).toHaveAttribute(
-    'href',
-    '/projects/project-1/workflow/report'
-  )
-  expect(summary.getByRole('button', { name: '查看结论' })).toBeVisible()
+  expect(screen.queryByRole('link', { name: '查看当前评估' })).not.toBeInTheDocument()
+  expect(summary.getByRole('button', { name: '专注审阅' })).toBeVisible()
   await user.click(await screen.findByRole('button', { name: '编辑修复结果' }))
   const first = await screen.findByRole('textbox', { name: '源码编辑器' })
   expect(first).toHaveValue('/* lib/main.c */\n')
   fireEvent.change(first, { target: { value: 'int main(void) { return 0; }\n' } })
   const editor = screen.getByRole('region', { name: 'Web IDE' })
   const directory = within(editor).getByRole('navigation', { name: '源码目录树' })
+  expect(within(directory).getByText('变更文件')).toBeVisible()
   const folder = within(directory).getByRole('button', { name: 'lib' })
   expect(folder).toHaveAttribute('aria-expanded', 'true')
   await user.click(folder)
@@ -1091,6 +1416,7 @@ it('opens a full source workspace for an empty AI patch and saves an independent
       'int main(void) { return 0; }\n'
     )
   )
+  expect(within(editor).queryByRole('link', { name: '下载人工补丁' })).toBeNull()
   await user.click(within(editor).getByRole('button', { name: '保存为修复提交' }))
   expect(await screen.findByText('已保存人工修复提交 bbbbbbbb')).toBeInTheDocument()
   expect(api.save).toHaveBeenCalledWith('run-1', base, [
@@ -1181,7 +1507,7 @@ it('shows a missing migration input as the primary failure with details collapse
   expect(screen.queryByRole('link', { name: '重新发起迁移' })).not.toBeInTheDocument()
   expect(screen.queryByRole('region', { name: '运行版本历史' })).not.toBeInTheDocument()
   expect(screen.queryByRole('region', { name: '文件审阅' })).not.toBeInTheDocument()
-  const details = within(screen.getByRole('region', { name: '运行详情' }))
+  const details = within(screen.getByRole('region', { name: '迁移执行记录' }))
   expect(details.getByRole('list', { name: '任务执行记录' })).toBeVisible()
   expect(details.getByRole('alert')).toContainElement(
     details.getByRole('link', { name: '前往评估报告' })
@@ -1210,30 +1536,31 @@ it('shows the running input snapshot and no completed-run actions', async () => 
   expect(await screen.findByRole('heading', { name: '正在执行 AI 迁移' })).toBeVisible()
   const inputs = within(screen.getByLabelText('本次迁移输入'))
   expect(inputs.getByText('8 条迁移任务项')).toBeVisible()
-  expect(inputs.getByText('report-1')).toBeVisible()
+  await userEvent.click(inputs.getByRole('button', { name: '迁移输入' }))
+  expect(inputs.getByRole('link', { name: '查看报告' })).toHaveAttribute(
+    'href',
+    '/projects/project-1/workflow/report?reportId=report-1'
+  )
   expect(screen.queryByRole('link', { name: '重新生成评估' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '编辑修复结果' })).not.toBeInTheDocument()
 })
 
-it('keeps the file tree beside the diff and expands the flow on demand at intermediate widths', async () => {
+it('keeps the file tree beside the diff and hides the rail at intermediate widths', async () => {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
     DOMRect.fromRect({ width: 960 })
   )
   render('?view=review')
-  const summary = await screen.findByRole('button', { name: /运行流程 · AI 迁移已完成/ })
-  expect(summary).toHaveAttribute('aria-expanded', 'false')
-  expect(screen.getByRole('complementary', { name: '文件列表' })).toBeVisible()
-  expect(screen.queryByRole('region', { name: '运行流程' })).toBeNull()
-  await userEvent.click(summary)
-  expect(screen.getByRole('region', { name: '运行流程' })).toBeVisible()
+  expect(await screen.findByRole('complementary', { name: '文件列表' })).toBeVisible()
+  expect(screen.queryByRole('list', { name: '迁移进度' })).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: '返回运行概览' }))
+  expect(await screen.findByRole('list', { name: '迁移进度' })).toBeVisible()
 })
 
-it('offers only current assessment navigation for a historical result missing a report id', async () => {
+it('omits empty assessment actions for a read-only historical result', async () => {
   render('', undefined, true)
-  expect(await screen.findByRole('link', { name: '查看当前评估' })).toHaveAttribute(
-    'href',
-    '/projects/project-1/workflow/report'
-  )
+  expect(await screen.findByRole('heading', { name: 'AI 迁移完成' })).toBeVisible()
+  expect(screen.queryByRole('navigation', { name: '迁移相关操作' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: '查看当前评估' })).not.toBeInTheDocument()
   expect(screen.queryByRole('link', { name: '重新生成评估' })).not.toBeInTheDocument()
   expect(screen.queryByRole('link', { name: '查看本次输入报告' })).not.toBeInTheDocument()
 })
@@ -1262,4 +1589,114 @@ it('explains recorded changes and offers a new migration after a confirmed cance
     'href',
     '/projects/project-1/workflow/manual'
   )
+})
+
+it('matches the optimization rail and panel to the artifact when the executor exits successfully', async () => {
+  api.optimizations.mockResolvedValue([
+    {
+      id: 'opt1',
+      projectId: 'project-1',
+      migrationRunId: 'run-1',
+      taskId: 'opt-task',
+      status: 'SUCCEEDED',
+      artifacts: [{ id: 'result1', artifactType: 'OPTIMIZE_RESULT' }]
+    }
+  ])
+  api.optimizationResult.mockResolvedValue({
+    status: 'FAIL: INTERNAL_ERROR',
+    reason: '工具缺失',
+    toolchain_evidence: { llvm_mca: 'NOT FOUND', llvm_mca_required: 'LLVM >= 22' },
+    regression: { correctness: 'NOT_RUN', l2_regress: 'NOT_RUN' }
+  })
+  render()
+  await userEvent.click(await screen.findByRole('button', { name: '性能优化，优化失败' }))
+  expect(await screen.findByRole('heading', { name: '优化失败' })).toBeVisible()
+  expect(screen.getByText(/LLVM 22 或更高版本/)).toBeVisible()
+  await userEvent.click(screen.getByText('环境检查详情'))
+  expect(screen.getByText('工具缺失')).toBeVisible()
+  expect(screen.getByText('正确性 · 未执行')).toBeVisible()
+  expect(screen.getByRole('link', { name: '查看诊断日志' })).toHaveAttribute('target', '_blank')
+  expect(api.optimizationResult).toHaveBeenCalledTimes(1)
+})
+
+it('identifies separate repair and report publications and relates the selected version to both stages', async () => {
+  api.history.mockResolvedValue([
+    {
+      hash: 'report',
+      shortHash: 'report',
+      label: '验证报告更新',
+      time: '2026-12-11 08:00:01 +0000',
+      current: true,
+      structured: true,
+      type: 'manual',
+      stage: 'end',
+      src: 'rvport-agent',
+      reason: 'verify-report'
+    },
+    { hash: 'head', shortHash: 'head', current: false, reason: 'stage-end-success' }
+  ])
+  api.verifications.mockResolvedValue([
+    {
+      id: 'verify-1',
+      projectId: 'project-1',
+      migrationRunId: 'run-1',
+      status: 'SUCCEEDED',
+      createdAt: '2026-12-11T08:00:00Z',
+      finishedAt: '2026-12-11T08:00:02Z',
+      summary: {
+        verifyStatus: 'PASS',
+        verifiedHead: 'head',
+        verifyEndHead: 'head',
+        sourcePublication: { status: 'NO_FIX' },
+        reportPublication: { status: 'PUBLISHED', projectCommit: 'project-sha' }
+      },
+      artifacts: []
+    }
+  ])
+  api.optimizations.mockResolvedValue([
+    {
+      id: 'opt-1',
+      projectId: 'project-1',
+      migrationRunId: 'run-1',
+      verifyRunId: 'verify-1',
+      status: 'FAILED',
+      artifacts: [],
+      summary: { verifiedHead: 'report' }
+    }
+  ])
+  render()
+  expect(await screen.findByText('本次无需修复')).toBeVisible()
+  expect(screen.getByText('验证报告').parentElement).toHaveTextContent('已发布')
+  await userEvent.click(screen.getByRole('button', { name: '版本历史' }))
+  const detail = await screen.findByLabelText('版本详情')
+  expect(detail).toHaveTextContent('verify-1 · 验证通过 · 报告更新')
+  expect(detail).toHaveTextContent('opt-1 · 优化输入')
+})
+it('never offers interruption on a read-only active verification', async () => {
+  api.verifications.mockResolvedValue([
+    {
+      id: 'verify-1',
+      projectId: 'project-1',
+      migrationRunId: 'run-1',
+      status: 'RUNNING',
+      taskId: 'v-task',
+      artifacts: []
+    }
+  ])
+  render('', undefined, true)
+  await userEvent.click(await screen.findByRole('button', { name: /AI 构建验证，验证进行中/ }))
+  expect(screen.queryByRole('button', { name: '中断验证' })).toBeNull()
+})
+
+it('describes the scope of an empty editor list without suggesting the project is empty', async () => {
+  api.run.mockResolvedValue({
+    ...completed(),
+    artifacts: [...artifacts, { id: 'source', artifactType: 'MIGRATION_SOURCE_V1' }]
+  })
+  api.editor.mockResolvedValue({ head: 'head', aiCommit: 'head', files: [] })
+  render()
+  await userEvent.click(await screen.findByRole('button', { name: '编辑修复结果' }))
+  expect(await screen.findByText('当前版本没有可编辑的变更文件')).toBeVisible()
+  expect(screen.getByText('暂无变更文件')).toBeVisible()
+  expect(api.file).not.toHaveBeenCalled()
 })

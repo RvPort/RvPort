@@ -131,7 +131,7 @@ export default function AdminUsersPage() {
         return (
           <Flex gap={4}>
             <Popconfirm
-              title={`确认${user.status === 'ACTIVE' ? '禁用' : '启用'}该用户？`}
+              title={`确认${user.status === 'ACTIVE' ? '禁用' : '启用'}用户「${user.username}」？`}
               onConfirm={() => {
                 setUpdatingUser(user.id)
                 updateMutation.mutate({

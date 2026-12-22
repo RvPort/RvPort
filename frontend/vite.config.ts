@@ -12,6 +12,12 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react(), babel({ presets: [reactCompilerPreset()] })],
+    build: {
+      // 共享 CSS Module（三步流程面板与①页面共用 index.module.scss）被 rolldown 归到
+      // FileReview chunk 的独立 css，第②③步首屏不加载导致面板裸样式。
+      // 关闭 CSS 拆分：全站单 css 随入口加载，样式与 chunk 划分解耦（内网工具，体积可接受）。
+      cssCodeSplit: false
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, 'src')

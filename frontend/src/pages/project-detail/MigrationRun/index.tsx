@@ -3,7 +3,6 @@ import {
   type ReactNode,
   Suspense,
   useCallback,
-  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -20,24 +19,42 @@ import type { ProjectWorkflowStageStatus } from '@/types/project'
 
 import { projectMigrationPath } from '../projectView'
 import { projectQueryKeys } from '../queryKeys'
+import { rememberReadingPosition } from '../utils/readingPosition'
 import ArtifactStatus from './components/ArtifactStatus'
-import ChangeCard from './components/ChangeCard'
 import FileReview from './components/FileReview'
 import FileTree, { UNLINKED } from './components/FileTree'
+import MigrationResults from './components/MigrationResults'
 import MigrationViewTitle from './components/MigrationViewTitle'
+import MigrationWorkflow from './components/MigrationWorkflow'
 import { RunActivity } from './components/RunActivity'
-import RunHistory from './components/RunHistory'
 import RunOverview from './components/RunOverview'
-import VerificationPanel from './components/VerificationPanel'
+import { reportVerification } from './components/workflowPresentation'
 import { groupMigrationFiles, parseMigrationPatch, summarizeMigrationPatch } from './patch'
 import { parseAiMigrationResult } from './result'
-import { findMigrationArtifact, isActiveMigration, useLatestSuccessfulMigration } from './runs'
+import { findMigrationArtifact, useLatestSuccessfulMigration } from './runs'
+import { runPublication } from './runSummary'
 import { useMigrationVersion } from './useMigrationHistory'
 import { accessStatus, useMigrationArtifact, useMigrationRun } from './useMigrationRun'
+import { useMigrationStages } from './useMigrationStages'
+import { useReviewLayout } from './useReviewLayout'
 
 import styles from './index.module.scss'
 
 const MigrationEditor = lazy(() => import('./components/MigrationEditor'))
+
+// 可编辑 = 当前版本处于"阶段完成态"（方案 B：编辑对象是项目当前源码状态，与走完哪个阶段无关）。
+// 排除法：排除中间态/失败态 reason——迁移完成（stage-end-success）、优化落盘（optimize-apply）、
+// 人工编辑保存（editor-save）、agent 完成（agent-finish）等完成态均可编辑；
+// 验证失败/回滚/中断/基线初始化不可编辑。
+const EDITABLE_REASON_EXCLUDED = new Set([
+  'first-init',
+  'agent-start',
+  'stage-end-error',
+  'stage-end-cancel',
+  'intermediate-user-stop',
+  'intermediate-error',
+  'migration-rollback'
+])
 
 export default function MigrationRun({
   projectId,
@@ -46,7 +63,7 @@ export default function MigrationRun({
   readOnly,
   inlineReview = false,
   baselineNotice,
-  workflowStages,
+  preparation,
   onDirtyChange,
   onViewTitleChange
 }: {
@@ -55,6 +72,7 @@ export default function MigrationRun({
   activeSourceId?: string
   readOnly?: boolean
   inlineReview?: boolean
+  preparation?: ReactNode
   baselineNotice?: ReactNode
   workflowStages?: ProjectWorkflowStageStatus[]
   onDirtyChange?: (dirty: boolean) => void
@@ -76,24 +94,12 @@ export default function MigrationRun({
   const pickerButton = useRef<HTMLButtonElement>(null)
   const activityRef = useRef<HTMLElement>(null)
   const reviewRef = useRef<HTMLElement>(null)
-  const activityPosition = useRef(0)
-  const reviewOpener = useRef<HTMLElement | null>(null)
+  const restore = useRef<() => void>(undefined)
+  const [editorStage, setEditorStage] = useState<number>()
+  const [targetId, setTargetId] = useState<string>()
   const focusView = useRef<'review' | 'activity' | undefined>(undefined)
   const editorOrigin = useRef<string | null>(null)
-  const [layout, setLayout] = useState<'three' | 'two' | 'single'>('three')
-  const [flowExpanded, setFlowExpanded] = useState(false)
-  const flowId = useId()
-  const observeWorkspace = useCallback((element: HTMLDivElement | null) => {
-    if (!element) return
-    const measure = (width: number) => {
-      if (width > 0) setLayout(width >= 1200 ? 'three' : width >= 720 ? 'two' : 'single')
-    }
-    measure(element.getBoundingClientRect().width)
-    const observer = new ResizeObserver(([entry]) => measure(entry.contentRect.width))
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [])
-  const showFileTree = layout !== 'single'
+  const { layout, observeWorkspace, showFileTree } = useReviewLayout()
   const diffContent = diff.isError ? undefined : diff.data?.content
   const resultContent = result.isError || result.data?.truncated ? undefined : result.data?.content
   const patch = useMemo(() => parseMigrationPatch(diffContent ?? ''), [diffContent])
@@ -119,13 +125,12 @@ export default function MigrationRun({
   const diffAvailable = Boolean(diff.isSuccess && !diff.isRefetchError && diff.data)
   const resultAvailable = Boolean(result.isSuccess && !result.isRefetchError && result.data)
   const canReview = ready && Boolean(selectedPath)
-  const showChangeCard = ready && Boolean(patchSummary?.totals || parsedResult || canReview)
   const reviewing = canReview && view === 'review'
   const hasReviewFiles = review.files.length > 0
   const historicalSource = Boolean(
     activeSourceId && run?.sourceRevisionId && activeSourceId !== run.sourceRevisionId
   )
-  const historical = Boolean(readOnly || historicalSource)
+  const historical = Boolean(readOnly || historicalSource || fromHistory)
   const version = useMigrationVersion(projectId, run)
   const editableVersion =
     ready &&
@@ -133,39 +138,40 @@ export default function MigrationRun({
     !fromHistory &&
     version.history.isSuccess &&
     version.entry?.current &&
-    version.entry.reason === 'stage-end-success' &&
+    (version.entry.reason === null || !EDITABLE_REASON_EXCLUDED.has(version.entry.reason)) &&
     Boolean(findMigrationArtifact(run, 'source'))
-  const checkLatest = Boolean(editableVersion && !inlineReview)
+  const checkLatest = Boolean(ready && !historical && !inlineReview)
   const firstPage = useQuery({
     queryKey: projectQueryKeys.aiMigrationPage(projectId, 0),
     queryFn: ({ signal }) => getProjectAiMigrations(projectId, 0, signal),
     enabled: checkLatest
   })
   const latestSuccess = useLatestSuccessfulMigration(projectId, firstPage.data, checkLatest)
-  const canEdit = editableVersion && (inlineReview || (firstPage.isSuccess && latestSuccess?.id === runId))
-  const editing = canEdit && view === 'editor'
-  const ended = status === 'FAILED' || status === 'TIMEOUT' || status === 'CANCELLED'
+  const locked =
+    historical || (checkLatest && (!firstPage.isSuccess || latestSuccess?.id !== runId))
+  const stages = useMigrationStages(projectId, runId, ready, locked)
+  const canEdit = editableVersion && !locked && stages.known && !stages.busy
+  // 刷新阶段状态时保留未保存的文本，直到用户离开编辑器。
+  const [dirty, setDirty] = useState(false)
+  const reportDirty = useCallback(
+    (changed: boolean) => {
+      setDirty(changed)
+      onDirtyChange?.(changed)
+    },
+    [onDirtyChange]
+  )
+  const editing = (canEdit || dirty) && view === 'editor'
   useLayoutEffect(() => {
-    if (reviewing) {
-      if (focusView.current === 'review') reviewRef.current?.focus({ preventScroll: true })
-    } else if (activityRef.current) {
-      activityRef.current.scrollTop = activityPosition.current
-      if (focusView.current === 'activity') {
-        const opener = reviewOpener.current?.isConnected
-          ? reviewOpener.current
-          : activityRef.current
-        opener.focus({ preventScroll: true })
-      }
-    }
+    if (reviewing && focusView.current === 'review') reviewRef.current?.focus()
+    if (!reviewing && focusView.current === 'activity') restore.current?.()
     focusView.current = undefined
   }, [reviewing])
 
-  const openReview = (path?: string) => {
-    setExpandReviewFolders(path === undefined)
+  const openReview = (trigger: HTMLButtonElement, path?: string, id?: string) => {
+    setExpandReviewFolders(true)
+    setTargetId(id)
     if (path) setSelected(path)
-    activityPosition.current = activityRef.current?.scrollTop ?? 0
-    reviewOpener.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    restore.current = rememberReadingPosition(trigger)
     focusView.current = 'review'
     if (inlineReview) {
       setInlineView('review')
@@ -199,9 +205,12 @@ export default function MigrationRun({
   )
   const returnFromEditor = useCallback(() => setRunView(editorOrigin.current), [setRunView])
 
-  const openEditor = () => {
+  const openEditor = (stage = 0) => {
+    setEditorStage(stage)
     if (inlineReview) {
-      void navigate(`${projectMigrationPath(projectId, runId)}?view=editor`)
+      void navigate(
+        `${projectMigrationPath(projectId, runId)}?view=editor${stage ? '&stage=' + stage : ''}`
+      )
       return
     }
     editorOrigin.current = view
@@ -245,6 +254,27 @@ export default function MigrationRun({
   }
 
   if (editing) {
+    const head = version.current
+    const publication =
+      head && stages.known
+        ? (stages.optimization.data?.find((row) => row.summary?.appliedCommit === head.hash)
+            ?.summary?.sourcePublication ??
+          stages.verification.data?.find((row) => row.summary?.verifyEndHead === head.hash)?.summary
+            ?.sourcePublication)
+        : undefined
+    const report =
+      head && stages.verification.isSuccess
+        ? reportVerification(head, version.history.data, stages.verification.data)?.summary
+            ?.reportPublication
+        : undefined
+    const linked =
+      report?.status === 'PUBLISHED'
+        ? report.projectCommit
+        : publication?.status === 'PUBLISHED'
+          ? publication.projectCommit
+          : head?.reason === 'stage-end-success'
+            ? runPublication(run).commit
+            : undefined
     return (
       <section className={styles.root} aria-label="人工修复源码">
         <Suspense fallback={<ContentState kind="loading" description="正在打开 Web IDE" />}>
@@ -253,9 +283,11 @@ export default function MigrationRun({
             projectId={projectId}
             runId={runId}
             initialPath={file?.path}
+            initialPublication={head && linked ? { base: head.hash, commit: linked } : undefined}
             onReturn={returnFromEditor}
             onTitleChange={onViewTitleChange}
-            onDirtyChange={onDirtyChange}
+            onDirtyChange={reportDirty}
+            blocked={!canEdit}
           />
         </Suspense>
       </section>
@@ -263,11 +295,7 @@ export default function MigrationRun({
   }
 
   return (
-    <section
-      className={styles.root}
-      data-inline-review={inlineReview || undefined}
-      aria-label="迁移修复运行"
-    >
+    <section className={styles.root} aria-label="迁移修复运行">
       {reviewing && !fromHistory ? (
         <MigrationViewTitle
           title="迁移修复 · 文件审阅"
@@ -276,146 +304,156 @@ export default function MigrationRun({
           onTitleChange={onViewTitleChange}
         />
       ) : null}
-      <RunOverview
-        baselineNotice={baselineNotice}
-        run={run}
-        task={task.data}
-        status={status}
-        activeSourceId={activeSourceId}
-        onRefresh={refresh}
-        diffAvailable={diffAvailable}
-        readOnly={historical}
-        resultAvailable={resultAvailable}
-        onEdit={canEdit ? openEditor : undefined}
-        onCancel={historicalSource ? undefined : cancel}
-        cancelling={cancelling}
-      />
-      <RunHistory
+      <MigrationWorkflow
         key={run.id}
-        version={version}
-        projectId={projectId}
         run={run}
+        status={status}
+        stages={stages}
+        version={version}
+        inline={inlineReview}
+        historical={historical}
+        readOnly={locked}
+        reviewing={reviewing}
         initialPath={file?.path}
-        readOnly={historical}
-      />
-      {ready ? <VerificationPanel projectId={projectId} migrationRun={run} /> : null}
-      {cancelError ? <Alert type="error" title={cancelError} showIcon /> : null}
-      {runQuery.isRefetchError ? (
-        <Alert
-          type="warning"
-          title="运行刷新失败，已保留上次读取的数据。"
-          action={
-            <Button size="small" onClick={refresh}>
-              重试
-            </Button>
-          }
-        />
-      ) : null}
-      <div
-        className={styles.workspace}
-        ref={observeWorkspace}
-        data-layout={layout}
-        data-review={reviewing || undefined}
-        data-ended={ended || undefined}
-        data-running={isActiveMigration(status) || undefined}
+        onEdit={canEdit ? openEditor : undefined}
+        initialStep={
+          editorStage ??
+          (searchParams.get('stage') === '2'
+            ? 2
+            : searchParams.get('stage') === '1'
+              ? 1
+              : undefined)
+        }
       >
-        {reviewing && layout !== 'three' ? (
-          <button
-            type="button"
-            className={styles.flowSummary}
-            aria-expanded={flowExpanded}
-            aria-controls={flowId}
-            onClick={() => setFlowExpanded(!flowExpanded)}
-          >
-            运行流程 · AI 迁移已完成 {flowExpanded ? '收起' : '展开'}
-          </button>
-        ) : null}
-        <RunActivity
-          id={flowId}
-          hidden={reviewing && layout !== 'three' && !flowExpanded}
-          activityRef={activityRef}
-          run={run}
-          task={task.data}
-          status={status}
-          connected={connected}
-          taskUnavailable={task.isError || task.data === null}
-          onRefresh={refresh}
-          artifactRevision={JSON.stringify([ready, diff.status, result.status, showChangeCard])}
-          reviewing={reviewing}
-          scrollWithDrawer={inlineReview && !reviewing}
-          showValidationStatus={ready && !historical && run.sourceRevisionId === activeSourceId}
-          workflowStages={workflowStages}
-        >
-          <div className={styles.activityResult} hidden={reviewing}>
-            {status === 'SUCCEEDED' && !ready ? <p role="status">正在同步本次迁移的产物…</p> : null}
-            {showChangeCard ? (
-              <ChangeCard
-                patch={patchSummary}
-                conclusionCount={run.doneCount + run.falsePositiveCount + run.pendingCount}
-                canReview={canReview}
-                onReview={openReview}
-              />
-            ) : null}
-            {reviewing ? null : notice}
-          </div>
-        </RunActivity>
-        {reviewing ? (
+        {(next) => (
           <>
-            <section
-              className={styles.review}
-              aria-label="文件审阅"
-              ref={reviewRef}
-              tabIndex={-1}
-            >
-              <FileReview
-                file={file}
-                unlinked={review.unlinked}
-                showUnlinked={selectedPath === UNLINKED}
-                onlyConclusions={!hasReviewFiles}
-                wide={layout === 'three'}
-                resultAvailable={Boolean(parsedResult)}
-                diffAvailable={Boolean(patch.files.size)}
-                notice={notice}
-                filePicker={
-                  !showFileTree ? (
-                    <Button
-                      ref={pickerButton}
-                      aria-controls="migration-file-picker"
-                      aria-expanded={filePickerOpen}
-                      icon={<FolderOpenOutlined aria-hidden />}
-                      size="small"
-                      type="text"
-                      onClick={() => setFilePickerOpen(!filePickerOpen)}
-                    >
-                      {filePickerOpen ? '收起文件' : '选择文件'}
-                    </Button>
-                  ) : undefined
+            {!reviewing && preparation}
+            <RunOverview
+              next={next}
+              baselineNotice={baselineNotice}
+              run={run}
+              task={task.data}
+              status={status}
+              activeSourceId={activeSourceId}
+              onRefresh={refresh}
+              diffAvailable={diffAvailable}
+              readOnly={locked}
+              resultAvailable={resultAvailable}
+              onEdit={canEdit ? () => openEditor() : undefined}
+              onCancel={historical ? undefined : cancel}
+              cancelling={cancelling}
+            />
+
+            {cancelError ? <Alert type="error" title={cancelError} showIcon /> : null}
+            {runQuery.isRefetchError ? (
+              <Alert
+                type="warning"
+                title="运行刷新失败，已保留上次读取的数据。"
+                action={
+                  <Button size="small" onClick={refresh}>
+                    重试
+                  </Button>
                 }
               />
-            </section>
-            <aside
-              className={styles.files}
-              id="migration-file-picker"
-              hidden={!showFileTree && !filePickerOpen}
-              aria-label="文件列表"
+            ) : null}
+            <div
+              className={styles.workspace}
+              ref={observeWorkspace}
+              data-layout={layout}
+              data-review={reviewing || undefined}
             >
-              <FileTree
-                files={review.files}
-                expandFolders={expandReviewFolders}
-                unlinked={review.unlinked.length}
-                selectedPath={selectedPath}
-                onSelect={(path) => {
-                  setSelected(path)
-                  if (!showFileTree) {
-                    setFilePickerOpen(false)
-                    pickerButton.current?.focus()
-                  }
-                }}
-              />
-            </aside>
+              <MigrationResults
+                artifactVersion={run.summary?.artifactVersion}
+                ready={ready}
+                reviewing={reviewing}
+                patch={patchSummary}
+                lines={patch.files}
+                result={parsedResult}
+                onReview={openReview}
+                notice={
+                  status === 'SUCCEEDED' && !ready ? (
+                    <p role="status">正在同步本次迁移的产物…</p>
+                  ) : reviewing ? null : (
+                    notice
+                  )
+                }
+              >
+                {(hidden) => (
+                  <RunActivity
+                    hidden={hidden}
+                    activityRef={activityRef}
+                    run={run}
+                    task={task.data}
+                    status={status}
+                    connected={connected}
+                    taskUnavailable={task.isError || task.data === null}
+                    onRefresh={refresh}
+                    artifactRevision={JSON.stringify([ready, diff.status, result.status])}
+                  />
+                )}
+              </MigrationResults>
+              {reviewing ? (
+                <>
+                  <section
+                    className={styles.review}
+                    aria-label="文件审阅"
+                    ref={reviewRef}
+                    tabIndex={-1}
+                  >
+                    <FileReview
+                      file={file}
+                      targetId={targetId}
+                      counts={patchSummary?.files.find((item) => item.path === file?.path)?.counts}
+                      unlinked={review.unlinked}
+                      showUnlinked={selectedPath === UNLINKED}
+                      onlyConclusions={!hasReviewFiles}
+                      wide={layout === 'three'}
+                      resultAvailable={Boolean(parsedResult)}
+                      diffAvailable={Boolean(patch.files.size)}
+                      notice={notice}
+                      filePicker={
+                        !showFileTree ? (
+                          <Button
+                            ref={pickerButton}
+                            aria-controls="migration-file-picker"
+                            aria-expanded={filePickerOpen}
+                            icon={<FolderOpenOutlined aria-hidden />}
+                            size="small"
+                            type="text"
+                            onClick={() => setFilePickerOpen(!filePickerOpen)}
+                          >
+                            {filePickerOpen ? '收起文件' : '选择文件'}
+                          </Button>
+                        ) : undefined
+                      }
+                    />
+                  </section>
+                  <aside
+                    className={styles.files}
+                    id="migration-file-picker"
+                    hidden={!showFileTree && !filePickerOpen}
+                    aria-label="文件列表"
+                  >
+                    <FileTree
+                      files={review.files}
+                      expandFolders={expandReviewFolders}
+                      unlinked={review.unlinked.length}
+                      selectedPath={selectedPath}
+                      onSelect={(path) => {
+                        setSelected(path)
+                        if (!showFileTree) {
+                          setFilePickerOpen(false)
+                          pickerButton.current?.focus()
+                        }
+                      }}
+                    />
+                  </aside>
+                </>
+              ) : null}
+            </div>
           </>
-        ) : null}
-      </div>
+        )}
+      </MigrationWorkflow>
     </section>
   )
 }

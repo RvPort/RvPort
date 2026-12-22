@@ -1,10 +1,5 @@
-import { useCallback, useMemo, useState } from 'react'
-import { Steps } from 'antd'
-
 import type { ProjectWorkflowStageStatus } from '@/types/project'
-import type { AiMigrationRun } from '@/types/project/ai-migration'
 
-import VerificationPanel from '../../MigrationRun/components/VerificationPanel'
 import AiMigration from '../AiMigration'
 
 import styles from './aiFlow.module.scss'
@@ -19,15 +14,8 @@ interface AiMigrationFlowProps {
   refreshRef?: { current: (() => void) | null }
   onViewTitleChange?: (title: React.ReactNode) => void
   workflowStages?: ProjectWorkflowStageStatus[]
-  /** 人工修复清单（折叠区透传） */
-  confirmedRepairEntry: React.ReactNode
 }
 
-/**
- * AI 迁移三步流程（运行流程）：①AI迁移 → ②AI构建验证 → ③性能优化（占位）。
- * 第①步复用既有 AiMigration 抽屉内容；第②步复用 VerificationPanel 并与第①步
- * 当前 SUCCEEDED run 联动；第③步为后续实现的占位。
- */
 export default function AiMigrationFlow({
   projectId,
   visible,
@@ -36,80 +24,22 @@ export default function AiMigrationFlow({
   onOpenRun,
   refreshRef,
   onViewTitleChange,
-  workflowStages,
-  confirmedRepairEntry
+  workflowStages
 }: AiMigrationFlowProps) {
-  const [current, setCurrent] = useState(0)
-  // 第①步透出的当前 SUCCEEDED 迁移 run（完整对象，供第②步面板使用）
-  const [succeededRun, setSucceededRun] = useState<AiMigrationRun | null>(null)
-
-  // 参数形态与 AiMigration 的 onCurrentRunChange 契约（{ id, status }）一致；
-  // 需要完整 run 时按 id 用守卫断言（透出的实现保证传入完整 AiMigrationRun）
-  const handleCurrentRunChange = useCallback((run: { id: string; status: string } | null) => {
-    setSucceededRun(
-      run && typeof (run as AiMigrationRun).projectId === 'string' && run.status === 'SUCCEEDED'
-        ? (run as AiMigrationRun)
-        : null
-    )
-  }, [])
-
-  const refreshProxy = useMemo(
-    () => ({
-      get current() {
-        return refreshRef?.current ?? null
-      },
-      set current(fn: (() => void) | null) {
-        if (refreshRef) refreshRef.current = fn
-      }
-    }),
-    [refreshRef]
-  )
-
-  const stepItems = useMemo(
-    () => [
-      { title: 'AI 迁移' },
-      { title: 'AI 构建验证' },
-      { title: '性能优化', description: '后续实现' }
-    ],
-    []
-  )
-
+  // 运行详情统一管理三个阶段，切换阶段无需卸载迁移入口或重新查找运行。
   return (
     <div className={styles.flow} aria-label="AI 迁移流程">
-      <Steps size="small" current={current} items={stepItems} onChange={setCurrent} />
-      <div className={styles.stepBody}>
-        {current === 0 ? (
-          <>
-            <AiMigration
-              key={`${projectId}:flow`}
-              projectId={projectId}
-              visible={visible}
-              history={showHistory}
-              refreshRef={refreshProxy}
-              onViewTitleChange={onViewTitleChange}
-              workflowStages={workflowStages}
-              onStageChange={onStageChange}
-              onOpenRun={onOpenRun}
-              onCurrentRunChange={handleCurrentRunChange}
-            />
-            {showHistory ? null : confirmedRepairEntry}
-          </>
-        ) : null}
-        {current === 1 && !showHistory ? (
-          succeededRun ? (
-            <VerificationPanel projectId={projectId} migrationRun={succeededRun} />
-          ) : (
-            <p className={styles.emptyHint} role="status">
-              请先完成第①步 AI 迁移，迁移成功后即可发起 AI 构建验证。
-            </p>
-          )
-        ) : null}
-        {current === 2 ? (
-          <p className={styles.emptyHint} role="status">
-            性能优化能力正在建设中，敬请期待。
-          </p>
-        ) : null}
-      </div>
+      <AiMigration
+        key={projectId}
+        projectId={projectId}
+        visible={visible}
+        history={showHistory}
+        refreshRef={refreshRef}
+        onViewTitleChange={onViewTitleChange}
+        workflowStages={workflowStages}
+        onStageChange={onStageChange}
+        onOpenRun={onOpenRun}
+      />
     </div>
   )
 }

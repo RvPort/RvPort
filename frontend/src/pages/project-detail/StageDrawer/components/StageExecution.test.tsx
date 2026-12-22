@@ -3,26 +3,18 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 
-import MigrationTurns from '../../MigrationRun/components/MigrationTurns'
 import type {
   MigrationAction,
   MigrationTool,
   MigrationTurn
-} from '../../MigrationRun/migrationActivity'
+} from '../../components/ExecutionTrace/migrationActivity'
+import MigrationTurns from '../../components/ExecutionTrace/MigrationTurns'
 import { projectQueryKeys } from '../../queryKeys'
 import StageExecution from './StageExecution'
 import StageSurface from './StageSurface'
 
 const logColors = vi.hoisted(() => vi.fn(async () => undefined))
 vi.mock('@/components/LogCodeBlock/colorizeLog', () => ({ colorizeLog: logColors }))
-
-vi.mock('@/api/project/build-validation', () => ({
-  getProjectTask: vi.fn(async () => ({ status: 'SUCCEEDED' }))
-}))
-
-vi.mock('./TaskLogPanel', () => ({
-  TaskLogPanel: ({ taskId }: { taskId: string }) => <div>任务日志 {taskId}</div>
-}))
 
 it('shows server milestones and updates the current output without opening the full log', async () => {
   const client = new QueryClient()
@@ -51,7 +43,7 @@ it('shows server milestones and updates the current output without opening the f
     {
       wrapper: ({ children }) => (
         <QueryClientProvider client={client}>
-          <StageSurface visible executionLogs title="知识库扫描">
+          <StageSurface visible title="知识库扫描">
             {children}
           </StageSurface>
         </QueryClientProvider>
@@ -89,21 +81,11 @@ it('shows server milestones and updates the current output without opening the f
   ])
   expect(list.queryByText(event.message)).not.toBeInTheDocument()
   expect(screen.queryByText('任务日志 scan')).not.toBeInTheDocument()
-  const logAction = within(header).getByRole('button', { name: '查看原始日志' })
+  const logAction = within(header).getByRole('link', { name: '查看原始日志' })
+  expect(logAction).toHaveAttribute('target', '_blank')
+  expect(logAction).toHaveAttribute('href', '/projects/project/tasks/scan/logs')
   expect(screen.getByRole('log')).not.toContainElement(logAction)
-  const body = logAction.closest<HTMLElement>('.ant-drawer-body')!
-  Object.defineProperties(body, { clientHeight: { value: 200 }, scrollHeight: { value: 600 } })
-  body.scrollTop = 120
-  await userEvent.click(logAction)
-  const detail = within(await screen.findByRole('region', { name: '原始日志' }))
-  expect(await detail.findByText('任务日志 scan')).toBeVisible()
-  expect(screen.getAllByRole('dialog')).toHaveLength(1)
-  expect(screen.queryByRole('region', { name: '执行动态' })).not.toBeInTheDocument()
-  body.scrollTop = 0
-  await userEvent.click(screen.getByRole('button', { name: '返回执行概览' }))
-  expect(body.scrollTop).toBe(120)
-  expect(logAction).toHaveFocus()
-  expect(summary).toHaveAttribute('aria-expanded', 'true')
+  expect(within(log).getAllByRole('time')).toHaveLength(2)
   act(() =>
     client.setQueryData(key, [
       event,
@@ -125,29 +107,6 @@ it('shows server milestones and updates the current output without opening the f
   expect(failure.getByRole('button', { name: '重试' })).toBeVisible()
   expect(screen.queryByText('迟到的进度')).not.toBeInTheDocument()
   expect(screen.queryByText('运行中')).not.toBeInTheDocument()
-})
-
-it('keeps the log open when the task overview changes to its result', async () => {
-  const client = new QueryClient()
-  const content = (complete: boolean) => (
-    <QueryClientProvider client={client}>
-      <StageSurface visible executionLogs title="结果评估">
-        {complete ? (
-          <p>报告已生成</p>
-        ) : (
-          <StageExecution projectId="p" taskId="report" status="RUNNING" />
-        )}
-      </StageSurface>
-    </QueryClientProvider>
-  )
-  const view = render(content(false))
-  await userEvent.click(screen.getByRole('button', { name: '查看原始日志' }))
-  expect(await screen.findByText('任务日志 report')).toBeVisible()
-  view.rerender(content(true))
-  expect(screen.getByRole('region', { name: '原始日志' })).toBeVisible()
-  expect(screen.getByText('报告已生成')).not.toBeVisible()
-  await userEvent.click(screen.getByRole('button', { name: '返回执行概览' }))
-  expect(screen.getByText('报告已生成')).toBeVisible()
 })
 
 it('follows new activity in the stage body and pauses while the reader scrolls back', async () => {

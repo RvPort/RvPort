@@ -82,10 +82,14 @@ it('requires confirmation, sends the selected commit and refreshes after rollbac
   render()
   await userEvent.click(await screen.findByRole('combobox', { name: '历史提交' }))
   await userEvent.click(await screen.findByText('base · 基线初始化'))
-  await userEvent.click(screen.getByRole('button', { name: '回滚版本' }))
+  await userEvent.click(screen.getByRole('button', { name: '回滚到此版本' }))
   expect(api.rollback).not.toHaveBeenCalled()
   expect(screen.getByRole('dialog')).toBeInTheDocument()
   expect(screen.getByText('所选提交：')).toBeInTheDocument()
+  const restore = screen.getByRole('radio', { name: '恢复所选提交' })
+  expect(restore).not.toBeChecked()
+  expect(screen.getByRole('button', { name: /确认回滚$/ })).toBeDisabled()
+  await userEvent.click(restore)
   await userEvent.click(await screen.findByRole('button', { name: /确认回滚$/ }))
   await waitFor(() =>
     expect(api.rollback).toHaveBeenCalledExactlyOnceWith(
@@ -106,7 +110,7 @@ it('requires confirmation, sends the selected commit and refreshes after rollbac
 it('shows service failure without claiming success', async () => {
   api.rollback.mockRejectedValue(new Error('failed'))
   render()
-  await userEvent.click(await screen.findByRole('button', { name: '回滚版本' }))
+  await userEvent.click(await screen.findByRole('button', { name: '丢弃未提交修改' }))
   expect(screen.getByRole('radio', { name: '恢复所选提交' })).toBeDisabled()
   expect(screen.getByRole('button', { name: /确认回滚$/ })).toBeDisabled()
   await userEvent.click(screen.getByRole('radio', { name: '丢弃未提交修改' }))
@@ -120,7 +124,7 @@ it('omits version controls when a running migration has no repository', async ()
   render('RUNNING')
   await waitFor(() => expect(api.history).toHaveBeenCalled())
   expect(screen.queryByRole('region', { name: '运行版本历史' })).not.toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: '回滚版本' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '丢弃未提交修改' })).not.toBeInTheDocument()
 })
 
 it.each(['/etc/passwd', '\\etc\\passwd', 'C:\\secret', 'src//main.c', 'src/../main.c'])(
@@ -137,7 +141,7 @@ it.each(['/etc/passwd', '\\etc\\passwd', 'C:\\secret', 'src//main.c', 'src/../ma
 
 async function openWorkingTreeRollback() {
   render()
-  await userEvent.click(await screen.findByRole('button', { name: '回滚版本' }))
+  await userEvent.click(await screen.findByRole('button', { name: '丢弃未提交修改' }))
   await userEvent.click(screen.getByRole('radio', { name: '丢弃未提交修改' }))
   await userEvent.click(await screen.findByRole('button', { name: /确认回滚$/ }))
 }
@@ -184,7 +188,7 @@ it('requires a fresh confirmation after a version conflict', async () => {
 it('blocks rollback when the workspace cannot be read', async () => {
   api.workspace.mockRejectedValue(new Error('unavailable'))
   render()
-  await userEvent.click(await screen.findByRole('button', { name: '回滚版本' }))
+  await userEvent.click(await screen.findByRole('button', { name: '丢弃未提交修改' }))
   await userEvent.click(screen.getByRole('radio', { name: '丢弃未提交修改' }))
   expect(await screen.findByText('无法确认项目源码版本。')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: /确认回滚$/ })).toBeDisabled()
@@ -202,5 +206,24 @@ it('explains unavailable history for completed legacy runs', async () => {
   api.history.mockRejectedValue({ isAxiosError: true, response: { status: 409 } })
   render()
   expect(await screen.findByText('此运行没有可用的版本历史。')).toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: '回滚版本' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '丢弃未提交修改' })).not.toBeInTheDocument()
+})
+
+it('keeps version details collapsed and available during migration', async () => {
+  render('RUNNING')
+  const toggle = await screen.findByText('版本历史')
+  expect(toggle.closest('details')).not.toHaveAttribute('open')
+  await userEvent.click(toggle)
+  expect(screen.getByRole('combobox', { name: '历史提交' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: '丢弃未提交修改' })).not.toBeInTheDocument()
+})
+
+it('refuses a new rollback when the run advances after the dialog opens', async () => {
+  render()
+  await userEvent.click(await screen.findByRole('button', { name: '丢弃未提交修改' }))
+  await userEvent.click(screen.getByRole('radio', { name: '丢弃未提交修改' }))
+  api.history.mockResolvedValue([{ ...entries[0], hash: 'new-head' }, entries[1]])
+  await userEvent.click(await screen.findByRole('button', { name: /确认回滚$/ }))
+  expect(await screen.findByText(/未提交回滚/)).toBeInTheDocument()
+  expect(api.rollback).not.toHaveBeenCalled()
 })

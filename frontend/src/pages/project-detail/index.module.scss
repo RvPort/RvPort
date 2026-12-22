@@ -821,6 +821,13 @@
   max-width: calc(100vw - 48px);
 }
 
+.recentTaskFilters {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 8px;
+  margin-block: 8px;
+}
+
 .recentTasksPopoverHeading {
   display: flex;
   align-items: baseline;
@@ -833,13 +840,25 @@
     font-weight: 500;
   }
 
-  > span {
-    color: var(--ant-color-text-tertiary);
+  > button {
+    padding: 0;
+    color: var(--ant-color-text-secondary);
     font-size: var(--ant-font-size-sm, 12px);
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+
+    &:hover,
+    &[aria-expanded='true'] {
+      color: var(--ant-color-primary);
+    }
   }
 }
 
 .recentTasksList {
+  max-height: min(340px, 100vh - 230px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 0;
   margin: 0;
   list-style: none;
@@ -905,6 +924,11 @@
   min-width: 0;
   gap: 7px;
   align-items: center;
+
+  > a {
+    flex: none;
+    font-size: var(--ant-font-size-sm, 12px);
+  }
 
   > strong {
     overflow: hidden;

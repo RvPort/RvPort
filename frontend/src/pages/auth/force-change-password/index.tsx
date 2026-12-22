@@ -47,6 +47,11 @@ export default function ForceChangePasswordPage() {
               label="当前密码"
               name="currentPassword"
               rules={[
+                {
+                  async validator(_: unknown, value?: string) {
+                    if (value && value.length > 16) throw new Error('当前密码不能超过 16 位')
+                  }
+                },
                 { required: true, message: '请输入当前密码' },
                 {
                   validator(_, value) {
@@ -63,6 +68,11 @@ export default function ForceChangePasswordPage() {
               label="新密码"
               name="newPassword"
               rules={[
+                {
+                  async validator(_: unknown, value?: string) {
+                    if (value && value.length > 16) throw new Error('新密码不能超过 16 位')
+                  }
+                },
                 { required: true, message: '请输入新密码' },
                 {
                   pattern: /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/,

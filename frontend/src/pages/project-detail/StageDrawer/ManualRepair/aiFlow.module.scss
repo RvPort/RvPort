@@ -1,15 +1,6 @@
 .flow {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-}
-
-.stepBody {
-  min-height: 200px;
-}
-
-.emptyHint {
-  color: var(--rvport-text-secondary, rgba(0, 0, 0, 0.45));
-  padding: 24px 0;
-  text-align: center;
+  min-height: 0;
+  flex: 1;
 }

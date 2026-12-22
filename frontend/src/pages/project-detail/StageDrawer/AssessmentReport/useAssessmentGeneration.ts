@@ -210,5 +210,3 @@ export function useAssessmentGeneration(projectId: string, active: boolean) {
       ])
   }
 }
-
-export type AssessmentGeneration = ReturnType<typeof useAssessmentGeneration>

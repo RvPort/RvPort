@@ -56,7 +56,7 @@ export default function ModelStageBindings({
             </Button>
           }
           className={styles.bindingError}
-          message="无法加载模型绑定或可用选项"
+          title="无法加载模型绑定或可用选项"
           showIcon
           type="error"
         />

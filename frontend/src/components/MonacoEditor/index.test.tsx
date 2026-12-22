@@ -97,6 +97,24 @@ describe('MonacoEditor lazy boundary', () => {
     expect(onChange).toHaveBeenCalledWith('updated')
   })
 
+  it.each(['rvport-log', 'rvport-log-json'])(
+    'keeps original line numbers and disables delayed occurrence highlighting for %s',
+    async (language) => {
+      render(<MonacoEditor language={language} readOnly lineNumbers={[12, 12, 13]} />)
+      await screen.findByTestId('monaco-implementation')
+      const { options } = implementation.render.mock.calls.at(-1)?.[0] as {
+        options: { lineNumbers: (line: number) => string }
+      }
+      expect(options).toMatchObject({
+        fontSize: 13,
+        lineHeight: 22,
+        occurrencesHighlight: 'off',
+        unicodeHighlight: { ambiguousCharacters: false }
+      })
+      expect([1, 2, 3].map(options.lineNumbers)).toEqual(['12', '', '13'])
+    }
+  )
+
   it('fills the parent height when height is omitted', async () => {
     render(<MonacoEditor ariaLabel="自适应 Monaco 编辑器" value="content" />)
 

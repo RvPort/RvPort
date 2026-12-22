@@ -28,6 +28,7 @@ import {
   environmentRoleOptions,
   environmentRoleText
 } from '../constants'
+import Snapshots from './Snapshots'
 
 import styles from '../index.module.scss'
 
@@ -234,6 +235,7 @@ export default function List({
                 <span>{setCurrentButton}</span>
               </Tooltip>
             )}
+            <Snapshots id={environment.id} name={environment.name} projectId={projectId} />
             <Tooltip title="执行记录">
               <Button
                 aria-label="执行记录"

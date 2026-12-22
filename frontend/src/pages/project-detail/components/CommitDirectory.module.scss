@@ -1,0 +1,23 @@
+.directory {
+  overflow: auto;
+  min-width: 0;
+  min-height: 0;
+  max-height: 55vh;
+  padding: 8px;
+}
+.directory > button {
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  background: transparent;
+  border: none;
+  padding: 4px;
+  cursor: pointer;
+}
+.directory > button:hover {
+  background: var(--ant-color-fill-tertiary);
+}
+.directory > button:disabled {
+  cursor: not-allowed;
+}

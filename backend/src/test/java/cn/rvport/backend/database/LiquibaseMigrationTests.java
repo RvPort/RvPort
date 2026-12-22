@@ -122,11 +122,57 @@ class LiquibaseMigrationTests {
         // 其余 kind 保持 task/attempt 同空性。反例（`(task_id IS NULL)=(attempt_id IS NULL OR kind='VERIFY_REPAIR')`）
         // 会拒绝 claimVerifyRepair 的真实行形态（task 非空+attempt 空）——功能带库即死。
         assertCheckConstraintContains(jdbcTemplate, "source_repair_sessions", "source_repair_sessions_task_attempt_check",
-                "(((kind = 'VERIFY_REPAIR'::text) AND (task_id IS NOT NULL)) OR ((kind <> 'VERIFY_REPAIR'::text) AND ((task_id IS NULL) = (attempt_id IS NULL))))");
+                "((kind = ANY (ARRAY['VERIFY_REPAIR'::text, 'OPTIMIZE_REPAIR'::text])) AND (task_id IS NOT NULL) AND (attempt_id IS NULL))");
         assertCheckConstraintContains(jdbcTemplate, "source_repair_sessions", "source_repair_sessions_task_required_check", "VERIFY_REPAIR");
         assertCheckConstraintContains(jdbcTemplate, "source_commit_records", "source_commit_records_origin_check", "VERIFY_REPAIR");
         // 真值表行为断言：claimVerifyRepair 行形态可插入；task/attempt 双空与 task 空 attempt 非空的 VERIFY_REPAIR 被拒
         assertVerifyRepairTruthTable(jdbcTemplate);
+        // 0150：OPTIMIZE_REPAIR（性能优化发布，task 溯源、attempt 空）进三处 CHECK——kind/task_attempt/task_required/origin
+        assertCheckConstraintContains(jdbcTemplate, "source_repair_sessions", "source_repair_sessions_kind_check", "OPTIMIZE_REPAIR");
+        assertCheckConstraintContains(jdbcTemplate, "source_repair_sessions", "source_repair_sessions_task_attempt_check", "OPTIMIZE_REPAIR");
+        assertCheckConstraintContains(jdbcTemplate, "source_repair_sessions", "source_repair_sessions_task_required_check", "OPTIMIZE_REPAIR");
+        assertCheckConstraintContains(jdbcTemplate, "source_commit_records", "source_commit_records_origin_check", "OPTIMIZE_REPAIR");
+        // 真值表行为断言：OPTIMIZE_REPAIR 行形态（task 非空+attempt 空）可插入，双空被 task_required_check 拒绝
+        var optimizeManager = new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbcTemplate.getDataSource());
+        new org.springframework.transaction.support.TransactionTemplate(optimizeManager).executeWithoutResult(status -> {
+            UUID actor = jdbcTemplate.queryForObject("select id from users where username='admin'", UUID.class);
+            UUID project = UUID.randomUUID();
+            jdbcTemplate.update(
+                    "insert into projects(id,name,stage,status,created_by) values(?,'optimize-repair-truth','PROJECT_CREATED','ACTIVE',?)",
+                    project, actor);
+            UUID revision = UUID.randomUUID();
+            jdbcTemplate.update(
+                    "insert into source_revisions(id,project_id,revision_type,is_active,created_by) values (?,?, 'ARCHIVE', true, ?)",
+                    revision, project, actor);
+            String head = "a".repeat(40);
+            jdbcTemplate.update(
+                    "insert into source_workspaces(project_id,origin_type,initial_commit,baseline_commit,head_commit,"
+                            + "baseline_revision_id,head_revision_id,state,version,baseline_generation,lease_generation,repository_path) "
+                            + "values (?, 'ARCHIVE', ?, ?, ?, ?, ?, 'READY', 1, 1, 0, 'private/optimize-truth')",
+                    project, head, head, head, revision, revision);
+            jdbcTemplate.update(
+                    "insert into source_commit_records(project_id,commit_sha,tree_sha,revision_id,sequence,origin,actor_id,summary,summary_en) "
+                            + "values (?,?,?,?,1,'IMPORT',?,'初始','Initial')",
+                    project, head, head, revision, actor);
+            String insertOptimize = """
+                    insert into source_repair_sessions(id,project_id,actor_id,task_id,attempt_id,kind,expected_head,
+                        expected_version,lease_generation,status,expires_at,candidate_path)
+                    values (?, ?, ?, ?, ?, ?, ?, 2, 1, 'ACTIVE', now() + interval '5 minutes', 'private/optimize')
+                    """;
+            // claimOptimizeRepair 真实行形态：OPTIMIZE_REPAIR + task 非空 + attempt 空 → 通过
+            UUID optimizeTask = UUID.randomUUID();
+            jdbcTemplate.update("insert into tasks(id,project_id,type,status,input_snapshot,created_by) values (?,?, 'AI_MIGRATION_OPTIMIZE', 'SUCCEEDED', '{}'::jsonb, ?)",
+                    optimizeTask, project, actor);
+            jdbcTemplate.update(insertOptimize, UUID.randomUUID(), project, actor, optimizeTask, null, "OPTIMIZE_REPAIR", head);
+            // 反例：OPTIMIZE_REPAIR + task/attempt 双空 → task_required_check 拒绝（SAVEPOINT 局部回滚）
+            try {
+                jdbcTemplate.execute("savepoint optimize_counterexample");
+                jdbcTemplate.update(insertOptimize, UUID.randomUUID(), project, actor, null, null, "OPTIMIZE_REPAIR", head);
+                throw new IllegalStateException("OPTIMIZE_REPAIR without task must violate task_required_check");
+            } catch (org.springframework.dao.DataIntegrityViolationException expected) {
+                jdbcTemplate.execute("rollback to savepoint optimize_counterexample");
+            }
+        });
         // 0146：增强建议表——verdict/state CHECK、(report_id,item_id) 唯一、决策完整性 CHECK
         assertTablesExist(jdbcTemplate, List.of("report_enhancement_suggestions"));
         assertCheckConstraintContains(jdbcTemplate, "report_enhancement_suggestions",

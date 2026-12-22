@@ -5,6 +5,7 @@ package cn.rvport.backend.jooq;
 
 
 import cn.rvport.backend.jooq.tables.AgentRuntimes;
+import cn.rvport.backend.jooq.tables.AiMigrationOptimizeRuns;
 import cn.rvport.backend.jooq.tables.AiMigrationRuns;
 import cn.rvport.backend.jooq.tables.AiMigrationVerifyRuns;
 import cn.rvport.backend.jooq.tables.ArchiveCandidates;
@@ -87,6 +88,10 @@ import cn.rvport.backend.jooq.tables.TestRuns;
 import cn.rvport.backend.jooq.tables.ToolRuns;
 import cn.rvport.backend.jooq.tables.UserActionTokens;
 import cn.rvport.backend.jooq.tables.Users;
+import cn.rvport.backend.jooq.tables.ValidationArtifactLeases;
+import cn.rvport.backend.jooq.tables.ValidationBuildBatches;
+import cn.rvport.backend.jooq.tables.ValidationTestBatches;
+import cn.rvport.backend.jooq.tables.ValidationTestRequests;
 import cn.rvport.backend.jooq.tables.WorkerInstances;
 
 
@@ -100,6 +105,11 @@ public class Tables {
      * The table <code>public.agent_runtimes</code>.
      */
     public static final AgentRuntimes AGENT_RUNTIMES = AgentRuntimes.AGENT_RUNTIMES;
+
+    /**
+     * The table <code>public.ai_migration_optimize_runs</code>.
+     */
+    public static final AiMigrationOptimizeRuns AI_MIGRATION_OPTIMIZE_RUNS = AiMigrationOptimizeRuns.AI_MIGRATION_OPTIMIZE_RUNS;
 
     /**
      * The table <code>public.ai_migration_runs</code>.
@@ -510,6 +520,26 @@ public class Tables {
      * The table <code>public.users</code>.
      */
     public static final Users USERS = Users.USERS;
+
+    /**
+     * The table <code>public.validation_artifact_leases</code>.
+     */
+    public static final ValidationArtifactLeases VALIDATION_ARTIFACT_LEASES = ValidationArtifactLeases.VALIDATION_ARTIFACT_LEASES;
+
+    /**
+     * The table <code>public.validation_build_batches</code>.
+     */
+    public static final ValidationBuildBatches VALIDATION_BUILD_BATCHES = ValidationBuildBatches.VALIDATION_BUILD_BATCHES;
+
+    /**
+     * The table <code>public.validation_test_batches</code>.
+     */
+    public static final ValidationTestBatches VALIDATION_TEST_BATCHES = ValidationTestBatches.VALIDATION_TEST_BATCHES;
+
+    /**
+     * The table <code>public.validation_test_requests</code>.
+     */
+    public static final ValidationTestRequests VALIDATION_TEST_REQUESTS = ValidationTestRequests.VALIDATION_TEST_REQUESTS;
 
     /**
      * The table <code>public.worker_instances</code>.

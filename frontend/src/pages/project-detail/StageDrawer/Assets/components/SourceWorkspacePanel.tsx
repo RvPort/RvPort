@@ -6,7 +6,8 @@ import { isAxiosError } from 'axios'
 import {
   confirmSourceBaseline,
   getSourceAnalysisChain,
-  initializeSourceWorkspace
+  initializeSourceWorkspace,
+  resumeSourceAnalysis
 } from '@/api/project/source-workspace'
 import { useSessionMutation } from '@/hooks/useSessionMutation'
 import type { ApiErrorResponse } from '@/types'
@@ -20,9 +21,12 @@ import { feedback } from '@/utils/feedback'
 import { generateUuid } from '@/utils/uuid'
 
 import { assessmentReviewQueryKeys } from '../../../assessmentReviewQueryKeys'
+import TaskLogLink from '../../../components/TaskLogLink'
 import { projectQueryKeys } from '../../../queryKeys'
 import { sourceWorkspaceQueryKeys } from '../../../sourceWorkspaceQueryKeys'
+import { statusText } from '../../../utils/runStatus'
 import { SourceCommitHistory } from './SourceCommitHistory'
+import SourceRecords from './SourceRecords'
 
 import styles from '../workspace.module.scss'
 
@@ -74,16 +78,53 @@ function AnalysisChain({
       chainRunning.has(query.state.data?.status ?? chain.status) ? 4_000 : false
   })
   const status = query.data?.status ?? chain.status
+  const client = useQueryClient()
+  const attempt = useRef<{ version: number; key: string }>(null)
+  const resume = useSessionMutation({
+    sessionKey: chain.chainId,
+    active: visible,
+    mutationFn: (version: number) => {
+      if (attempt.current?.version !== version) attempt.current = { version, key: generateUuid() }
+      return resumeSourceAnalysis(projectId, chain.chainId, version, attempt.current.key)
+    },
+    onSuccess: (data) => {
+      client.setQueryData(sourceWorkspaceQueryKeys.chain(projectId, chain.chainId), data)
+    },
+    onSettled: () => {
+      void query.refetch()
+      void client.invalidateQueries({ queryKey: projectQueryKeys.overview(projectId) })
+    }
+  })
+  const data = query.data
   return (
     <Alert
       showIcon
       type={status === 'FAILED' || status === 'BLOCKED' ? 'warning' : 'info'}
       title={chainLabels[status] ?? status}
-      description={query.data?.message ?? undefined}
+      description={
+        <>
+          {data?.message}
+          {data?.steps?.map((step) => (
+            <div key={step.step}>
+              {step.step === 'KB' ? '知识库扫描' : '评估报告'} · {statusText(step.status)}{' '}
+              {step.taskId && <TaskLogLink projectId={projectId} taskId={step.taskId} />}
+            </div>
+          ))}
+        </>
+      }
       action={
         query.isError ? (
           <Button size="small" onClick={() => void query.refetch()}>
             重试读取进度
+          </Button>
+        ) : data?.canResume && data.version && (status === 'FAILED' || status === 'BLOCKED') ? (
+          <Button
+            size="small"
+            loading={resume.isPending}
+            disabled={query.isFetching}
+            onClick={() => resume.mutate(data.version!)}
+          >
+            继续分析
           </Button>
         ) : undefined
       }
@@ -240,6 +281,7 @@ export function SourceWorkspacePanel({
         />
       ) : null}
       {notice && !operation ? <Alert showIcon title={notice} type="warning" /> : null}
+      {managed && !editingSource && <SourceRecords projectId={projectId} />}
       {!editingSource && workspace.analysisChain ? (
         <AnalysisChain
           key={workspace.analysisChain.chainId}

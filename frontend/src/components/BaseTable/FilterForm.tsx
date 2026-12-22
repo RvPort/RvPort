@@ -3,6 +3,7 @@ import type { InputProps, SelectProps } from 'antd'
 import { Flex, Form, Input, Select } from 'antd'
 
 import DebouncedSearchInput from '@/components/DebouncedSearchInput'
+import { normalizeFilterValue, withAllFilterOption } from '@/utils/filterOptions'
 
 import type { BaseTableFilterField, BaseTableFilters } from './types'
 
@@ -47,13 +48,14 @@ function FilterField<TFilters extends object>({
   if (field.type === 'select') {
     return (
       <Select
+        virtual={false}
         allowClear
         aria-label={ariaLabel}
         id={controlId}
-        options={field.options}
+        options={withAllFilterOption(field.options)}
         placeholder={field.placeholder}
         value={value}
-        onChange={updateValue}
+        onChange={(nextValue) => updateValue(normalizeFilterValue(nextValue))}
         {...(field.controlProps as SelectProps)}
       />
     )

@@ -4,6 +4,7 @@ import { getProjectAiMigrations } from '@/api/project/ai-migration'
 import type { PageResponse } from '@/types'
 import type {
   AiMigrationDownloadKind,
+  AiMigrationOptimization,
   AiMigrationRun,
   AiMigrationVerification
 } from '@/types/project/ai-migration'
@@ -23,6 +24,12 @@ export function isActiveMigration(status?: string) {
 const ACTIVE_VERIFY_STATUSES = new Set(['PENDING', 'RUNNING'])
 
 /** 最新一条进行中的构建验证；列表按 createdAt 倒序返回，首个命中即为 active。 */
+export function findActiveOptimization(
+  optimizations: AiMigrationOptimization[] | undefined
+): AiMigrationOptimization | undefined {
+  return optimizations?.find(({ status }) => status === 'PENDING' || status === 'RUNNING')
+}
+
 export function findActiveVerification(
   verifications: AiMigrationVerification[] | undefined
 ): AiMigrationVerification | undefined {
@@ -46,7 +53,7 @@ export function findMigrationArtifact(
   // The original agent conclusions stay at V1 across rollbacks.
   const type = `${migrationArtifactTypes[kind]}_V${kind === 'result' ? 1 : version}`
   const artifact = run.artifacts.find((entry) => entry.artifactType === type)
-  return artifact && { id: artifact.id, version }
+  return artifact && { id: artifact.id, version, runCommit: artifact.summary?.runCommit }
 }
 
 export function migrationEntry(run: AiMigrationRun) {

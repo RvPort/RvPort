@@ -42,8 +42,8 @@ vi.mock('./components/AssessmentReviewBrowser', () => ({
     </div>
   )
 }))
-vi.mock('../components/TaskLogPanel', () => ({
-  TaskLogPanel: ({ taskId }: { taskId: string }) => <div>报告日志 {taskId}</div>
+vi.mock('@/api/project/build-validation', () => ({
+  getProjectTask: vi.fn(async () => ({ message: '报告任务进度' }))
 }))
 vi.mock('@/components/BaseDrawer', () => ({
   default: function Drawer({
@@ -114,6 +114,10 @@ describe('real report history navigation', () => {
     await user.click(await screen.findByRole('button', { name: '查看' }))
     expect(await screen.findByText('报告条目 report-old · 只读')).toBeInTheDocument()
     expect(api.getProjectEvaluationReport).toHaveBeenCalledWith('report-old')
+    expect(screen.getByRole('link', { name: '生成日志' })).toHaveAttribute(
+      'href',
+      '/projects/project-1/tasks/task-current/logs'
+    )
     expect(screen.queryByText('当前报告底栏')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '重新生成报告' })).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: '下载 JSON' })).toHaveAttribute(
@@ -150,7 +154,15 @@ describe('real report history navigation', () => {
       setup()
       await user.click(screen.getByRole('button', { name: '查看历史记录' }))
       await user.click(await screen.findByRole('button', { name: '查看' }))
-      expect(await screen.findByText('报告日志 historical-task')).toBeInTheDocument()
+      expect(await screen.findByRole('link', { name: '生成日志' })).toHaveAttribute(
+        'href',
+        '/projects/project-1/tasks/historical-task/logs'
+      )
+      expect(screen.getByRole('button', { name: '执行记录' })).toHaveAttribute(
+        'aria-expanded',
+        'true'
+      )
+      expect(await screen.findByText('报告任务进度')).toBeVisible()
       expect(screen.queryByText(/报告条目/)).not.toBeInTheDocument()
       expect(screen.queryByRole('link', { name: '下载 JSON' })).not.toBeInTheDocument()
     }

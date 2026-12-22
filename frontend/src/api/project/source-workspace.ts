@@ -1,11 +1,17 @@
+import type { PageResponse } from '@/types'
 import type {
+  CommitText,
+  RepairBase,
   SourceAnalysisChain,
   SourceBaselineConfirmation,
   SourceBaselineConfirmationResult,
+  SourceCommitFile,
   SourceCommitPage,
   SourceCommitPair,
   SourceDiffContent,
-  SourceDiffPage
+  SourceDiffPage,
+  SourceEdit,
+  SourceSession
 } from '@/types/project/source-workspace'
 
 import request from '../request'
@@ -69,5 +75,82 @@ export function getSourceAnalysisChain(projectId: string, chainId: string, signa
   return request.get<SourceAnalysisChain>(
     `${workspaceUrl(projectId)}/analysis-chains/${encodeURIComponent(chainId)}`,
     { signal }
+  )
+}
+
+export function resumeSourceAnalysis(
+  projectId: string,
+  chainId: string,
+  expectedChainVersion: number,
+  key: string
+) {
+  return request.post<SourceAnalysisChain>(
+    workspaceUrl(projectId) + '/analysis-chains/' + encodeURIComponent(chainId) + '/resume',
+    { expectedChainVersion },
+    writeConfig(key)
+  )
+}
+
+export function listSourceCommitFiles(
+  projectId: string,
+  commit: string,
+  parentKey: string | undefined,
+  keyword: string,
+  page: number,
+  signal?: AbortSignal
+) {
+  return request.get<PageResponse<SourceCommitFile>>(
+    `${workspaceUrl(projectId)}/commits/${encodeURIComponent(commit)}/files`,
+    {
+      params: { parentKey, keyword: keyword || undefined, page, pageSize: 100 },
+      signal
+    }
+  )
+}
+
+export function readCommitText(
+  projectId: string,
+  commit: string,
+  fileKey: string,
+  startLine: number,
+  signal: AbortSignal
+) {
+  return request.get<CommitText>(
+    workspaceUrl(projectId) +
+      '/commits/' +
+      encodeURIComponent(commit) +
+      '/files/' +
+      encodeURIComponent(fileKey) +
+      '/context',
+    { params: { startLine, lineCount: 500 }, signal }
+  )
+}
+const repairs = (id: string) => workspaceUrl(id) + '/repair-sessions'
+export function beginRepair(id: string, base: RepairBase, key: string) {
+  return request.post<SourceSession>(repairs(id), base, writeConfig(key))
+}
+export function submitRepair(
+  id: string,
+  session: SourceSession,
+  summary: string,
+  operations: SourceEdit[],
+  key: string
+) {
+  return request.post<{ status: 'PUBLISHED' | 'NO_CHANGES'; commit: string }>(
+    repairs(id) + '/' + encodeURIComponent(session.sessionId) + '/commits',
+    {
+      expectedHeadCommit: session.baseCommit,
+      expectedWorkspaceVersion: session.workspaceVersion,
+      summary,
+      operations
+    },
+    writeConfig(key)
+  )
+}
+export function abortRepair(id: string, sessionId: string, key: string) {
+  return request.post(
+    repairs(id) + '/' + encodeURIComponent(sessionId) + '/abort',
+    undefined,
+    writeConfig(key)
   )
 }

@@ -35,11 +35,18 @@ const edge: EdgeProps = {
 
 describe('workflow edge rendering', () => {
   it('starts the baseline flow towards the source card without hovering', () => {
-    const { container } = render(<svg><FeedbackEdge {...edge} label="源码已更新，请重新确认分析基线" markerEnd="url(#new)" /></svg>)
+    const { container } = render(
+      <svg>
+        <FeedbackEdge {...edge} label="源码已更新，请重新确认分析基线" markerEnd="url(#new)" />
+      </svg>
+    )
     const sweep = container.querySelector('[data-baseline-flow="true"]')
     expect(screen.getByText('源码已更新，请重新确认分析基线')).toHaveAttribute('x', '1141')
     expect(sweep).toHaveAttribute('data-sweeping', 'true')
-    expect(sweep?.querySelector('path')).toHaveAttribute('d', getFeedbackRoute(1844, 172, 438, 172).path)
+    expect(sweep?.querySelector('path')).toHaveAttribute(
+      'd',
+      getFeedbackRoute(1844, 172, 438, 172).path
+    )
     expect(container.querySelector('path')).toHaveAttribute('marker-end', 'url(#new)')
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })
@@ -54,13 +61,13 @@ describe('workflow edge rendering', () => {
           sourceY={479}
           targetX={724}
           targetY={266}
-          label="增强扫描"
+          label="编译数据库"
           markerEnd="url(#arrow)"
         />
       </svg>
     )
-    expect(screen.getByText('增强扫描')).toHaveAttribute('x', '581')
-    expect(screen.getByText('增强扫描')).toHaveAttribute('y', '319')
+    expect(screen.getByText('编译数据库')).toHaveAttribute('x', '581')
+    expect(screen.getByText('编译数据库')).toHaveAttribute('y', '319')
     expect(container.querySelector('path')).toHaveAttribute('marker-end', 'url(#arrow)')
   })
 

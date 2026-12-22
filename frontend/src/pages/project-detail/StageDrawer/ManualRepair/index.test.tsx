@@ -35,6 +35,9 @@ vi.mock('@/components/BaseDrawer', () => ({
     </div>
   )
 }))
+vi.mock('./AiMigrationFlow', () => ({
+  default: () => <input aria-label="迁移视图" />
+}))
 vi.mock('../../MigrationRun', () => ({
   default: ({ activeSourceId, readOnly }: { activeSourceId?: string; readOnly?: boolean }) => (
     <div data-source-id={activeSourceId} data-read-only={readOnly}>
@@ -62,6 +65,24 @@ function render() {
     )
   }
 }
+
+it('opens the confirmed list on demand and restores the mounted workflow and focus', async () => {
+  renderWithQueryClient(
+    <MemoryRouter>
+      <ManualRepair projectId="project-1" visible onClose={vi.fn()} />
+    </MemoryRouter>
+  )
+  const workflow = screen.getByRole('textbox', { name: '迁移视图' })
+  expect(api.getAssessmentLatest).not.toHaveBeenCalled()
+  await userEvent.click(screen.getByRole('button', { name: '人工修复' }))
+  expect(workflow).not.toBeVisible()
+  expect(await screen.findByText('请先确认当前版本的待修复清单。')).toBeVisible()
+  expect(screen.queryByRole('button', { name: '运行历史' })).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: '返回 AI 迁移流程' }))
+  expect(workflow).toBeVisible()
+  expect(screen.getByRole('button', { name: '人工修复' })).toHaveFocus()
+  expect(screen.queryByRole('region', { name: '已确认清单' })).toBeNull()
+})
 
 it('returns a result opened from run history to the history view', async () => {
   function Location() {
@@ -102,6 +123,7 @@ it('returns from the history list through the drawer title', async () => {
   )
   const back = screen.getByRole('button', { name: '返回迁移修复' })
   expect(back.closest('header')).toHaveTextContent('迁移修复 · 运行历史')
+  expect(screen.queryByRole('button', { name: '人工修复' })).toBeNull()
   await userEvent.click(back)
   expect(screen.getByText('/projects/project-1/workflow/manual', { exact: true })).toBeVisible()
   expect(screen.getByRole('button', { name: '运行历史' })).toBeVisible()

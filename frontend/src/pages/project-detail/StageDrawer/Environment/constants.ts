@@ -52,3 +52,10 @@ export const environmentScriptStatusConfig: Record<
   SUCCEEDED: { color: 'success', text: '成功' },
   FAILED: { color: 'error', text: '失败' }
 }
+
+export const environmentRoleArchitecture: Partial<
+  Record<ProjectEnvironmentRole, ProjectArchitecture>
+> = {
+  SOURCE: 'x86_64',
+  TARGET: 'riscv64'
+}

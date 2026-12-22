@@ -80,6 +80,11 @@ export default function LoginPage() {
             name="password"
             label="密码"
             rules={[
+              {
+                async validator(_: unknown, value?: string) {
+                  if (value && value.length > 16) throw new Error('密码不能超过 16 位')
+                }
+              },
               { required: true, message: '请输入密码' },
               {
                 validator(_, value) {

@@ -1,4 +1,3 @@
-import { Link } from 'react-router'
 import {
   CheckCircleOutlined,
   DownloadOutlined,
@@ -13,9 +12,10 @@ import type { AiMigrationRun } from '@/types/project/ai-migration'
 import type { ProjectTask, ProjectTaskStatus } from '@/types/project/task'
 import { getTaskStatusPresentation } from '@/utils/display'
 
+import ArtifactDownload from '../../components/ArtifactDownload'
 import RunElapsed from '../../components/RunElapsed'
-import { projectAssessmentPath } from '../../projectView'
 import { findMigrationArtifact, isActiveMigration } from '../runs'
+import { migrationCounts } from '../runSummary'
 import MigrationProjectActions from './MigrationProjectActions'
 
 import styles from '../index.module.scss'
@@ -29,6 +29,7 @@ export default function RunOverview({
   diffAvailable,
   readOnly,
   resultAvailable,
+  next,
   onEdit,
   onCancel,
   onRefresh,
@@ -42,6 +43,7 @@ export default function RunOverview({
   diffAvailable: boolean
   readOnly?: boolean
   resultAvailable: boolean
+  next?: { label: string; open: () => void }
   onEdit?: () => void
   onCancel?: () => void
   onRefresh: () => void
@@ -65,9 +67,9 @@ export default function RunOverview({
   })
   const downloads = (
     [
-      { kind: 'diff', label: '下载补丁', available: diffAvailable },
+      { kind: 'diff', label: '下载迁移补丁', available: diffAvailable },
       { kind: 'result', label: '下载逐条结论', available: resultAvailable },
-      { kind: 'source', label: '下载完整源码', available: true },
+      { kind: 'source', label: '下载源码快照', available: true },
       { kind: 'patch-series', label: '下载补丁序列', available: true }
     ] as const
   ).map(({ kind, label, available }) => ({
@@ -76,16 +78,8 @@ export default function RunOverview({
     artifact: available ? findMigrationArtifact(run, kind) : undefined
   }))
   const canDownload = ready && downloads.some(({ artifact }) => artifact)
-  const counts =
-    run.falsePositiveCount > 0 && run.doneCount === 0 && run.pendingCount === 0
-      ? `${run.falsePositiveCount} 条均无需迁移`
-      : [
-          `${run.doneCount} 条已迁移`,
-          run.falsePositiveCount > 0 ? `${run.falsePositiveCount} 条无需迁移` : null,
-          run.pendingCount > 0 ? `${run.pendingCount} 条待处理` : null
-        ]
-          .filter(Boolean)
-          .join('，')
+  const patchHead = downloads.find((item) => item.kind === 'diff')?.artifact?.runCommit
+  const counts = migrationCounts(run)
   return (
     <header className={styles.overview} data-active={active || undefined}>
       <div className={styles.statusLine}>
@@ -111,32 +105,6 @@ export default function RunOverview({
               : '只读结果'}
           </span>
         ) : null}
-        {active ? (
-          <dl className={styles.runInputs} aria-label="本次迁移输入">
-            {run.sourceRevisionId ? (
-              <div>
-                <dt>源码基线</dt>
-                <dd>
-                  <code title={run.sourceRevisionId}>{run.sourceRevisionId.slice(0, 8)}</code>
-                </dd>
-              </div>
-            ) : null}
-            {run.reportId ? (
-              <div>
-                <dt>输入报告</dt>
-                <dd>
-                  <code title={run.reportId}>{run.reportId.slice(0, 8)}</code>
-                </dd>
-              </div>
-            ) : null}
-            {run.itemCount > 0 ? (
-              <div>
-                <dt>本次提交范围</dt>
-                <dd>{run.itemCount} 条迁移任务项</dd>
-              </div>
-            ) : null}
-          </dl>
-        ) : null}
       </div>
       <Flex align="center" gap={8} wrap>
         {baselineNotice}
@@ -153,33 +121,38 @@ export default function RunOverview({
             </Button>
           </Popconfirm>
         ) : null}
-        {!active && run.reportId ? (
-          <Link to={projectAssessmentPath(run.projectId, { reportId: run.reportId })}>
-            查看本次输入报告
-          </Link>
-        ) : null}
-        {ready && !currentResult && !run.reportId ? (
-          <Link to={projectAssessmentPath(run.projectId)}>查看当前评估</Link>
-        ) : null}
-        {currentResult && (
+        {ready && (
           <MigrationProjectActions
             projectId={run.projectId}
-            showAssessment={!run.reportId}
-            allowRegenerate={!projectionPending}
+            allowRegenerate={currentResult && !projectionPending}
           />
         )}
         {onEdit ? <Button onClick={onEdit}>编辑修复结果</Button> : null}
         {canDownload ? (
           <Dropdown
             trigger={['click']}
+            popupRender={(menu) => (
+              <div className={styles.downloads}>
+                <p>迁移制品 v{run.summary?.artifactVersion} · 逐条结论为初始版本</p>
+                {patchHead && (
+                  <p>
+                    补丁对应提交 <code title={patchHead}>{patchHead.slice(0, 8)}</code>
+                  </p>
+                )}
+                {menu}
+                <p>制品不含草稿，可能未包含后续人工提交和验证修复。</p>
+              </div>
+            )}
             menu={{
               items: downloads.map(({ kind, label, artifact }) => ({
                 key: kind,
                 disabled: !artifact,
                 label: artifact ? (
-                  <a href={getAiMigrationArtifactDownloadUrl(run.id, kind, artifact.version)}>
+                  <ArtifactDownload
+                    href={getAiMigrationArtifactDownloadUrl(run.id, kind, artifact.version)}
+                  >
                     {label}
-                  </a>
+                  </ArtifactDownload>
                 ) : (
                   label
                 )
@@ -191,6 +164,12 @@ export default function RunOverview({
             </Button>
           </Dropdown>
         ) : null}
+        {next && (
+          <button type="button" className={styles.nextStep} onClick={next.open}>
+            {next.label}
+            <span aria-hidden> →</span>
+          </button>
+        )}
       </Flex>
     </header>
   )

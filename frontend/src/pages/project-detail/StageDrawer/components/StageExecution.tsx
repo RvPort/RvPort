@@ -1,4 +1,4 @@
-import { type ReactNode, useContext, useId, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, useId, useRef, useState } from 'react'
 import {
   ClockCircleOutlined,
   EditOutlined,
@@ -7,12 +7,16 @@ import {
   LoadingOutlined
 } from '@ant-design/icons'
 import { skipToken, useQuery } from '@tanstack/react-query'
-import { Button } from 'antd'
 
 import { workflowPaletteStyle } from '@/theme'
+import { getTaskStatusPresentation } from '@/utils/display'
 
 import ActivityJumpButton from '../../components/ActivityJumpButton'
+import MigrationTurns from '../../components/ExecutionTrace/MigrationTurns'
+import TraceFeedback from '../../components/ExecutionTrace/TraceFeedback'
+import { useExecutionTrace } from '../../components/ExecutionTrace/useExecutionTrace'
 import RunElapsed from '../../components/RunElapsed'
+import TaskLogLink from '../../components/TaskLogLink'
 import { projectQueryKeys } from '../../queryKeys'
 import {
   groupTaskActivity,
@@ -26,7 +30,6 @@ import ExecutionHistory, {
   ExecutionFilePreview,
   ExecutionTime
 } from './ExecutionHistory'
-import { ExecutionLogNavigation, type ExecutionLogSource } from './useExecutionLogView'
 
 import styles from './StageExecution.module.scss'
 
@@ -51,41 +54,22 @@ interface StageExecutionProps {
   onRefresh?: () => void
   children?: ReactNode
   showLogAction?: boolean
+  traceEnabled?: boolean
 }
 
-export function ExecutionLogAction({
-  taskId,
-  status,
-  stream,
-  onRefresh,
-  diagnostic
-}: ExecutionLogSource) {
-  const navigation = useContext(ExecutionLogNavigation)
-  const button = useRef<HTMLButtonElement>(null)
-  useLayoutEffect(() => {
-    if (button.current)
-      navigation?.update(button.current, { taskId, status, stream, onRefresh, diagnostic })
-  }, [navigation, taskId, status, stream, onRefresh, diagnostic])
-  useLayoutEffect(() => {
-    const trigger = button.current
-    return () => {
-      if (trigger) navigation?.update(trigger, null)
-    }
-  }, [navigation])
-  return (
-    <Button
-      ref={button}
-      className={styles.logAction}
-      size="small"
-      type="link"
-      onClick={() => {
-        if (button.current)
-          navigation?.open(button.current, { taskId, status, stream, onRefresh, diagnostic })
-      }}
-    >
-      {diagnostic ? '查看诊断日志' : '查看原始日志'}
-    </Button>
-  )
+export default function StageExecution(props: StageExecutionProps) {
+  if (props.traceEnabled && props.taskId) return <TraceExecution key={props.taskId} {...props} />
+  return <ExecutionBody {...props} />
+}
+
+function TraceExecution(props: StageExecutionProps) {
+  const trace = useExecutionTrace({
+    enabled: true,
+    taskId: props.taskId,
+    status: props.status,
+    onCompleted: props.onRefresh
+  })
+  return <ExecutionBody {...props} trace={trace} />
 }
 
 function ExecutionTranscript({
@@ -107,6 +91,7 @@ function ExecutionTranscript({
       return (
         <p className={styles.narration} key={block.id}>
           <span>{block.text}</span>
+          <ExecutionTime date={block.date} />
         </p>
       )
     }
@@ -168,7 +153,7 @@ function ExecutionTranscript({
   )
 }
 
-export default function StageExecution({
+function ExecutionBody({
   projectId,
   taskId,
   task,
@@ -177,10 +162,10 @@ export default function StageExecution({
   metadata,
   failure,
   waitingMessage,
-  onRefresh,
+  trace,
   children,
   showLogAction = true
-}: StageExecutionProps) {
+}: StageExecutionProps & { trace?: ReturnType<typeof useExecutionTrace> }) {
   const logTaskId = showLogAction ? taskId : undefined
   const { data: activity } = useQuery<TaskActivityUpdate[]>({
     queryKey: projectQueryKeys.taskActivity(projectId, taskId),
@@ -205,17 +190,26 @@ export default function StageExecution({
     milestones.push({ id: 'started', date: task.startedAt, message: '开始执行任务' })
 
   const migration = children !== undefined
+  const turns = trace?.transcript?.turns
+  const hasTurns = Boolean(turns?.length)
   const sectionRef = useRef<HTMLElement>(null)
-  const { position, jumpToLatest } = useActivityFollow(sectionRef, JSON.stringify([latest?.id, latest?.date, fallback, percent]), {
-    enabled: active && !migration && Boolean(taskId),
-    scrollParent: true,
-    taskKey: JSON.stringify([projectId, taskId])
-  })
+  const { position, jumpToLatest } = useActivityFollow(
+    sectionRef,
+    JSON.stringify([latest?.id, latest?.date, fallback, percent, trace?.cursor, turns?.length]),
+    {
+      enabled: active && !migration && Boolean(taskId),
+      scrollParent: true,
+      taskKey: JSON.stringify([projectId, taskId])
+    }
+  )
   const progressMessage =
-    migration && latest?.message ? summarizeTaskActivity(latest.message) : undefined
+    (migration || hasTurns) && latest?.message ? summarizeTaskActivity(latest.message) : undefined
   const runningHeader = active && Boolean(title) && !migration
-  const showPercent = typeof percent === 'number' && Number.isFinite(percent) &&
-    (migration ? percent > 0 : percent >= 0) && percent <= 100
+  const showPercent =
+    typeof percent === 'number' &&
+    Number.isFinite(percent) &&
+    (migration ? percent > 0 : percent >= 0) &&
+    percent <= 100
 
   return (
     <section
@@ -227,7 +221,12 @@ export default function StageExecution({
     >
       {title || logTaskId ? (
         <header className={styles.header} data-running={runningHeader || undefined}>
-          {title ? <h3>{runningHeader && <StatusIcon aria-hidden />}{title}</h3> : null}
+          {title ? (
+            <h3>
+              {runningHeader && <StatusIcon aria-hidden />}
+              {title}
+            </h3>
+          ) : null}
           {runningHeader ? (
             <>
               <RunElapsed startedAt={status === 'RUNNING' ? task?.startedAt : undefined} active />
@@ -236,15 +235,16 @@ export default function StageExecution({
                 {showPercent && <span>{percent}%</span>}
                 <ExecutionTime date={latest?.date} />
               </span>
+              {progressMessage ? <span>{progressMessage}</span> : null}
               {metadata}
             </>
           ) : null}
           {logTaskId ? (
-            <ExecutionLogAction
-              key={logTaskId}
+            <TaskLogLink
+              className={styles.logAction}
+              projectId={projectId}
               taskId={logTaskId}
-              status={status}
-              onRefresh={onRefresh}
+              label="查看原始日志"
             />
           ) : null}
         </header>
@@ -256,17 +256,35 @@ export default function StageExecution({
         label="任务准备"
         initiallyOpen={!active && (!migration || Boolean(failure))}
       />
-      {children || (
-        <ExecutionTranscript
-          key={`${projectId}:${taskId ?? ''}`}
-          updates={migration ? [] : updates}
-          fallback={
-            active && !progressMessage && fallback !== title && fallback !== statusLabel
-              ? fallback
-              : ''
-          }
-        />
+      {turns?.length ? (
+        <MigrationTurns turns={turns} active={active} />
+      ) : (
+        children || (
+          <ExecutionTranscript
+            key={`${projectId}:${taskId ?? ''}`}
+            updates={migration ? [] : updates}
+            fallback={
+              active && !progressMessage && fallback !== title && fallback !== statusLabel
+                ? fallback
+                : ''
+            }
+          />
+        )
       )}
+      {trace ? <TraceFeedback stream={trace} active={active} /> : null}
+      {!active && !migration && !failure ? (
+        <>
+          {!trace && !updates.length ? (
+            <p className={styles.note}>暂无阶段进度记录，仅显示已知的任务状态和时间。</p>
+          ) : null}
+          <div className={styles.outcome}>
+            <strong>
+              {getTaskStatusPresentation(status, { labels: { SUCCEEDED: '任务已完成' } }).label}
+            </strong>
+            <ExecutionTime date={task?.finishedAt} />
+          </div>
+        </>
+      ) : null}
       {active && !runningHeader ? (
         <div className={styles.runningStatus} role="status">
           <StatusIcon className={styles.statusIcon} aria-hidden />

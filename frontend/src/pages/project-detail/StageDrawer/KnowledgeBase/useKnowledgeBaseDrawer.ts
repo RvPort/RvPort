@@ -143,6 +143,8 @@ export function useKnowledgeBaseDrawer(
     queryKey: projectQueryKeys.knowledgeBaseScan(selectedScanId),
     queryFn: () => getProjectKnowledgeBaseScan(selectedScanId ?? ''),
     enabled: visible && Boolean(selectedScanId),
+    refetchInterval: (query) =>
+      !eventsConnected && isStageActive(query.state.data?.status) ? 15000 : false,
     gcTime: 0,
     refetchOnMount: 'always',
     staleTime: 0

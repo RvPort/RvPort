@@ -1,22 +1,28 @@
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Button, Flex, Pagination } from 'antd'
 
 import { getAssessmentConfirmation, getAssessmentLatest } from '@/api/project/assessment-review'
 import ContentState from '@/components/ContentState'
+import type { RepairBase } from '@/types/project/source-workspace'
 
 import { confirmedReviewItem, currentConfirmedFixList } from '../../assessmentConfirmation'
 import { assessmentReviewQueryKeys as keys } from '../../assessmentReviewQueryKeys'
+import { ProjectOverviewContext } from '../../ProjectOverviewContext'
 import type { StageDrawerProps } from '../types'
 import { reviewItemTitle } from '../utils/findingTitle'
+import SourceRepair from './SourceRepair'
 
 import styles from './index.module.scss'
 
 export default function ConfirmedRepairEntry({
   projectId,
   visible,
-  onStageChange
+  onStageChange,
+  onDirtyChange
 }: StageDrawerProps) {
+  const [base, setBase] = useState<RepairBase>()
+  const workspace = useContext(ProjectOverviewContext)?.data?.sourceWorkspace
   const [cursor, setCursor] = useState<{ id: string; page: number }>()
   const latest = useQuery({
     queryKey: keys.latest(projectId ?? ''),
@@ -57,6 +63,14 @@ export default function ConfirmedRepairEntry({
     detail.data.itemCount === fix?.itemCount
   return (
     <Flex gap={12} vertical>
+      {projectId && base && (
+        <SourceRepair
+          projectId={projectId}
+          base={base}
+          close={() => setBase(undefined)}
+          onDirtyChange={onDirtyChange}
+        />
+      )}
       {latest.isPending || latest.isFetching ? (
         <ContentState kind="loading" description="正在核对当前确认清单" />
       ) : latest.isError ? (
@@ -131,6 +145,26 @@ export default function ConfirmedRepairEntry({
               onChange={setPage}
             />
           )}
+          {workspace?.state === 'READY' &&
+            workspace.headCommit &&
+            workspace.workspaceVersion &&
+            workspace.headRevisionId === report?.sourceRevisionId &&
+            fix?.confirmationId && (
+              <div>
+                <Button
+                  type="primary"
+                  onClick={() =>
+                    setBase({
+                      expectedHeadCommit: workspace.headCommit!,
+                      expectedWorkspaceVersion: workspace.workspaceVersion!,
+                      confirmationId: fix.confirmationId!
+                    })
+                  }
+                >
+                  在线修复源码
+                </Button>
+              </div>
+            )}
           {onStageChange && (
             <div>
               <Button onClick={() => onStageChange('assets')}>提交修复后的源码</Button>

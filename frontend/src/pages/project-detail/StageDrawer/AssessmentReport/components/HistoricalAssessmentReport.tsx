@@ -11,8 +11,10 @@ import ContentState from '@/components/ContentState'
 import type { ProjectEvaluationReport } from '@/types/project'
 import { formatDateTime } from '@/utils/display'
 
+import { useProjectTaskEventsConnected } from '../../../projectTaskEventConnection'
 import { projectQueryKeys } from '../../../queryKeys'
-import { TaskLogPanel } from '../../components/TaskLogPanel'
+import TaskExecutionRecord from '../../components/TaskExecutionRecord'
+import { isStageActive } from '../../stagePresentation'
 import AssessmentReviewBrowser from './AssessmentReviewBrowser'
 import ReportConfirmationHistory from './ReportConfirmationHistory'
 import ReportMigrationSummary from './ReportMigrationSummary'
@@ -30,12 +32,15 @@ export default function HistoricalAssessmentReport({
   initialReport?: ProjectEvaluationReport
   active: boolean
 }) {
+  const eventsConnected = useProjectTaskEventsConnected(projectId ?? '')
   const confirmationsId = useId()
   const [showConfirmations, setShowConfirmations] = useState(false)
   const report = useQuery({
     queryKey: projectQueryKeys.evaluationReport(reportId),
     queryFn: () => getProjectEvaluationReport(reportId),
     enabled: active,
+    refetchInterval: (query) =>
+      !eventsConnected && isStageActive(query.state.data?.status) ? 15000 : false,
     initialData: initialReport
   })
   if (report.isPending) return <ContentState kind="loading" description="正在读取报告记录" />
@@ -48,17 +53,26 @@ export default function HistoricalAssessmentReport({
   const data = report.data
   if (projectId && data.projectId && data.projectId !== projectId)
     return <ContentState kind="error" description="此报告不属于当前项目。" />
-  if (data.status !== 'SUCCEEDED')
-    return (
-      <TaskLogPanel
-        className=""
-        editorClassName=""
+  const execution =
+    active && data.taskId ? (
+      <TaskExecutionRecord
+        key={data.taskId}
+        projectId={projectId ?? data.projectId}
         taskId={data.taskId}
         status={data.status}
-        title="报告任务日志"
-        ariaLabel="报告任务日志"
+        finishedAt={data.generatedAt}
+        traceEnabled={
+          data.review?.mode
+            ? data.review.mode === 'AI_ENHANCED' &&
+              data.review.aiSummary?.execution !== 'NOT_REQUIRED'
+            : data.useAiEnhancement === true
+        }
+        logLabel="生成日志"
+        onRefresh={() => void report.refetch()}
       />
-    )
+    ) : null
+  if (data.status !== 'SUCCEEDED')
+    return execution ?? <ContentState kind="empty" description="暂无执行记录" />
   return (
     <section aria-label="历史报告只读详情">
       <header className={styles.header}>
@@ -106,14 +120,20 @@ export default function HistoricalAssessmentReport({
           <ReportConfirmationHistory key={reportId} reportId={reportId} active={active} />
         ) : null}
       </div>
+      {execution}
       {data.artifacts?.some((artifact) => artifact.artifactType === 'MIGRATION_REPORT_JSON') &&
       projectId ? (
-        <ReportMigrationSummary key={data.id} projectId={projectId} reportId={data.id} />
+        <ReportMigrationSummary
+          key={`migration-summary:${data.id}`}
+          projectId={projectId}
+          reportId={data.id}
+        />
       ) : null}
       <AssessmentReviewBrowser
         key={reportId}
         reportId={reportId}
         projectId={projectId}
+        showSuggestions={data.review?.mode !== 'STANDARD'}
         sourceRevisionId={data.sourceRevisionId}
         active={active}
         readOnly

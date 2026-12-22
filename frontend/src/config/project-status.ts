@@ -1,10 +1,4 @@
-import type {
-  ProjectArchitecture,
-  ProjectBuildStatus,
-  ProjectStage,
-  ProjectStageTone,
-  ProjectTestStatus
-} from '@/types/project'
+import type { ProjectArchitecture, ProjectStage, ProjectStageTone } from '@/types/project'
 import type { ProjectTaskStatus } from '@/types/project/task'
 
 interface ProjectStageConfig {
@@ -31,24 +25,6 @@ export const projectStageConfig: Record<ProjectStage, ProjectStageConfig> = {
   ARCHIVED: { label: '已归档', tone: 'primary' }
 }
 
-export const projectBuildStatusText: Record<ProjectBuildStatus, string> = {
-  NOT_STARTED: '未开始',
-  RUNNING: '构建中',
-  SUCCEEDED: '成功',
-  FAILED: '失败',
-  CANCELLED: '已取消',
-  TIMEOUT: '超时'
-}
-
-export const projectTestStatusText: Record<ProjectTestStatus, string> = {
-  NOT_STARTED: '未开始',
-  RUNNING: '测试中',
-  SUCCEEDED: '通过',
-  FAILED: '失败',
-  CANCELLED: '已取消',
-  TIMEOUT: '超时'
-}
-
 export const projectTaskStatusText: Record<ProjectTaskStatus, string> = {
   PENDING: '待执行',
   QUEUED: '排队中',
@@ -59,7 +35,7 @@ export const projectTaskStatusText: Record<ProjectTaskStatus, string> = {
   TIMEOUT: '超时'
 }
 
-const projectTaskTypeText: Record<string, string> = {
+export const projectTaskTypeText: Record<string, string> = {
   SOURCE_GIT_SYNC: 'Git 同步',
   SOURCE_DEPLOY: '源码部署',
   ENV_TEST_CONNECTION: '环境连接测试',
@@ -69,6 +45,8 @@ const projectTaskTypeText: Record<string, string> = {
   DEPENDENCY_AUTO_FIX: '依赖自动修复',
   KB_SCAN: '知识库扫描',
   AI_MIGRATION: 'AI 迁移',
+  AI_MIGRATION_VERIFY: 'AI 构建验证',
+  AI_MIGRATION_OPTIMIZE: 'AI 性能优化',
   FLOATING_POINT_ANALYSIS: '浮点精度扫描',
   MEMORY_ORDER_ANALYSIS: '强弱内存序分析',
   REPORT_GENERATE: '评估报告生成',
@@ -80,16 +58,22 @@ const projectTaskTypeText: Record<string, string> = {
   ARCHIVE_PROJECT: '项目归档'
 }
 
-const projectRecommendedActionText: Record<string, string> = {
-  IMPORT_SOURCE: '导入源码',
-  CONFIGURE_ENVIRONMENT: '配置迁移环境',
-  START_NEXT_TASK: '启动源码分析'
-}
-
 export function getProjectTaskTypeText(type: string) {
   return projectTaskTypeText[type] ?? type
 }
 
-export function getProjectRecommendedActionText(action: string) {
-  return projectRecommendedActionText[action] ?? action
+export function getProjectTaskMessage(message?: string | null) {
+  return message === 'REPORT_GENERATION_FAILED' ? '评估报告生成失败，请查看日志。' : message
+}
+
+export function getProjectTaskProgress(progress: number) {
+  return Math.min(100, Math.max(0, progress))
+}
+
+export function getProjectTaskTone(status?: ProjectTaskStatus) {
+  if (!status) return 'empty'
+  if (status === 'FAILED' || status === 'TIMEOUT') return 'error'
+  if (status === 'RUNNING' || status === 'QUEUED') return 'running'
+  if (status === 'SUCCEEDED') return 'success'
+  return 'pending'
 }

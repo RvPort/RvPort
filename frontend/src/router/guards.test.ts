@@ -3,13 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { advanceAuthSession } from '@/store/authSession'
 import { AuthRequiredError, resetAuthStoreForTests, useAuthStore } from '@/store/authStore'
 
-import {
-  requireAdmin,
-  requireAuth,
-  requireFullAccess,
-  requireGuest,
-  requirePasswordChange
-} from './guards'
+import { requireAdmin, requireFullAccess, requireGuest, requirePasswordChange } from './guards'
 
 async function expectRedirect(action: () => Promise<unknown>, location: string) {
   try {
@@ -37,7 +31,7 @@ describe('route guards', () => {
       logout
     })
 
-    await expect(requireAuth()).rejects.toMatchObject({ status: 302 })
+    await expect(requireFullAccess()).rejects.toMatchObject({ status: 302 })
     expect(logout).not.toHaveBeenCalled()
   })
 
@@ -106,7 +100,7 @@ describe('route guards', () => {
         }),
       logout
     })
-    const pending = requireAuth()
+    const pending = requireFullAccess()
     advanceAuthSession()
     useAuthStore.setState({ user: { id: 'B', mustChangePassword: false } as never })
     reject(new Error('old unauthorized'))
@@ -118,7 +112,7 @@ describe('route guards', () => {
     const error = new Error('Network Error')
     const logout = vi.fn()
     useAuthStore.setState({ ensureSession: vi.fn().mockRejectedValue(error), logout })
-    await expect(requireAuth()).rejects.toBe(error)
+    await expect(requireFullAccess()).rejects.toBe(error)
     expect(logout).not.toHaveBeenCalled()
   })
 })

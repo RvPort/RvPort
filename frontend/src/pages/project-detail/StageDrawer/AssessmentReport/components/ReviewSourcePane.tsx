@@ -144,7 +144,7 @@ export default function ReviewSourcePane({
           key={`${reportId}:${navigation.fileKey}:${navigation.contentHash}`}
           data={navigation}
           disabled={!validAnchor}
-          fetchChunk={continuous.fetchChunk}
+          reportId={reportId}
           getPosition={() => visibleLine.current}
           jump={browser.jumpToLine}
           rangeControls={

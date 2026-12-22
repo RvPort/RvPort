@@ -391,7 +391,7 @@ public class SourceCommitRecords extends TableImpl<SourceCommitRecordsRecord> {
     public List<Check<SourceCommitRecordsRecord>> getChecks() {
         return Arrays.asList(
             Internal.createCheck(this, DSL.name("source_commit_records_commit_sha_check"), "((commit_sha ~ '^([0-9a-f]{40}|[0-9a-f]{64})$'::text))", true),
-            Internal.createCheck(this, DSL.name("source_commit_records_origin_check"), "((origin = ANY (ARRAY['IMPORT'::text, 'AI_REPAIR'::text, 'AI_REVERT'::text, 'MANUAL_REPAIR'::text])))", true),
+            Internal.createCheck(this, DSL.name("source_commit_records_origin_check"), "((origin = ANY (ARRAY['IMPORT'::text, 'AI_REPAIR'::text, 'AI_REVERT'::text, 'MANUAL_REPAIR'::text, 'VERIFY_REPAIR'::text])))", true),
             Internal.createCheck(this, DSL.name("source_commit_records_sequence_check"), "((sequence > 0))", true),
             Internal.createCheck(this, DSL.name("source_commit_records_tree_sha_check"), "((tree_sha ~ '^([0-9a-f]{40}|[0-9a-f]{64})$'::text))", true)
         );

@@ -92,6 +92,40 @@ export function SourceDirectoryRow({
         aria-label={accessibleLabel}
         aria-current={current ? 'true' : undefined}
         data-review-state={reviewState}
+        onKeyDown={(event) => {
+          const button = event.currentTarget
+          const rows = Array.from(
+            button.closest('nav')?.querySelectorAll<HTMLButtonElement>('button.' + styles.row) ?? []
+          )
+          const index = rows.indexOf(button)
+          if (index < 0) return
+          switch (event.key) {
+            case 'ArrowUp':
+              rows[index - 1]?.focus()
+              break
+            case 'ArrowDown':
+              rows[index + 1]?.focus()
+              break
+            case 'Home':
+              rows[0]?.focus()
+              break
+            case 'End':
+              rows.at(-1)?.focus()
+              break
+            case 'ArrowRight':
+              if (directory && !expanded) onClick()
+              else if (expanded) rows[index + 1]?.focus()
+              break
+            case 'ArrowLeft':
+              if (expanded) onClick()
+              else
+                button.closest('li')?.parentElement?.closest('li')?.querySelector('button')?.focus()
+              break
+            default:
+              return
+          }
+          event.preventDefault()
+        }}
         onClick={onClick}
       >
         <span className={styles.toggle} aria-hidden>

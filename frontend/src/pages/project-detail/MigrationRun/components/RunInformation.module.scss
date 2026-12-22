@@ -1,0 +1,47 @@
+.groups {
+  display: contents;
+}
+
+.link {
+  background: none;
+  border: none;
+  padding: 0;
+  margin-inline-start: 8px;
+  color: var(--workflow-primary);
+  font: inherit;
+  cursor: pointer;
+  &:hover {
+    text-decoration: underline;
+  }
+  &:focus-visible {
+    outline: 2px solid var(--workflow-primary);
+    outline-offset: 3px;
+  }
+}
+
+.history {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  .link {
+    justify-self: start;
+    margin: 0;
+  }
+  dl {
+    display: grid;
+    gap: 10px;
+    margin: 0;
+  }
+  dl > div {
+    display: grid;
+    grid-template-columns: 7em minmax(0, 1fr);
+    gap: 12px;
+  }
+  dt {
+    color: var(--workflow-muted);
+  }
+  dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+}

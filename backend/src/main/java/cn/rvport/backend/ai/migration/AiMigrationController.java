@@ -16,6 +16,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.validation.annotation.Validated;
+import java.io.IOException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -30,12 +31,38 @@ public class AiMigrationController {
     private final AiMigrationService aiMigrationService;
     private final AiMigrationHistoryService historyService;
     private final AiMigrationVerifyFixService verifyFixService;
+    private final AiMigrationOptimizeDiffService optimizeDiffService;
+    private final VerifyReportPublisher reportPublisher;
 
     public AiMigrationController(AiMigrationService aiMigrationService, AiMigrationHistoryService historyService,
-            AiMigrationVerifyFixService verifyFixService) {
+            AiMigrationVerifyFixService verifyFixService, AiMigrationOptimizeDiffService optimizeDiffService,
+            VerifyReportPublisher reportPublisher) {
         this.aiMigrationService = aiMigrationService;
         this.historyService = historyService;
         this.verifyFixService = verifyFixService;
+        this.optimizeDiffService = optimizeDiffService;
+        this.reportPublisher = reportPublisher;
+    }
+
+    /** 读取验证报告（修订 5）：run 仓库 source/docs/verification/ 下各目标的 report.md/coverage.txt。 */
+    @org.springframework.web.bind.annotation.GetMapping(
+            "/api/ai-migrations/verifications/{verifyRunId}/reports")
+    public ApiResponse<java.util.List<VerifyReportPublisher.VerificationReportView>> verifyReports(
+            @AuthenticationPrincipal RvPortUserPrincipal principal,
+            @PathVariable UUID verifyRunId,
+            jakarta.servlet.http.HttpServletRequest request
+    ) {
+        try {
+            return ApiResponse.ok(
+                    reportPublisher.readReportsFor(verifyRunId, principal.id(), principal.superAdmin()),
+                    cn.rvport.backend.common.web.TraceIdFilter.currentTraceId(request));
+        } catch (IOException | InterruptedException readFailure) {
+            if (readFailure instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            return ApiResponse.ok(java.util.List.of(),
+                    cn.rvport.backend.common.web.TraceIdFilter.currentTraceId(request));
+        }
     }
 
     /** 发起构建验证（change add-ai-migration-verification）：仅对 SUCCEEDED 迁移运行放行，返回任务。 */
@@ -52,6 +79,20 @@ public class AiMigrationController {
                 TraceIdFilter.currentTraceId(request));
     }
 
+    /** 发起性能优化（三步流程第③步）：前置=迁移 SUCCEEDED + 最新构建验证 SUCCEEDED，返回任务。 */
+    @PostMapping("/api/projects/{projectId}/ai-migrations/{migrationRunId}/optimization")
+    public ApiResponse<TaskResponse> createOptimization(
+            @AuthenticationPrincipal RvPortUserPrincipal principal,
+            @PathVariable UUID projectId,
+            @PathVariable UUID migrationRunId,
+            HttpServletRequest request
+    ) {
+        return ApiResponse.ok(
+                aiMigrationService.createOptimization(projectId, migrationRunId, principal.id(),
+                        principal.superAdmin(), request),
+                TraceIdFilter.currentTraceId(request));
+    }
+
     /** 某次迁移运行的历史构建验证列表（发起前校验 migrationRunId 归属 projectId）。 */
     @GetMapping("/api/projects/{projectId}/ai-migrations/{migrationRunId}/verifications")
     public ApiResponse<java.util.List<AiMigrationVerifyResponse>> listVerifications(
@@ -63,6 +104,58 @@ public class AiMigrationController {
         return ApiResponse.ok(
                 aiMigrationService.listVerifications(projectId, migrationRunId, principal.id(),
                         principal.superAdmin()),
+                TraceIdFilter.currentTraceId(request));
+    }
+
+    /** 某次迁移运行的历史性能优化列表（三步流程第③步数据源）。 */
+    @GetMapping("/api/projects/{projectId}/ai-migrations/{migrationRunId}/optimizations")
+    public ApiResponse<java.util.List<AiMigrationOptimizeResponse>> listOptimizations(
+            @AuthenticationPrincipal RvPortUserPrincipal principal,
+            @PathVariable UUID projectId,
+            @PathVariable UUID migrationRunId,
+            HttpServletRequest request
+    ) {
+        return ApiResponse.ok(
+                aiMigrationService.listOptimizations(projectId, migrationRunId, principal.id(),
+                        principal.superAdmin()),
+                TraceIdFilter.currentTraceId(request));
+    }
+
+    /** 性能优化详情（按 optimizeRunId 反查项目归属后走 requireProjectAccess）。 */
+    @GetMapping("/api/ai-migrations/optimizations/{optimizeRunId}")
+    public ApiResponse<AiMigrationOptimizeResponse> optimizationDetail(
+            @AuthenticationPrincipal RvPortUserPrincipal principal,
+            @PathVariable UUID optimizeRunId,
+            HttpServletRequest request
+    ) {
+        return ApiResponse.ok(
+                aiMigrationService.getOptimization(optimizeRunId, principal.id(), principal.superAdmin()),
+                TraceIdFilter.currentTraceId(request));
+    }
+
+    /** 性能优化产物下载（OPTIMIZE_RESULT：optimize_result.json）。 */
+    @GetMapping("/api/ai-migrations/optimizations/{optimizeRunId}/optimize-result")
+    public ResponseEntity<org.springframework.core.io.Resource> downloadOptimizationArtifact(
+            @AuthenticationPrincipal RvPortUserPrincipal principal,
+            @PathVariable UUID optimizeRunId
+    ) {
+        AiMigrationService.DownloadableArtifact artifact =
+                aiMigrationService.downloadOptimizationArtifact(optimizeRunId, principal.id(), principal.superAdmin());
+        return ResponseEntity.ok()
+                .header("Content-Disposition", "attachment; filename=\"" + artifact.filename() + "\"")
+                .contentType(org.springframework.http.MediaType.parseMediaType(artifact.contentType()))
+                .body(artifact.resource());
+    }
+
+    /** 性能优化 diff 预览（第③步审查）：appliedCommit 相对父提交的改动。归属校验同详情。 */
+    @GetMapping("/api/ai-migrations/optimizations/{optimizeRunId}/optimize-diff")
+    public ApiResponse<AiMigrationOptimizeDiffService.OptimizeDiffView> optimizeDiff(
+            @AuthenticationPrincipal RvPortUserPrincipal principal,
+            @PathVariable UUID optimizeRunId,
+            HttpServletRequest request
+    ) {
+        return ApiResponse.ok(
+                optimizeDiffService.optimizeDiff(optimizeRunId, principal.id(), principal.superAdmin()),
                 TraceIdFilter.currentTraceId(request));
     }
 

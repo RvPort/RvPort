@@ -257,6 +257,54 @@ class AiMigrationEditorHistoryServiceTests {
     }
 
     @Test
+    void saveEditsPublishesWhenProjectHeadMatchesLaterRunCommitTree() throws Exception {
+        // 三步走完形态（verifyEndHead 同族 bug 回归）：项目 head 树不等于 aiCommit 子树（迁移完成树），
+        // 但等于 run 仓库中某次后续提交（如 optimize-apply / editor-save 链上的提交）的 source 子树
+        // ——说明项目 head 来自本 run 的发布 → 编辑是合法快进，应发布而非误判分叉。
+        // 构造：迁移完成后追加一次 optimize-apply 提交（b.c 内容改），项目 head 树动态桩返回该提交子树。
+        Files.writeString(repoPath.resolve("source/b.c"), "optimized b\n");
+        repo.commit(repoPath, "ai", "end", "rvport-optimize", "optimize-apply", false);
+        String optimizeCommit = repo.headHashOrThrow(repoPath);
+        String optimizeTree = repo.gitRead(repoPath, "rev-parse", optimizeCommit + ":source").trim();
+        // 项目 head 树 = 优化提交树（真实发布语义：项目内容 == 上一次发布的 run 提交内容）
+        when(projectGit.tree(any(), any())).thenReturn(optimizeTree);
+
+        var session = new cn.rvport.backend.source.baseline.SourceRepairSession(
+                UUID.randomUUID(), project, actor, null, null,
+                cn.rvport.backend.source.baseline.SourceRepairSession.Kind.MANUAL_REPAIR,
+                optimizeTree, 3, 2,
+                cn.rvport.backend.source.baseline.SourceRepairSession.Status.ACTIVE,
+                java.time.OffsetDateTime.now().plusMinutes(15),
+                tempDir.resolve("candidate-3step").toString());
+        when(leases.claimManual(any(), any(), any(), org.mockito.ArgumentMatchers.anyLong(), any()))
+                .thenReturn(session);
+        when(publications.publish(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(Map.of("status", "PUBLISHED", "commit", "q".repeat(40),
+                        "sourceRevisionId", UUID.randomUUID().toString()));
+
+        var result = service.saveEdits(runId, actor, false, optimizeCommit,
+                List.of(Map.of("path", "source/a.c", "content", "edited after optimize\n")));
+
+        assertThat(result.get("published")).isEqualTo("true");
+        assertThat(result.get("projectCommit")).isEqualTo("q".repeat(40));
+    }
+
+    @Test
+    void saveEditsRejectsWhenProjectHeadTreeMatchesNoRunCommit() throws Exception {
+        // 真分叉：项目 head 树在 run 仓库任何提交中都找不到（外部推进）→ 不发布
+        when(projectGit.tree(any(), any())).thenReturn("t-foreign-tree");
+        // 打一个真实提交让 reflog 有内容（判定遍历走真 git）
+        service.saveEdits(runId, actor, false, aiCommit,
+                List.of(Map.of("path", "source/a.c", "content", "will not publish\n")));
+        // 上面那次因分叉保留 commit；再次编辑仍分叉
+        var result = service.saveEdits(runId, actor, false, repo.headHashOrThrow(repoPath),
+                List.of(Map.of("path", "source/a.c", "content", "second try\n")));
+
+        assertThat(result.get("published")).isEqualTo("false");
+        assertThat(result.get("runHead")).isNotNull();
+    }
+
+    @Test
     void saveEditsNoChangesStillSucceedsAndReportsPublished() throws Exception {
         // publish 返回 NO_CHANGES：请求成功、published=true，无 projectCommit 推进断言
         when(leases.claimManual(any(), any(), any(), org.mockito.ArgumentMatchers.anyLong(), any())).thenReturn(
@@ -298,5 +346,82 @@ class AiMigrationEditorHistoryServiceTests {
                 List.of(Map.of("path", ".", "content", "x"))))
                 .isInstanceOf(cn.rvport.backend.common.error.ApiException.class)
                 .hasMessageContaining("编辑路径非法");
+    }
+
+    @Test
+    void repoFileReadsAndRejectsPathAndScopeViolations() throws Exception {
+        // repoFile 分支：正常读取 source/ 文件；空白路径、.. 逃逸、非 source/baseline 范围、运行合同目录逐个拒绝
+        assertThat(service.repoFile(runId, "source/a.c", aiCommit, actor, false)).contains("migrated a");
+        // baseline 读取分支：fixture 无 baseline/ 文件 → 404 FILE_NOT_FOUND（同不存在文件分支）
+        assertThatThrownBy(() -> service.repoFile(runId, "  ", aiCommit, actor, false))
+                .isInstanceOf(cn.rvport.backend.common.error.ApiException.class);
+        assertThatThrownBy(() -> service.repoFile(runId, "../escape.c", aiCommit, actor, false))
+                .isInstanceOf(cn.rvport.backend.common.error.ApiException.class);
+        assertThatThrownBy(() -> service.repoFile(runId, "input/items.json", aiCommit, actor, false))
+                .extracting("code").isEqualTo("AI_MIGRATION_FILE_PATH_UNSAFE");
+        assertThatThrownBy(() -> service.repoFile(runId, "output/result.json", aiCommit, actor, false))
+                .extracting("code").isEqualTo("AI_MIGRATION_FILE_PATH_UNSAFE");
+        // 不存在的文件 → 404 FILE_NOT_FOUND
+        assertThatThrownBy(() -> service.repoFile(runId, "source/ghost.c", aiCommit, actor, false))
+                .extracting("code").isEqualTo("AI_MIGRATION_FILE_NOT_FOUND");
+    }
+
+    @Test
+    void editorWorkspaceRejectsRepositoryWithoutGitLayout() throws Exception {
+        // 无 .git 布局的 run 仓库 → requireRepository 冲突
+        var bareRun = java.util.Optional.of(new AiMigrationRunView(
+                UUID.randomUUID(), project, null, null, null, "SUCCEEDED", java.util.Map.of(),
+                0, 0, 0, 0, null, null, null, null, null));
+        // 直接构造无 git 的仓库目录
+        Path noGit = Files.createDirectories(tempDir.resolve("runs").resolve(UUID.randomUUID().toString()));
+        // editorWorkspace 用 locate(runId)，runId 固定 → repoPath 固定；改用不存在 runId 会 404。
+        // 用现有 runId 但删除 .git 触发 requireRepository：
+        java.nio.file.Files.move(repoPath.resolve(".git"), tempDir.resolve("moved-git"));
+        assertThatThrownBy(() -> service.editorWorkspace(runId, actor, false))
+                .isInstanceOf(cn.rvport.backend.common.error.ApiException.class);
+    }
+
+    @Test
+    void historyReturnsEntriesWithCurrentFlag() throws Exception {
+        // history 分支：reflog 解析后条目带 current 标记（agent-finish 为最新 current）
+        var history = service.history(runId, actor, false);
+        assertThat(history).isNotEmpty();
+        assertThat(history).anyMatch(h -> h.current());
+        assertThat(history).anyMatch(h -> "ai".equals(h.type()));
+    }
+
+    @Test
+    void editorCommitHistoryReturnsManualEntriesOnly() throws Exception {
+        // editorCommitHistory 过滤 manual 类型
+        service.saveEdits(runId, actor, false, aiCommit,
+                List.of(Map.of("path", "source/a.c", "content", "editor v1")));
+        var manualHistory = service.editorCommitHistory(runId, actor, false);
+        assertThat(manualHistory).allMatch(h -> "manual".equals(h.type()));
+    }
+
+
+    @Test
+    void editorWorkspaceReportsEmptyAiCommitWhenNoAgentFinishExists() throws Exception {
+        // editorWorkspace 分支：仓库无 agent-finish 提交（只有 first-init）→ aiCommit 为空串、since=firstInit
+        // 构造新仓库：init 后直接保存（无 agent 提交）
+        var freshRun = UUID.randomUUID();
+        Path freshRepo = Files.createDirectories(tempDir.resolve("runs").resolve(freshRun.toString()));
+        var freshRepoService = new MigrationRepoService(new MigrationRepoService.ProcessGitCli());
+        freshRepoService.initialize(freshRepo);
+        Files.createDirectories(freshRepo.resolve("source"));
+        Files.writeString(freshRepo.resolve("source/a.c"), "base\n");
+        freshRepoService.commit(freshRepo, "manual", "init", "rvport-init", "first-init", false);
+        // saveEdits 需要该 run 存在
+        var freshRunView = new AiMigrationRunView(freshRun, project, null, null, null, "SUCCEEDED",
+                Map.of(), 0, 0, 0, 0, null, null, null, null, null);
+        when(repository.findRun(freshRun)).thenReturn(Optional.of(freshRunView));
+        String savedBase = freshRepoService.headHashOrThrow(freshRepo);
+
+        var ws = service.editorWorkspace(freshRun, actor, false);
+
+        // 无 AI 提交 → aiCommit 空串、files 相对 firstInit 计算
+        assertThat(ws.get("aiCommit")).isEqualTo("");
+        assertThat((List<?>) ws.get("files")).isEmpty();
+        assertThat(String.valueOf(ws.get("head"))).isNotBlank();
     }
 }

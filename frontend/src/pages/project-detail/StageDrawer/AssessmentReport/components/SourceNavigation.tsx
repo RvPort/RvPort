@@ -2,23 +2,22 @@ import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { ArrowRightOutlined, SearchOutlined } from '@ant-design/icons'
 import { Button, Input, Space } from 'antd'
 
+import { searchReportSource } from '@/api/project/assessment-review'
 import type { AssessmentSourceContext } from '@/types/project/assessment-review'
-
-import { SOURCE_CHUNK_SIZE } from '../continuousSource'
 
 import styles from './AssessmentReviewBrowser.module.scss'
 
 export default function SourceNavigation({
   data,
   disabled,
-  fetchChunk,
+  reportId,
   getPosition,
   rangeControls,
   jump
 }: {
   data: AssessmentSourceContext
   disabled: boolean
-  fetchChunk: (start: number) => Promise<AssessmentSourceContext>
+  reportId: string
   getPosition: () => number
   rangeControls?: ReactNode
   jump: (line: number) => void
@@ -26,13 +25,18 @@ export default function SourceNavigation({
   const [line, setLine] = useState('')
   const [lineError, setLineError] = useState(false)
   const [previous, setPrevious] = useState<number>()
-  const [search, setSearch] = useState<{ matches: number[]; truncated: boolean }>()
-  const [searchProgress, setSearchProgress] = useState<number>()
-  const searching = searchProgress !== undefined
+  const [search, setSearch] = useState<{
+    matches: { lineNumber: number; startColumn: number; preview: string }[]
+    truncated: boolean
+  }>()
+  const [searching, setSearching] = useState(false)
+  const [sensitive, setSensitive] = useState(false)
+  const controller = useRef<AbortController>(undefined)
   const [searchError, setSearchError] = useState(false)
   const request = useRef(0)
   useEffect(
     () => () => {
+      controller.current?.abort()
       request.current += 1
     },
     []
@@ -43,40 +47,41 @@ export default function SourceNavigation({
     jump(target)
   }
   const find = async (value: string) => {
-    const needle = value.trim().toLowerCase()
-    if (!needle) {
+    controller.current?.abort()
+    const needle = value
+    if (!needle.trim()) {
       request.current += 1
       setSearch(undefined)
       setSearchError(false)
-      setSearchProgress(undefined)
+      setSearching(false)
       return
     }
     const id = ++request.current
-    setSearchProgress(0)
+    setSearching(true)
     setSearchError(false)
     setSearch(undefined)
-    const matches: number[] = []
-    const total = data.totalLines ?? 0
+    controller.current = new AbortController()
     try {
-      for (let start = 1; start <= total; start += SOURCE_CHUNK_SIZE) {
-        const end = Math.min(start + SOURCE_CHUNK_SIZE - 1, total)
-        const lines =
-          data.startLine !== undefined && (data.endLine ?? 0) >= end && data.startLine <= start
-            ? data.lines.slice(start - data.startLine, end - data.startLine + 1)
-            : (await fetchChunk(start)).lines
-        if (request.current !== id) return
-        setSearchProgress(end)
-        for (const { lineNumber, text } of lines) {
-          if (text.toLowerCase().includes(needle)) matches.push(lineNumber)
-          if (matches.length > 100) break
-        }
-        if (matches.length > 100) break
-      }
-      setSearch({ matches: matches.slice(0, 100), truncated: matches.length > 100 })
+      const result = await searchReportSource(
+        reportId,
+        data.fileKey,
+        needle,
+        sensitive,
+        controller.current.signal
+      )
+      if (request.current !== id) return
+      if (
+        !result.available ||
+        result.contentHash !== data.contentHash ||
+        result.sourceRevisionId !== data.sourceRevisionId ||
+        result.fileKey !== data.fileKey
+      )
+        throw new Error('文件版本已变化')
+      setSearch(result)
     } catch {
       if (request.current === id) setSearchError(true)
     } finally {
-      if (request.current === id) setSearchProgress(undefined)
+      if (request.current === id) setSearching(false)
     }
   }
   return (
@@ -99,11 +104,24 @@ export default function SourceNavigation({
               loading={searching}
             />
           }
-          onChange={(event) => {
-            if (!event.target.value) void find('')
+          onChange={() => {
+            void find('')
           }}
           onSearch={(value) => void find(value)}
         />
+        <Button
+          size="small"
+          title="区分大小写"
+          aria-label="区分大小写"
+          aria-pressed={sensitive}
+          type={sensitive ? 'primary' : 'text'}
+          onClick={() => {
+            void find('')
+            setSensitive(!sensitive)
+          }}
+        >
+          Aa
+        </Button>
         <form
           className={styles.sourceJump}
           onSubmit={(event) => {
@@ -161,9 +179,7 @@ export default function SourceNavigation({
       </div>
       {searching ? (
         <Space>
-          <span role="status">
-            正在查找，已检查 {searchProgress} / {data.totalLines} 行
-          </span>
+          <span role="status">正在查找整个文件</span>
           <Button type="link" size="small" onClick={() => void find('')}>
             停止查找
           </Button>
@@ -174,11 +190,17 @@ export default function SourceNavigation({
       {search ? (
         <div className={styles.sourceSearchResults}>
           <span role="status">
-            {search.truncated ? '显示前 100 个匹配行' : `找到 ${search.matches.length} 个匹配行`}
+            {search.truncated ? '显示前 100 处匹配' : `找到 ${search.matches.length} 处匹配`}
           </span>
           {search.matches.map((match) => (
-            <Button key={match} size="small" type="link" onClick={() => go(match)}>
-              第 {match} 行
+            <Button
+              key={match.lineNumber + ':' + match.startColumn}
+              title={match.preview}
+              size="small"
+              type="link"
+              onClick={() => go(match.lineNumber)}
+            >
+              第 {match.lineNumber} 行 · 第 {match.startColumn} 列
             </Button>
           ))}
         </div>

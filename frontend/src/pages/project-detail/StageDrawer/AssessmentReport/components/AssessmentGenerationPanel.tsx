@@ -19,10 +19,12 @@ import PrerequisiteIcon from '@/components/StateNotice/PrerequisiteIcon'
 import type { AssessmentMode, AssessmentSourceType } from '@/types/project/assessment-review'
 
 import { assessmentReviewQueryKeys } from '../../../assessmentReviewQueryKeys'
+import TaskLogLink from '../../../components/TaskLogLink'
 import { projectQueryKeys } from '../../../queryKeys'
 import PreviousAnalysis from '../../components/PreviousAnalysis'
 import StageExecution from '../../components/StageExecution'
 import StageStateNotice from '../../components/StageStateNotice'
+import TaskExecutionRecord from '../../components/TaskExecutionRecord'
 import {
   isReportAiResourceFailure,
   reportGenerationFailureText,
@@ -146,7 +148,9 @@ export default function AssessmentGenerationPanel({
         title="最近一次成功评估"
         expanded={expandedReportId === previousReport.id}
         onToggle={() =>
-          setExpandedReportId(expandedReportId === previousReport.id ? undefined : previousReport.id)
+          setExpandedReportId(
+            expandedReportId === previousReport.id ? undefined : previousReport.id
+          )
         }
       >
         <HistoricalAssessmentReport
@@ -218,7 +222,7 @@ export default function AssessmentGenerationPanel({
             {ready?.aiBlockers?.length ? <small>暂不可用</small> : null}
           </span>
           <span className={setupStyles.modeDescription}>
-            结合源码逐项复核，补充问题依据与建议。
+            AI 结合源码复核扫描结果，生成建议，由你决定是否采纳。
           </span>
         </Radio>
       </Radio.Group>
@@ -261,6 +265,8 @@ export default function AssessmentGenerationPanel({
     const created = await generation.generate(mode)
     if (created) setRegenerating(false)
   }
+  const generationTaskId =
+    submittedRun && 'taskId' in submittedRun ? submittedRun.taskId : undefined
   const executionInputs =
     submittedRun?.mode || submittedBaseline ? (
       <dl className={setupStyles.taskSummary}>
@@ -275,6 +281,14 @@ export default function AssessmentGenerationPanel({
             <dt>分析基线</dt>
             <dd>
               <code title={submittedBaseline}>{submittedBaseline.slice(0, 8)}</code>
+            </dd>
+          </div>
+        ) : null}
+        {generationTaskId ? (
+          <div>
+            <dt>任务日志</dt>
+            <dd>
+              <TaskLogLink projectId={projectId} taskId={generationTaskId} label="查看日志" />
             </dd>
           </div>
         ) : null}
@@ -293,14 +307,18 @@ export default function AssessmentGenerationPanel({
       ) : changingReport ? (
         <StageExecution
           projectId={projectId}
-          taskId={
-            task?.id ?? (submittedRun && 'taskId' in submittedRun ? submittedRun.taskId : undefined)
-          }
+          taskId={generationTaskId}
+          traceEnabled={active && submittedRun?.mode === 'AI_ENHANCED'}
+          showLogAction={false}
           task={task}
           status={status}
           title={currentRun ? '正在重新生成评估报告' : '正在生成评估报告'}
           metadata={executionInputs}
-          waitingMessage="正在汇总分析结果并整理问题依据，请稍候。"
+          waitingMessage={
+            submittedRun?.mode === 'AI_ENHANCED'
+              ? '将结合源码复核扫描结果，生成 AI 建议。'
+              : '正在汇总分析结果并整理问题依据，请稍候。'
+          }
           onRefresh={() => void generation.refresh()}
         />
       ) : null}
@@ -320,7 +338,9 @@ export default function AssessmentGenerationPanel({
     failed && !baselineUnavailable ? (
       <StageExecution
         projectId={projectId}
-        taskId={failedTask?.id}
+        taskId={generationTaskId}
+        traceEnabled={active && submittedRun?.mode === 'AI_ENHANCED'}
+        showLogAction={false}
         task={failedTask}
         status={status}
         metadata={executionInputs}
@@ -480,11 +500,12 @@ export default function AssessmentGenerationPanel({
           #{currentRun.reportId.slice(0, 8)}
         </span>
         <div className={setupStyles.reportActions}>
-          <span>{currentRun.mode === 'AI_ENHANCED' ? 'AI 增强已完成' : '普通报告已生成'}</span>
+          <span>{currentRun.mode === 'AI_ENHANCED' ? 'AI 增强报告已生成' : '普通报告已生成'}</span>
           {currentRun.mode === 'AI_ENHANCED' && currentRun.enhancementSummary ? (
-            <span>
-              AI 增强：剔除 {currentRun.enhancementSummary.counts.REMOVE ?? 0} · 优化{' '}
-              {currentRun.enhancementSummary.counts.ADJUST ?? 0}
+            <span title="按生成时的建议统计，包含已处理的建议">
+              AI 建议 · 保留 {currentRun.enhancementSummary.counts.KEEP} · 排除{' '}
+              {currentRun.enhancementSummary.counts.REMOVE} · 调整{' '}
+              {currentRun.enhancementSummary.counts.ADJUST}
             </span>
           ) : null}
           {report ? (
@@ -518,6 +539,20 @@ export default function AssessmentGenerationPanel({
       </header>
       {generationFeedback}
       {failureNotice}
+      {active && !changingReport && currentRun.taskId ? (
+        <TaskExecutionRecord
+          key={currentRun.taskId}
+          projectId={projectId}
+          taskId={currentRun.taskId}
+          task={task?.id === currentRun.taskId && task.status === 'SUCCEEDED' ? task : undefined}
+          status="SUCCEEDED"
+          finishedAt={report?.generatedAt}
+          traceEnabled={
+            currentRun.mode === 'AI_ENHANCED' && currentRun.aiSummary?.execution !== 'NOT_REQUIRED'
+          }
+          logLabel="生成日志"
+        />
+      ) : null}
       {generation.report.isPending ? (
         <ContentState kind="loading" description="正在读取固定报告" />
       ) : generation.report.isError ? (
@@ -529,12 +564,17 @@ export default function AssessmentGenerationPanel({
           {report.artifacts?.some(
             (artifact) => artifact.artifactType === 'MIGRATION_REPORT_JSON'
           ) && projectId ? (
-            <ReportMigrationSummary key={report.id} projectId={projectId} reportId={report.id} />
+            <ReportMigrationSummary
+              key={`migration-summary:${report.id}`}
+              projectId={projectId}
+              reportId={report.id}
+            />
           ) : null}
           <AssessmentReviewBrowser
             key={report.id}
             projectId={projectId}
             active={active}
+            showSuggestions={currentRun.mode === 'AI_ENHANCED'}
             readOnly={false}
             reportId={report.id}
             sourceRevisionId={report.sourceRevisionId}

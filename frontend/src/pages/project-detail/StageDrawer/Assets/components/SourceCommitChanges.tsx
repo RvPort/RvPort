@@ -1,6 +1,6 @@
 import { Fragment, useState } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
-import { Button } from 'antd'
+import { Button, Segmented } from 'antd'
 
 import { getSourceDiffContent, listSourceDiffFiles } from '@/api/project/source-workspace'
 import ContentState from '@/components/ContentState'
@@ -13,6 +13,7 @@ import type {
 import SourceDirectory from '../../../components/SourceDirectory'
 import SourcePathTree from '../../../components/SourceDirectory/SourcePathTree'
 import { sourceWorkspaceQueryKeys } from '../../../sourceWorkspaceQueryKeys'
+import { splitDiff } from './splitDiff'
 
 import styles from '../workspace.module.scss'
 
@@ -46,6 +47,7 @@ function SourceFileDiff({
   visible: boolean
 }) {
   // 列表也有整页资源上限，选中后允许对这个文件独立查询。
+  const [split, setSplit] = useState(false)
   const canRead = file.contentAvailable || file.reasonCode === 'SOURCE_DIFF_BUDGET_EXCEEDED'
   const query = useInfiniteQuery({
     queryKey: sourceWorkspaceQueryKeys.diffContent(projectId, pair, file.diffFileKey),
@@ -59,6 +61,7 @@ function SourceFileDiff({
   const firstUnavailable = pages.find((page) => !page.contentAvailable)
   const lines = pages.flatMap((page) => page.lines)
 
+  const rows = split ? splitDiff(lines) : []
   if (!canRead)
     return (
       <p className={styles.diffNotice} role="status">
@@ -69,23 +72,62 @@ function SourceFileDiff({
 
   return (
     <div className={styles.diff}>
+      {lines.length > 0 && (
+        <div>
+          <Segmented
+            size="small"
+            options={['单列', '并排']}
+            value={split ? '并排' : '单列'}
+            onChange={(value) => setSplit(value === '并排')}
+          />
+        </div>
+      )}
+      {pages.some((page) => page.truncated) && !query.hasNextPage && (
+        <p role="status">差异内容已截断，仅显示可读取部分。</p>
+      )}
       {lines.length ? (
         <div aria-label="代码差异" className={styles.diffBody} role="region" tabIndex={0}>
-          {lines.map((line, index) => (
-            <Fragment key={`${line.hunk}:${line.oldLine}:${line.newLine}`}>
-              {line.hunk !== lines[index - 1]?.hunk ? (
-                <div className={styles.hunkLabel}>变更块 {line.hunk}</div>
-              ) : null}
-              <div className={styles.diffLine} data-kind={line.kind}>
-                <span>{line.oldLine}</span>
-                <span>{line.newLine}</span>
-                <span aria-label={line.kind === 'CONTEXT' ? '上下文' : changeLabels[line.kind]}>
-                  {lineMarkers[line.kind]}
-                </span>
-                <code>{line.text}</code>
-              </div>
-            </Fragment>
-          ))}
+          {split ? (
+            <div className={styles.splitDiff}>
+              {rows.map(({ before, after, hunk }, index) => (
+                <Fragment key={index}>
+                  {hunk !== rows[index - 1]?.hunk && (
+                    <div className={styles.hunkLabel}>变更块 {hunk}</div>
+                  )}
+                  <code data-removed={before?.kind === 'DELETED'}>
+                    {before && (
+                      <>
+                        {before.oldLine} {before.text}
+                      </>
+                    )}
+                  </code>
+                  <code data-added={after?.kind === 'ADDED'}>
+                    {after && (
+                      <>
+                        {after.newLine} {after.text}
+                      </>
+                    )}
+                  </code>
+                </Fragment>
+              ))}
+            </div>
+          ) : (
+            lines.map((line, index) => (
+              <Fragment key={`${line.hunk}:${line.oldLine}:${line.newLine}`}>
+                {line.hunk !== lines[index - 1]?.hunk ? (
+                  <div className={styles.hunkLabel}>变更块 {line.hunk}</div>
+                ) : null}
+                <div className={styles.diffLine} data-kind={line.kind}>
+                  <span>{line.oldLine}</span>
+                  <span>{line.newLine}</span>
+                  <span aria-label={line.kind === 'CONTEXT' ? '上下文' : changeLabels[line.kind]}>
+                    {lineMarkers[line.kind]}
+                  </span>
+                  <code>{line.text}</code>
+                </div>
+              </Fragment>
+            ))
+          )}
         </div>
       ) : null}
       {firstUnavailable ? (

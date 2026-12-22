@@ -8,8 +8,8 @@ export default function PerformanceOptimization({ visible, onClose }: StageDrawe
       <StageStateNotice
         startup
         variant="unavailable"
-        title="性能优化暂未接入"
-        description="当前版本尚未提供独立的性能优化任务。"
+        title="性能优化在迁移流程内运行"
+        description="性能优化为 AI 迁移三步流程的第③步：请在迁移抽屉完成 AI 迁移与构建验证后，在第③步发起。"
       />
     </StageSurface>
   )

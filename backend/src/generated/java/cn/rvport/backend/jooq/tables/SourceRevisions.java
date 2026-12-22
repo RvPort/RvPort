@@ -33,6 +33,7 @@ import cn.rvport.backend.jooq.tables.SpecializedAnalysisFindings.SpecializedAnal
 import cn.rvport.backend.jooq.tables.SpecializedAnalysisRuns.SpecializedAnalysisRunsPath;
 import cn.rvport.backend.jooq.tables.TestRuns.TestRunsPath;
 import cn.rvport.backend.jooq.tables.Users.UsersPath;
+import cn.rvport.backend.jooq.tables.ValidationBuildBatches.ValidationBuildBatchesPath;
 import cn.rvport.backend.jooq.tables.records.SourceRevisionsRecord;
 
 import java.time.OffsetDateTime;
@@ -655,6 +656,19 @@ public class SourceRevisions extends TableImpl<SourceRevisionsRecord> {
             _testRuns = new TestRunsPath(this, null, Keys.TEST_RUNS__TEST_RUNS_SOURCE_REVISION_ID_FKEY.getInverseKey());
 
         return _testRuns;
+    }
+
+    private transient ValidationBuildBatchesPath _validationBuildBatches;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.validation_build_batches</code> table
+     */
+    public ValidationBuildBatchesPath validationBuildBatches() {
+        if (_validationBuildBatches == null)
+            _validationBuildBatches = new ValidationBuildBatchesPath(this, null, Keys.VALIDATION_BUILD_BATCHES__VALIDATION_BUILD_BATCHES_SOURCE_REVISION_ID_FKEY.getInverseKey());
+
+        return _validationBuildBatches;
     }
 
     @Override

@@ -23,10 +23,40 @@ monacoGlobal.MonacoEnvironment = {
   }
 }
 
+const logRules: [RegExp, string][] = [
+  [/\[\s*\d{1,3}%\]/, 'logProgress'],
+  [/\b(?:ERROR|FATAL|FAILED|Failed|error)\b/, 'logError'],
+  [/\b(?:WARN|WARNING|warning)\b/, 'logWarning'],
+  [/\b(?:PASSED|Passed|SUCCESS|SUCCEEDED)\b/, 'logSuccess'],
+  [/\w+/, '']
+]
+const jsonRules: [RegExp, string][] = [
+  [/"(?:[^"\\]|\\.)*"(?=\s*:)/, 'logKey'],
+  [/"(?:[^"\\]|\\.)*"/, 'logString'],
+  [/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?(?=\s*(?:[,}\]]|$))/, 'logNumber'],
+  [/\b(?:true|false|null)\b/, 'logLiteral']
+]
+for (const id of ['rvport-log', 'rvport-log-json']) {
+  monaco.languages.register({ id })
+  monaco.languages.setMonarchTokensProvider(id, {
+    defaultToken: '',
+    tokenizer: { root: id === 'rvport-log' ? logRules : [...jsonRules, ...logRules] }
+  })
+}
+
 monaco.editor.defineTheme('rvport-light', {
   base: 'vs',
   inherit: true,
-  rules: [],
+  rules: [
+    { token: 'logKey', foreground: '0550AE' },
+    { token: 'logString', foreground: '0A6437' },
+    { token: 'logNumber', foreground: '8250DF' },
+    { token: 'logLiteral', foreground: '9A4600' },
+    { token: 'logProgress', foreground: '167147' },
+    { token: 'logSuccess', foreground: '167147' },
+    { token: 'logWarning', foreground: '925400' },
+    { token: 'logError', foreground: 'B42318' }
+  ],
   colors: {
     'scrollbarSlider.activeBackground': '#1c1f3547',
     'scrollbarSlider.background': '#1c1f3529',

@@ -15,7 +15,7 @@ interface StageStatusConfig {
   styleVars: StageStatusStyleVars
 }
 
-export const stageStatusConfig: Record<WorkflowStageStatus, StageStatusConfig> = {
+const stageStatusConfig: Record<WorkflowStageStatus, StageStatusConfig> = {
   done: {
     text: '已完成',
     styleVars: {
@@ -50,10 +50,7 @@ export const stageStatusConfig: Record<WorkflowStageStatus, StageStatusConfig> =
   }
 }
 
-export const projectPipelineStageStatusMap: Record<
-  ProjectPipelineStageStatus,
-  WorkflowStageStatus
-> = {
+const projectPipelineStageStatusMap: Record<ProjectPipelineStageStatus, WorkflowStageStatus> = {
   DONE: 'done',
   RUNNING: 'running',
   BLOCKED: 'blocked',

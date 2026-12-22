@@ -1,21 +1,16 @@
-import {
-  lazy,
-  type ReactNode,
-  type Ref,
-  Suspense,
-  useEffect,
-  useImperativeHandle
-} from 'react'
+import { lazy, type ReactNode, type Ref, Suspense, useImperativeHandle } from 'react'
 import { Link, Navigate } from 'react-router'
 import { ArrowRightOutlined } from '@ant-design/icons'
-import { Alert, Button, Collapse, Pagination, Spin } from 'antd'
+import { Alert, Button, Pagination, Spin } from 'antd'
 
 import type { ProjectWorkflowStageStatus } from '@/types/project'
 import { formatDateTime, getTaskStatusPresentation } from '@/utils/display'
 
+import MigrationFlowSteps from '../../components/MigrationFlowSteps'
+import MigrationInputs from '../../components/MigrationInputs'
 import { isActiveMigration, migrationEntry } from '../../MigrationRun/runs'
+import { migrationCounts, runPublication } from '../../MigrationRun/runSummary'
 import { migrationReviewHistoryState, projectMigrationPath } from '../../projectView'
-import { getSourceDisplayName } from '../buildReadinessContext'
 import StageStateNotice from '../components/StageStateNotice'
 import StageViewLoading from '../components/StageViewLoading'
 import { useAiMigration } from './useAiMigration'
@@ -29,23 +24,6 @@ const stageActionLabels: Record<string, string> = {
   report: '前往评估报告'
 }
 
-function ContextField({
-  label,
-  value,
-  identifier
-}: {
-  label: string
-  value: string
-  identifier?: boolean
-}) {
-  return (
-    <div className={styles.contextField}>
-      <dt>{label}</dt>
-      <dd title={value}>{identifier ? <code>{value.slice(0, 8)}</code> : value}</dd>
-    </div>
-  )
-}
-
 export default function AiMigration({
   projectId,
   visible,
@@ -54,8 +32,7 @@ export default function AiMigration({
   onOpenRun,
   refreshRef,
   onViewTitleChange,
-  workflowStages,
-  onCurrentRunChange
+  workflowStages
 }: {
   projectId: string
   visible: boolean
@@ -65,18 +42,11 @@ export default function AiMigration({
   refreshRef?: Ref<() => void>
   onViewTitleChange?: (title: ReactNode) => void
   workflowStages?: ProjectWorkflowStageStatus[]
-  /** 当前可验证的迁移 run 变化时透出（三步流程第②步联动用） */
-  onCurrentRunChange?: (run: { id: string; status: string } | null) => void
 }) {
   const model = useAiMigration(projectId, visible, onOpenRun, showHistory)
   useImperativeHandle(refreshRef, () => model.refresh)
   const run = model.activeRun ?? model.locatedRun
-  // 透出当前 SUCCEEDED run（完整对象，供三步流程第②步 VerificationPanel 联动）；无则透 null
   const currentSuccess = model.currentRun?.status === 'SUCCEEDED' ? model.currentRun : undefined
-  const currentRunnable = run?.status === 'SUCCEEDED' ? run : currentSuccess
-  useEffect(() => {
-    onCurrentRunChange?.(currentRunnable ?? null)
-  }, [currentRunnable, onCurrentRunChange])
   const migrationInProgress =
     model.isCreating || isActiveMigration(run?.status) || Boolean(model.createdTaskId && !run)
   const previousRun = model.previousRun
@@ -85,21 +55,11 @@ export default function AiMigration({
       ? currentSuccess
       : previousRun
   const inlineRun = visible && !showHistory && !migrationInProgress ? latestResult : undefined
-  const resultVisible = Boolean(inlineRun)
   if (model.progressRunId) {
     return <Navigate replace to={projectMigrationPath(projectId, model.progressRunId)} />
   }
 
-  const input = model.source
-  const sourceName = getSourceDisplayName(input)
-  const sourceVersion = model.baselineCommit || input?.version
   const counts = model.isChecking ? undefined : model.counts
-  const reportId = model.currentReport?.reportId
-  const bindingPlaceholder = model.modelBindingsError
-    ? '读取失败'
-    : model.modelBindingsLoading
-      ? '读取中'
-      : '未绑定'
   const recent = !run && !model.isChecking && model.page === 0 ? model.currentRun : undefined
   const issue =
     model.submissionError ??
@@ -173,8 +133,8 @@ export default function AiMigration({
     const confirmAfterReview =
       inlineRun && model.baselinePending && issueTarget === 'assets' && !issue?.requestError
 
-    return (
-      <section aria-label="AI 迁移" className={styles.section}>
+    const preparation = (
+      <>
         {confirmAfterReview ? null : (
           <StageStateNotice
             align="start"
@@ -200,34 +160,6 @@ export default function AiMigration({
             headerAction={entryAction}
           />
         )}
-        {inlineRun ? (
-          <section className={styles.latestResult} aria-label="最近一次成功修复">
-            <Suspense fallback={<StageViewLoading description="正在读取修复结果" />}>
-              <MigrationRun
-                key={inlineRun.id}
-                projectId={projectId}
-                runId={inlineRun.id}
-                activeSourceId={model.baselineSourceId}
-                readOnly={model.migrationWorkspaceLocked}
-                inlineReview
-                baselineNotice={
-                  confirmAfterReview ? (
-                    <span className={styles.baselineNotice}>
-                      已生成新的源码提交，需确认新的分析基线。
-                      {onStageChange && (
-                        <Button type="link" size="small" onClick={() => onStageChange('assets')}>
-                          前往源码管理
-                        </Button>
-                      )}
-                    </span>
-                  ) : undefined
-                }
-                onViewTitleChange={onViewTitleChange}
-                workflowStages={workflowStages}
-              />
-            </Suspense>
-          </section>
-        ) : null}
         {recent &&
         ['FAILED', 'TIMEOUT', 'CANCELLED'].includes(recent.status) &&
         !model.baselineUnavailable ? (
@@ -245,53 +177,53 @@ export default function AiMigration({
         {counts && counts.blockedCount > 0 ? (
           <p className={styles.scope}>{counts.blockedCount} 条已在报告中排除。</p>
         ) : null}
-        <Collapse
-          key={resultVisible ? 'result' : 'prepare'}
-          ghost
-          className={styles.contextToggle}
-          defaultActiveKey={resultVisible ? [] : ['inputs']}
-          items={[
-            {
-              key: 'inputs',
-              label: '迁移输入与执行配置',
-              children: (
-                <div className={styles.context}>
-                  <section aria-label="迁移输入">
-                    <h4>迁移输入</h4>
-                    <dl>
-                      <ContextField label="源码" value={sourceName ?? '—'} />
-                      <ContextField
-                        label="分析基线"
-                        value={sourceVersion || input?.id || '未配置'}
-                        identifier={Boolean(
-                          sourceVersion ? /^[0-9a-f]{12,64}$/i.test(sourceVersion) : input?.id
-                        )}
-                      />
-                      <ContextField
-                        label="评估报告"
-                        value={reportId ?? '尚未生成'}
-                        identifier={Boolean(reportId)}
-                      />
-                    </dl>
-                  </section>
-                  <section aria-label="执行配置">
-                    <h4>执行配置</h4>
-                    <dl>
-                      <ContextField
-                        label="迁移模型"
-                        value={model.profile?.name ?? bindingPlaceholder}
-                      />
-                      <ContextField
-                        label="Agent"
-                        value={model.runtime?.name ?? bindingPlaceholder}
-                      />
-                    </dl>
-                  </section>
-                </div>
-              )
+      </>
+    )
+    return (
+      <section aria-label="AI 迁移" className={styles.workspace}>
+        {inlineRun ? (
+          <section className={styles.latestResult} aria-label="最近一次成功修复">
+            <Suspense fallback={<StageViewLoading description="正在读取修复结果" />}>
+              <MigrationRun
+                key={inlineRun.id}
+                projectId={projectId}
+                runId={inlineRun.id}
+                activeSourceId={model.baselineSourceId}
+                readOnly={model.migrationWorkspaceLocked}
+                inlineReview
+                preparation={preparation}
+                baselineNotice={
+                  confirmAfterReview ? (
+                    <span className={styles.baselineNotice}>
+                      已生成新的源码提交，需确认新的分析基线。
+                      {onStageChange && (
+                        <Button type="link" size="small" onClick={() => onStageChange('assets')}>
+                          前往源码管理
+                        </Button>
+                      )}
+                    </span>
+                  ) : undefined
+                }
+                onViewTitleChange={onViewTitleChange}
+                workflowStages={workflowStages}
+              />
+            </Suspense>
+          </section>
+        ) : (
+          <MigrationFlowSteps
+            information={
+              <MigrationInputs
+                projectId={projectId}
+                source={model.source}
+                baseline={model.baselineCommit}
+                reportId={model.currentReport?.reportId}
+                bindings={model.bindings}
+              />
             }
-          ]}
-        />
+          >
+            {preparation}
+          </MigrationFlowSteps>
+        )}
       </section>
     )
   }
@@ -315,6 +247,7 @@ export default function AiMigration({
           {visibleRuns.map((item) => {
             const status = getTaskStatusPresentation(item.status)
             const entry = migrationEntry(item)
+            const publication = runPublication(item)
             const isRecent = item.id === recent?.id
             return (
               <li key={item.id} data-recent={isRecent || undefined}>
@@ -325,17 +258,37 @@ export default function AiMigration({
                     </span>
                     <time dateTime={item.createdAt}>{formatDateTime(item.createdAt)}</time>
                   </div>
+                  <span className={styles.historyMeta}>
+                    运行 <code title={item.id}>{item.id.slice(0, 8)}</code>
+                  </span>
+                  {item.sourceRevisionId && (
+                    <span className={styles.historyMeta}>
+                      输入版本{' '}
+                      <code title={item.sourceRevisionId}>{item.sourceRevisionId.slice(0, 8)}</code>
+                    </span>
+                  )}
+                  {item.status === 'SUCCEEDED' && (
+                    <span className={styles.historyMeta}>
+                      {migrationCounts(item)} · {publication.label}
+                      {publication.commit && (
+                        <code title={publication.commit ?? undefined}>
+                          {' '}
+                          {publication.commit?.slice(0, 8)}
+                        </code>
+                      )}
+                    </span>
+                  )}
                   {isRecent ? (
                     <span className={styles.recentLabel} title={entry.hint}>
                       当前源码最近运行
                     </span>
-                  ) : item.sourceRevisionId !== input?.id ? (
+                  ) : item.sourceRevisionId !== model.source?.id ? (
                     <span className={styles.historyMeta}>历史源码</span>
                   ) : null}
                 </div>
                 <Link
                   className={styles.textLink}
-                  to={projectMigrationPath(projectId, item.id, item.status === 'SUCCEEDED')}
+                  to={projectMigrationPath(projectId, item.id)}
                   state={migrationReviewHistoryState}
                 >
                   {entry.actionLabel} <ArrowRightOutlined aria-hidden />

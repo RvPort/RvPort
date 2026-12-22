@@ -1,0 +1,160 @@
+@use '../../../../styles/mixins.scss' as type;
+
+.turns {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.turn,
+.action {
+  min-width: 0;
+}
+
+.action > button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  max-width: 100%;
+  border: 0;
+  border-radius: var(--ant-border-radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--ant-color-fill-quaternary);
+  }
+  &:focus-visible {
+    outline: 2px solid var(--ant-color-primary);
+    outline-offset: -2px;
+  }
+  &[aria-expanded='true'] .disclosure {
+    transform: rotate(90deg);
+  }
+  small {
+    @include type.helper-text;
+    flex: none;
+    color: var(--ant-color-text-secondary);
+  }
+  small[data-failed='true'] {
+    color: var(--ant-color-error-text);
+  }
+}
+
+.disclosure,
+.kindIcon {
+  flex: none;
+  color: var(--ant-color-text-secondary);
+}
+.disclosure {
+  font-size: var(--ant-font-size-sm);
+}
+
+.action > button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  width: 100%;
+  min-height: 30px;
+  padding-inline: 8px;
+  @include type.body-text;
+}
+.action > button .kindIcon {
+  align-self: start;
+  line-height: inherit;
+  block-size: 1lh;
+  align-items: center;
+}
+.rowEnd {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  block-size: 1lh;
+}
+.turnTitle {
+  font-weight: inherit;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.turnTitle[data-active] {
+  color: var(--ant-color-primary-text);
+
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    @supports (background-clip: text) {
+      --highlight-width: 3em;
+      background-color: var(--ant-color-text-secondary);
+      background-image: linear-gradient(
+        90deg,
+        transparent,
+        var(--ant-color-primary-text),
+        transparent
+      );
+      background-repeat: no-repeat;
+      background-size: var(--highlight-width) 100%;
+      background-clip: text;
+      color: transparent;
+      animation: turnTitleHighlight 2.4s linear infinite;
+    }
+  }
+}
+@keyframes turnTitleHighlight {
+  from {
+    background-position: calc(0px - var(--highlight-width)) 0;
+  }
+  85%,
+  to {
+    background-position: calc(100% + var(--highlight-width)) 0;
+  }
+}
+.arguments {
+  margin-block: 4px 8px;
+  @include type.helper-text;
+  summary {
+    width: fit-content;
+    cursor: pointer;
+    color: var(--ant-color-text-secondary);
+  }
+}
+
+.actionText {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  > :first-child {
+    flex: none;
+  }
+}
+.summary {
+  min-width: 0;
+  margin-inline-start: 6px;
+  color: var(--ant-color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.turn > button small[data-failed='true'] {
+  @include type.helper-text;
+  flex: none;
+  color: var(--ant-color-error-text);
+}
+.detail {
+  padding-inline-start: 16px;
+}
+.detail > div > pre[aria-label] {
+  margin: 0;
+}
+.detail pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.failure {
+  grid-column: 2 / -1;
+  color: var(--ant-color-error-text);
+  overflow-wrap: anywhere;
+}

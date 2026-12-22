@@ -1,6 +1,7 @@
 package cn.rvport.backend.ai.migration;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -28,14 +29,14 @@ import java.util.regex.Pattern;
  * 不引入 GitPython 类依赖。
  */
 @org.springframework.stereotype.Service
-public final class MigrationRepoService {
+public class MigrationRepoService {
 
     /** 提交白名单：type（谁改的：人工基线 / agent / 事件 marker）。 */
     static final Set<String> TYPE_WHITELIST = Set.of("manual", "ai", "marker");
     /** 提交白名单：stage（生命周期位置）。 */
     static final Set<String> STAGE_WHITELIST = Set.of("init", "before", "after", "start", "end", "marker");
     /** 提交白名单：src（触发来源模块）。 */
-    static final Set<String> SRC_WHITELIST = Set.of("rvport-agent", "rvport-init", "rvport-boundary");
+    static final Set<String> SRC_WHITELIST = Set.of("rvport-agent", "rvport-init", "rvport-boundary", "rvport-optimize");
     /**
      * 提交白名单：reason（具体动作语义）。migration-rollback 不在常规集合内，
      * 由回滚 API 专用（marker/marker/rvport-boundary/migration-rollback）。
@@ -44,7 +45,7 @@ public final class MigrationRepoService {
             "first-init", "agent-start", "agent-finish",
             "intermediate-user-stop", "intermediate-error",
             "stage-end-success", "stage-end-error", "stage-end-cancel",
-            "editor-save");
+            "editor-save", "optimize-apply", "verify-report");
 
     /** 结构化 message 首行正则（解析与校验共用）。 */
     static final Pattern MESSAGE_PATTERN = Pattern.compile(
@@ -96,9 +97,44 @@ public final class MigrationRepoService {
 
     /** AI 提交（type=ai stage=end）的哈希；不存在时返回 null。 */
     String aiCommitHash(Path repo) throws IOException, InterruptedException {
-        String hash = git.read(repo, "log", "--grep=^Save type:ai stage:end src:rvport-agent reason:agent-finish$",
-                "--format=%H", "-n", "1");
-        return (hash == null || hash.isBlank()) ? null : hash.trim();
+        try {
+            String hash = git.read(repo, "log", "--grep=^Save type:ai stage:end src:rvport-agent reason:agent-finish$",
+                    "--format=%H", "-n", "1");
+            return (hash == null || hash.isBlank()) ? null : hash.trim();
+        } catch (RuntimeException unbornFailure) {
+            // unborn 仓库（git log 退出码 128）：无任何提交自然无 AI 提交——按注释语义返回 null，
+            // 不让发起链被空仓库阻断（与 headHash 的容错口径一致）。
+            return null;
+        }
+    }
+
+    /**
+     * run 仓库是否存在 source 子树与给定树 SHA 相等的提交（编辑器发布快进判定，修订 4）。
+     * 三步流程（迁移→验证→优化）推进仓库后，项目 head 对应的是最近一次发布提交（如 optimize-apply）
+     * 的 source 树而非 aiCommit 子树——以"项目 head 树能在 run 仓库中找到同树提交"作为快进合法判据，
+     * 语义为"项目 head 来自本 run 的发布"。提交个位数个，遍历成本可忽略。
+     */
+    boolean hasCommitWithSourceTree(Path repo, String treeSha) throws IOException, InterruptedException {
+        String hashes = git.read(repo, "log", "--all", "--format=%H");
+        if (hashes == null || hashes.isBlank()) {
+            return false;
+        }
+        for (String hash : hashes.split("\n")) {
+            String candidate = hash.trim();
+            if (candidate.isEmpty()) {
+                continue;
+            }
+            String sourceTree;
+            try {
+                sourceTree = git.read(repo, "rev-parse", candidate + ":source").trim();
+            } catch (RuntimeException noSourcePath) {
+                continue;
+            }
+            if (sourceTree.equals(treeSha)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** git show ref:path —— 读取指定版本的文件文本；路径非法或文件不存在返回 null。 */
@@ -115,6 +151,18 @@ public final class MigrationRepoService {
         return out == null ? List.of() : out.lines().filter(l -> !l.isBlank()).toList();
     }
 
+    /**
+     * 固定区间的变更文件清单（sinceRef..untilRef）：verify 修复通道在验证结束后仓库仍会
+     * 被后续阶段（优化）推进，用固化终点替代 HEAD 防止区间漂移。
+     */
+    List<String> changedFilesBetween(Path repo, String sinceRef, String untilRef)
+            throws IOException, InterruptedException {
+        requireSafeRef(sinceRef);
+        requireSafeRef(untilRef);
+        String out = git.read(repo, "diff", "--name-only", sinceRef, untilRef);
+        return out == null ? List.of() : out.lines().filter(l -> !l.isBlank()).toList();
+    }
+
     /** 指定提交的补丁文本（git show 该提交的 diff）。 */
     String commitPatch(Path repo, String commit) throws IOException, InterruptedException {
         requireSafeRef(commit);
@@ -128,6 +176,27 @@ public final class MigrationRepoService {
     String rangePatch(Path repo, String sinceRef) throws IOException, InterruptedException {
         requireSafeRef(sinceRef);
         return git.read(repo, "diff", sinceRef, "HEAD");
+    }
+
+    /** 固定区间（sinceRef..untilRef）的完整补丁（与 {@link #changedFilesBetween} 同语义）。 */
+    String rangePatchBetween(Path repo, String sinceRef, String untilRef)
+            throws IOException, InterruptedException {
+        requireSafeRef(sinceRef);
+        requireSafeRef(untilRef);
+        return git.read(repo, "diff", sinceRef, untilRef);
+    }
+
+    /**
+     * 指定提交相对其父提交的补丁（性能优化 diff 预览：appliedCommit 的改动 = 优化本身）。
+     * 根提交（无父）返回空串。requireCommit 校验入参（40 位哈希）。
+     */
+    String rangePatchFromParent(Path repo, String commit) throws IOException, InterruptedException {
+        cn.rvport.backend.source.baseline.SourceWorkspace.requireCommit(commit);
+        String parent = git.read(repo, "rev-parse", "--verify", commit + "^").trim();
+        if (parent.isBlank() || !parent.matches("[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")) {
+            return "";
+        }
+        return git.read(repo, "diff", parent, commit);
     }
 
     /** 校验 ref 形态（哈希/分支名白名单，防参数注入）；包内可见供 verify 修复通道入口统一校验。 */
@@ -263,6 +332,31 @@ public final class MigrationRepoService {
     /** 终态 marker：成功/失败/取消，强制留痕（--allow-empty）。 */
     String commitStageEnd(Path repo, String reason) throws IOException, InterruptedException {
         return commit(repo, "marker", "marker", "rvport-boundary", reason, true);
+    }
+
+    /**
+     * 性能优化落盘：把优化副本（optimized_source）覆盖到仓库 source/ 后以专用 reason 提交。
+     * 覆盖语义：副本内存在同名文件则整文件替换；副本中没有的文件不动（优化只改/增，不删——
+     * 删除语义需要显式表达时由后续需求扩展）。树无变化时跳过提交返回 HEAD（幂等）。
+     * 专用 src=rvport-optimize / reason=optimize-apply：历史可按提交人区分优化来源，
+     * 前端 reason 显示「性能优化落盘」。
+     */
+    String commitOptimizeApply(Path repo, Path optimizedSource) throws IOException, InterruptedException {
+        Path target = repo.resolve("source");
+        Files.createDirectories(target);
+        try (var paths = Files.walk(optimizedSource)) {
+            paths.filter(Files::isRegularFile).forEach(source -> {
+                Path relative = optimizedSource.relativize(source);
+                Path destination = target.resolve(relative);
+                try {
+                    Files.createDirectories(destination.getParent());
+                    Files.copy(source, destination, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                } catch (IOException copyFailure) {
+                    throw new UncheckedIOException(copyFailure);
+                }
+            });
+        }
+        return commit(repo, "ai", "end", "rvport-optimize", "optimize-apply", false);
     }
 
     /**
@@ -457,6 +551,8 @@ public final class MigrationRepoService {
             case "stage-end-error" -> "运行失败";
             case "stage-end-cancel" -> "运行取消";
             case "migration-rollback" -> "结果回滚";
+            case "optimize-apply" -> "性能优化落盘";
+            case "verify-report" -> "验证报告更新";
             default -> reason;
         };
     }

@@ -56,7 +56,9 @@ export function DependencyResultDetailContent({
         <Descriptions.Item label="证据置信度">
           {displayValue(result.versionEvidenceConfidence)}
         </Descriptions.Item>
-        <Descriptions.Item label="结论置信度">{displayValue(result.confidence)}</Descriptions.Item>
+        <Descriptions.Item label="结论置信度" span={2}>
+          {displayValue(result.confidence)}
+        </Descriptions.Item>
         <Descriptions.Item label="来源位置" span={2}>
           {displayValue(result.locationLabel)}
         </Descriptions.Item>

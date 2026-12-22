@@ -130,6 +130,12 @@ const routes: RouteObject[] = [
             ]
           },
           {
+            path: 'projects/:projectId/tasks/:taskId/logs',
+            lazy: async () => ({
+              Component: (await import('@/pages/project-detail/TaskLogs')).default
+            })
+          },
+          {
             path: 'projects/:projectId/*',
             lazy: async () => {
               const { default: Component } = await import('@/pages/project-detail')

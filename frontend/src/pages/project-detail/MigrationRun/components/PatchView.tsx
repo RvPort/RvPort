@@ -52,6 +52,11 @@ export default function PatchView({
           original={original.value}
           modified={modified.value}
           onMount={setLineNumbers}
+          // 卸载时不销毁 model：DiffEditorWidget dispose 顺序早于 model 重置会抛
+          // "TextModel got disposed before DiffEditorWidget model got reset"
+          //（切文件/退出审查时控制台报错）。model 由 monaco 全局管理，保留无泄漏影响。
+          keepCurrentOriginalModel
+          keepCurrentModifiedModel
           options={{
             automaticLayout: true,
             readOnly: true,

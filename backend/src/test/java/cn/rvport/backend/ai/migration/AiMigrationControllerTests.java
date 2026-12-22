@@ -35,7 +35,9 @@ class AiMigrationControllerTests {
     final AiMigrationService service = mock(AiMigrationService.class);
     final AiMigrationHistoryService historyService = mock(AiMigrationHistoryService.class);
     final AiMigrationController controller = new AiMigrationController(service, historyService,
-            mock(AiMigrationVerifyFixService.class));
+            mock(AiMigrationVerifyFixService.class),
+            org.mockito.Mockito.mock(cn.rvport.backend.ai.migration.AiMigrationOptimizeDiffService.class),
+            org.mockito.Mockito.mock(VerifyReportPublisher.class));
     final UUID project = UUID.randomUUID();
     final UUID runId = UUID.randomUUID();
     final UUID actor = UUID.randomUUID();
