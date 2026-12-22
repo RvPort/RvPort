@@ -25,11 +25,11 @@ public final class GitImportBudget implements AutoCloseable {
     }
     public void register(Process process) {
         processes.add(process);
-        try { context.registerLocalProcess(process, Duration.ofSeconds(2)); check(); }
+        try { if (context!=null) context.registerLocalProcess(process, Duration.ofSeconds(2)); check(); }
         catch(RuntimeException ex) { terminate(process); throw ex; }
     }
     public void check() {
-        context.throwIfCancellationRequested();
+        if (context!=null) context.throwIfCancellationRequested();
         checkLimits();
     }
     private void checkLimits() {
@@ -40,7 +40,7 @@ public final class GitImportBudget implements AutoCloseable {
         try {
             // 巡检只读取本地取消标志；真实 attempt 围栏由执行线程的 check/register/publish 校验。
             // 避免停止巡检时中断数据库事务，也不为每次磁盘采样创建数据库事务。
-            if(context.isCancellationRequested()) throw new cn.rvport.backend.worker.TaskCancelledException("任务已取消");
+            if(context!=null && context.isCancellationRequested()) throw new cn.rvport.backend.worker.TaskCancelledException("任务已取消");
             checkLimits();
             Files.walkFileTree(root,new CacheVisitor(maxBytes));
             processes.removeIf(p -> !p.isAlive());

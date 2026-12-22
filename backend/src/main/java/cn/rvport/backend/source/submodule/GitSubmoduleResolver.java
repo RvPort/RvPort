@@ -58,6 +58,44 @@ public class GitSubmoduleResolver {
         return new GitImportBudget(root,maxCacheBytes,deadline,context);
     }
 
+    /** 每个同步上传请求共享一个预算和对象缓存，不持有 Worker 身份或仓库凭据。 */
+    public final class ArchiveSession implements AutoCloseable {
+        private final State state;
+        private final GitImportBudget budget;
+        private int local;
+        private long expandedBytes;
+        private long files;
+
+        public ArchiveSession(Path scratch, Instant deadline, GitClientAdapter anonymous) {
+            budget=budget(scratch,deadline,null);
+            var root=new GitSyncCommand(null,null,null,scratch,null,
+                    Duration.between(Instant.now(),deadline),budget::register,true);
+            state=new State(root,UUID.randomUUID(),deadline,null);
+            state.anonymous=java.util.Objects.requireNonNull(anonymous);
+        }
+
+        public void count(String path,int depth) {
+            budget.check();
+            if(depth>maxDepth) throw limit(path,null,"DEPTH").limit(depth,maxDepth);
+            if(++local+state.modules.size()>maxModules)
+                throw limit(path,null,"MODULE_COUNT").limit(local+state.modules.size(),maxModules);
+            state.local=local;
+        }
+
+        public void expand(String path,int depth,String url,String sha,Path target) throws IOException {
+            var source=fetch(state,url,sha,path);
+            String tree=visit(state,source.repository,url,sha,path,depth,new HashSet<>());
+            String commit=trees.commit(source.repository,tree,sha,state.importId.toString());
+            var entries=git.entries(source.repository,commit);
+            files+=entries.size();
+            expandedBytes+=git.validateSize(source.repository,entries);
+            if(files>100_000 || expandedBytes>1L<<30) throw limit(path,sha,"EXPANDED_TREE");
+            git.materialize(source.repository,commit,target);
+            budget.check();
+        }
+        @Override public void close() {budget.close();}
+    }
+
     private String visit(State state, Path repository, String url, String commit, String prefix,
             int depth, Set<String> ancestors) throws IOException {
         check(state, prefix, commit);
@@ -74,7 +112,7 @@ public class GitSubmoduleResolver {
                 String childUrl;
                 try { childUrl = SubmoduleUrl.resolve(url, link.url()); SubmodulePath.require(path); }
                 catch (IllegalArgumentException ex) { throw new SubmoduleFailure("SOURCE_SUBMODULE_INPUT_REJECTED", "SUBMODULE_DISCOVERY", prefix, commit, "UNSAFE_INPUT", false); }
-                if (state.modules.size() >= maxModules) throw limit(path, link.commit(), "MODULE_COUNT").limit(state.modules.size()+1,maxModules);
+                if (state.local + state.modules.size() >= maxModules) throw limit(path, link.commit(), "MODULE_COUNT").limit(state.local+state.modules.size()+1,maxModules);
                 state.modules.add(new GitOrigin.Module(path, prefix, childUrl, link.commit()));
                 Fetched fetched = fetch(state, childUrl, link.commit(), path);
                 String childTree = visit(state, fetched.repository, childUrl, link.commit(), path, depth + 1, ancestors);
@@ -92,10 +130,10 @@ public class GitSubmoduleResolver {
         if (cached != null) return cached;
         Path directory = state.root.worktreeDir().resolve(".git/rvport-submodules/" + state.cache.size());
         Files.createDirectories(directory.getParent());
-        var credential = SubmoduleUrl.sameCredentialScope(state.root.gitUrl(), url) ? state.root.credential() : null;
+        var credential = state.anonymous==null && SubmoduleUrl.sameCredentialScope(state.root.gitUrl(), url) ? state.root.credential() : null;
         check(state, path, commit);
         cn.rvport.backend.source.runtime.GitSyncResult result;
-        try {result = client.sync(new GitSyncCommand(url, null, commit, directory, credential,
+        try {result = (state.anonymous==null ? client : state.anonymous).sync(new GitSyncCommand(url, null, commit, directory, credential,
                 Duration.between(Instant.now(), state.deadline), process -> {
                     if(state.root.processRegistrar()!=null)state.root.processRegistrar().accept(process);
                     else state.context.registerLocalProcess(process,Duration.ofSeconds(2));
@@ -125,7 +163,7 @@ public class GitSubmoduleResolver {
     }
 
     private void check(State state, String path, String commit) throws IOException {
-        state.context.throwIfCancellationRequested();
+        if(state.context!=null) state.context.throwIfCancellationRequested();
         if (!Instant.now().isBefore(state.deadline)) throw limit(path, commit, "TOTAL_TIME").limit(Instant.now().toEpochMilli(),state.deadline.toEpochMilli());
         try (var files = Files.walk(state.root.worktreeDir())) {
             long total = 0;
@@ -142,6 +180,8 @@ public class GitSubmoduleResolver {
         return new SubmoduleFailure("SOURCE_SUBMODULE_LIMIT_EXCEEDED", "SUBMODULE_FETCH", path, commit, reason, false);
     }
     private static final class State {
+        GitClientAdapter anonymous;
+        int local;
         final GitSyncCommand root; final UUID importId; final Instant deadline; final TaskExecutionContext context;
         final List<GitOrigin.Module> modules = new ArrayList<>(); final Map<String, Fetched> cache = new HashMap<>();
         State(GitSyncCommand root, UUID importId, Instant deadline, TaskExecutionContext context) {

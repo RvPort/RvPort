@@ -4,7 +4,28 @@
 
 Git 导入自动读取主提交锁定的 gitlink，并递归获取子模块的固定提交。`.gitmodules` 的 `branch`、`update`、`shallow` 不决定实际版本，也不会触发其中配置的命令。平台从 Git 对象直接生成普通目录，保留文件字节、可执行位和许可证；不执行 checkout filters、hooks 或 export 属性。
 
-存在子模块时，第一次导入生成单父托管提交 B，父提交为上游 O。initial、baseline、head 都指向 B。O 仅是来源审计对象，不登记为可扫描的源码版本。不含子模块的普通 Git 导入仍保留原 SHA；压缩包导入不变。
+Git 同步存在子模块时，第一次导入生成单父托管提交 B，父提交为上游 O。initial、baseline、head 都指向 B。O 仅是来源审计对象，不登记为可扫描的源码版本。不含子模块的普通 Git 导入仍保留原 SHA。压缩包采用下述独立规则。
+
+## 源码压缩包上传
+
+调用 `POST /api/projects/{projectId}/sources/archive`，使用 multipart 字段 `file`。支持 ZIP、RAR、7z、tar.gz、tgz、tar.xz 和单文件 gzip。保留顶层目录结构。解包先校验路径、文件类型和大小，跳过任意层级的 `.git` 目录、文件及大小写变体。保留 `.gitignore`、`.gitattributes` 和普通工作文件，包括未提交和未跟踪的文件。禁止链接、路径越界和同路径覆盖。
+
+1. 每份 `.gitmodules` 以所在目录为根。子模块已有工作文件时按实际内容导入，不补回用户删除的单个文件。先递归处理嵌套声明，再移除已展开的子模块段。其余配置和注释保留，空白文件删除。
+2. 缺失、空目录或只有 Git 管理数据的子模块必须从直接父提交树得到锁定 SHA 和一致的声明。仅在需要时从原包读取受限的 HEAD、引用和对象，在隔离仓库校验。上传的 Git 配置、凭据、hooks、filter、暂存区和外部对象库都不参与执行。禁止以分支最新版本代替锁定提交。
+3. 补取默认仅允许匿名 HTTPS、443 端口和可固定到公网 IPv4 的域名，禁止跳转。嵌套相对 URL 需要已知父地址，无法从上传配置推断根地址。管理员可以通过 `rvport.source.archive.trusted-mirror` 显式指定一个可信的 `http://IPv4:端口` 镜像，默认关闭。仅在受控隔离网络使用，该例外允许上传者请求该来源上的仓库路径。
+4. 仍返回 `ARCHIVE`。平台以净化后的树建立无父提交的首次基线。相同内容复用原版本，后续变化产生候选提交，需手动确认。原包可能含敏感历史，按现有权限保管。浏览、扫描与构建使用固定源码，历史读取不补取依赖。
+
+### 上传失败排查
+
+| HTTP 与示例错误码 | 操作建议 |
+|---|---|
+| 400 `SOURCE_ARCHIVE_EMPTY`、`SOURCE_ARCHIVE_UNSAFE_PATH` | 检查压缩包是否只含管理文件，移除越界路径、链接和重复条目。 |
+| 422 `SOURCE_ARCHIVE_SUBMODULE_LOCK_UNAVAILABLE` | 查看 `details.relativePath` 和 `details.reason`。例如 `MISSING_GITLINK` 表示父提交未锁定该路径，`MISSING_BASE_URL` 表示相对地址没有可信基址。 |
+| 422 `SOURCE_SUBMODULE_INPUT_REJECTED` | 检查挂载点重叠、声明冲突和来源限制。 |
+| 502 `SOURCE_SUBMODULE_FETCH_FAILED` | 核对固定提交是否可匿名获取。私有依赖请随包交付。 |
+| 413 或 504 `SOURCE_SUBMODULE_LIMIT_EXCEEDED` | 分别检查容量或递归限制、累计时间。按 `phase`、`reason` 和 `retryable` 决定是否重试，已知版本见 `lockedCommit`。 |
+
+建议先在可信工作副本中准备好所有子模块，检查本地增删改并备份，再把每层的实际文件一起打包。可以排除所有 `.git`，无需提供密钥。不要只打包父仓库的跟踪文件。缺少私有依赖且无法随包提供时，可在新项目使用带授权的 Git 同步。
 
 展开目录由最外层项目仓库统一管理。AI 或人工同时修改主代码与依赖代码后，只发布一个项目提交 C。子目录不存在独立 `.git`，不需要用户再提交子模块。源码管理继续负责版本和基线，diff 沿用修复工作区。
 
