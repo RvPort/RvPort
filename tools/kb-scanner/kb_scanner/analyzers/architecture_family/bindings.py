@@ -4,6 +4,8 @@
 验证 proof 链的连通性与证据位置，然后生成带溯源（sources=起止行列）的绑定记录，
 写入成员的 bindings 列表。预算耗尽或链非法时记问题码并停止，不伪造绑定。
 """
+from ...graph import catalog as graph_catalog
+from ...spool import record_index
 from collections import defaultdict
 
 
@@ -22,11 +24,11 @@ def bind(catalog, facts, base, budget):
             members[member["fileId"]].append(member)
     if not members:
         return ()
-    entities = {e.id: e for e in base.entities}
-    files = {e.name: e.id for e in base.entities if e.kind == "source_file"}
-    fact_index = {f.id: f for f in facts.facts}
-    evidence = {e.id: e for e in facts.evidence}
-    relations = {r.id: r for r in base.relations}
+    entities = graph_catalog.lookup(base.entities)
+    files = {e.name: e.id for e in graph_catalog.only(base.entities,"source_file")}
+    fact_index = record_index(facts.facts)
+    evidence = record_index(facts.evidence)
+    relations = graph_catalog.lookup(base.relations)
     issues, count, steps = set(), 0, 0
     # 按 proof ID 排序遍历，保证输出确定性。
     for proof in sorted(base.proof_paths, key=lambda p: p.id):

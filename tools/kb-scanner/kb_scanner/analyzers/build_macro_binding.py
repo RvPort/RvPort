@@ -3,9 +3,12 @@
 # -D 宏参数与源码翻译单元通过 MacroSession 串联，产出带作用域的
 # 出现级边（source_occurrence 实体 + 选择/展开/包含关系）。
 # 全程静态分析，绝不执行任何输入。
+from ..spool import build_partition
 from pathlib import PurePosixPath
+from sys import getsizeof
 
 from ..core import Entity, Relation, stable_id
+from ..graph.catalog import GraphRows, Layer, marked
 from ..normalization.build_effects import validate_effects
 from .macro_state import MacroState
 from .macro_session import MacroSession, condition
@@ -27,7 +30,8 @@ def bind_build_macros(facts, entities, relations, *, max_relations, demand_symbo
     # 3) 对不在任何 recipe 内但含按需调用的源文件，以空环境补跑一遍。
     # 返回是否达到关系预算（limited）；语义未知的边一律保持 unknown。
     arguments, origins, recipes = {}, {}, []
-    for item in facts.evidence:
+    build = build_partition(facts.evidence)
+    for item in build:
         data = item.metadata.get("sourceChain", {})
         if data.get("role") == "argument":
             arguments[(data["key"], data["recipeLine"], data["order"], data.get("useId"))] = item
@@ -37,21 +41,25 @@ def bind_build_macros(facts, entities, relations, *, max_relations, demand_symbo
             recipes.append(item)
     files = {e.name: e for e in facts.entities if e.kind == "source_file"}
     limited = False
-    invalid_effects = validate_effects(facts.evidence)
+    invalid_effects = validate_effects(build)
     initial_relations = len(relations)
-    evidence_by_id = {e.id: e for e in facts.evidence}
     effects = MacroEffectIndex(facts.evidence, demand_symbols)
+    evidence_by_id = effects.evidence
     if not recipes and not effects.demanded_calls:
         return False
     session = MacroSession(facts.evidence, files)
     bound_sources = set()
     covered_files = set()
+    # 普通选择边仅按 ID 去重。已有宏效果边可能需要按出现顺序更新，
+    # 只有新建图或父代没有宏效果的空增量才能安全跳过后续独立配置。
+    independent = not initial_relations or (isinstance(relations, Layer) and not relations.delta)
+    budget = relations.store.budget if isinstance(relations, Layer) else None
+    binding = object()
 
-    def entity(item, configuration, invocation=None):
-        identifier = stable_id("source_chain_entity", item.id, configuration, invocation)
-        entities.setdefault(identifier, Entity(identifier, "source_occurrence", str(item.value), item.location,
-            {"sourceEvidenceId": item.id, "configuration": configuration, "invocationId": invocation}))
-        return identifier
+    def entity(identifier, item, configuration, invocation):
+        if identifier not in entities:
+            entities[identifier] = Entity(identifier, "source_occurrence", str(item.value), item.location,
+                {"sourceEvidenceId": item.id, "configuration": configuration, "invocationId": invocation})
 
     def edge(left, right, configuration, result, kind="selects", extra=(), effect=None):
         """在两条证据的出现实体之间建边（就地写入 relations/entities）。
@@ -62,6 +70,14 @@ def bind_build_macros(facts, entities, relations, *, max_relations, demand_symbo
         """
         nonlocal limited
         status = "unknown" if result is None else "selected" if result else "inactive"
+        # 仅记住本轮已存在或成功写入的普通边。效果边可能更新同一 ID 的来源。
+        slot = None
+        if effect is None and budget is not None and not budget.pressure:
+            cache = budget.cache
+            slot = (binding, configuration, kind, left.id, right.id, status, extra)
+            if slot in cache.entries:
+                with cache.borrow(slot, None, 0):
+                    return
         invocation = effect.get('invocationId') if effect else None
         source = stable_id("source_chain_entity", left.id, configuration, invocation)
         target = stable_id("source_chain_entity", right.id, configuration, invocation)
@@ -72,13 +88,22 @@ def bind_build_macros(facts, entities, relations, *, max_relations, demand_symbo
             # The forwarding is proven even when enclosing target activity is unknown.
             status = 'inactive' if result is False else 'complete' if effect.get('proven') else 'unknown'
         identifier = stable_id("source_chain_relation", kind, source, target, configuration, status, evidence_ids)
-        if len(relations) - initial_relations >= max_relations and identifier not in relations:
+        # 同一配置重复包含头文件时，普通选择边的全部语义已编码进 ID。
+        # 宏调用效果还含逐次来源与原因，保留原有覆盖顺序。
+        exists = identifier in relations
+        if len(relations) - initial_relations >= max_relations and not exists:
             limited = True
             return
-        entity(left, configuration, invocation)
-        entity(right, configuration, invocation)
-        relations[identifier] = Relation(identifier, kind, source, target, evidence_ids,
-            "high" if result is not None else "medium", status, metadata)
+        if not exists or effect is not None:
+            entity(source, left, configuration, invocation)
+            entity(target, right, configuration, invocation)
+            relations[identifier] = Relation(identifier, kind, source, target, evidence_ids,
+                "high" if result is not None else "medium", status, metadata)
+        if slot is not None:
+            cost = sum(map(getsizeof, slot)) + sum(map(getsizeof, extra))
+            if cost <= cache.capacity // 32:
+                with cache.borrow(slot, lambda: True, cost):
+                    pass
 
     def run(source, macros, configuration, recipe=None):
         """对单个源文件跑一次宏会话；consume 回调里完成所有建边。
@@ -140,6 +165,8 @@ def bind_build_macros(facts, entities, relations, *, max_relations, demand_symbo
             continue
         bound_sources.add(source.id)
         configuration = str(recipe.metadata.get("configuration", data["key"]))
+        if configuration.startswith("source:"):
+            independent = False
         macros = {}
         for value in data["arguments"]:
             argument = arguments.get((value["key"], recipe.location.start.line, value["order"], value.get("useId")))
@@ -153,9 +180,14 @@ def bind_build_macros(facts, entities, relations, *, max_relations, demand_symbo
                         edge(origin, argument, configuration, True if valid else None, kind="defines")
 
         run(source, macros, configuration, recipe)
-    demanded_files = {item.subject_id for item in facts.evidence
-                      if item.id in effects.demanded_calls}
+    demanded_files = effects.demanded_files
     for source in sorted(files.values(), key=lambda item: item.id):
-        if source.id in demanded_files - bound_sources - covered_files:
+        if source.id in demanded_files and source.id not in bound_sources and source.id not in covered_files:
+            # 每个文件名只出现一次，source:<路径> 参与关系 ID。当前 TU
+            # 完成后再判断，恰好满额且尚无降级时仍须探测是否真的超限。
+            if independent and limited and len(relations) - initial_relations >= max_relations:
+                if not initial_relations or next(marked(GraphRows(relations.parent), "macroEffect"), None) is None:
+                    break
+                independent = False
             run(source, {}, 'source:' + source.name)
     return limited

@@ -66,6 +66,7 @@
     "analyzers/evidence_graph.py": {
       "unit": "tests/unit/architecture_enum/test_architecture_enum.py",
       "supportingUnits": [
+        "tests/unit/test_graph_catalog.py",
         "tests/unit/evidence_graph/test_architecture_enum.py",
         "tests/unit/evidence_graph/test_architecture_guards.py",
         "tests/unit/evidence_graph/test_evidence_graph_analyzer.py",

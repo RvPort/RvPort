@@ -17,6 +17,9 @@ def normalize_project_path(path: str | Path, project_root: Path | None = None) -
     相对路径去掉 "." 段并统一 "\\" 为 "/"。拒绝空路径、含 ".." 的路径
     和绝对路径。这是所有源码位置入池前的强制归一化步骤。
     """
+    # 解析器为每个端点传入同一已归一化路径。只在确实需要规范化时分配新字符串。
+    if type(path) is str and "\\" not in path and all(p not in {"", ".", ".."} for p in path.split("/")):
+        return path
     candidate = Path(path)
     if candidate.is_absolute():
         if project_root is None:

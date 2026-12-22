@@ -1,9 +1,17 @@
 """Shared relation-endpoint index and occurrence-driven source graph queries."""
 from __future__ import annotations
 
+from ...graph import catalog as graph_catalog
 from collections import defaultdict, deque
 from dataclasses import dataclass
 from itertools import chain
+from uuid import uuid4
+from ...intermediate import CURRENT, database_errors
+from ...spool import RecordIndex
+from .memo import ProjectionMemo
+from .endpoints import indexed_relations, supported
+from .bindings import Bindings
+from . import demand
 
 
 _KINDS = {"selects": "selects", "selects_source": "selects", "adds_argument": "selects",
@@ -33,6 +41,140 @@ class Query:
     paths: int
 
 
+def _located_kind(evidence, key):
+    if isinstance(evidence, RecordIndex):
+        return evidence.located_kind(key)
+    item = evidence.get(key)
+    return item.kind if item is not None and item.location else None
+
+
+def _endpoint(snapshot, identifier):
+    # 逐边建索引时大量端点只访问一次。热点端点仍与普通点查共享缓存。
+    entities = snapshot.entities
+    if isinstance(entities, graph_catalog.GraphTable):
+        try:
+            entity = entities.point(identifier, streaming=True)
+        except KeyError:
+            entity = None
+    else:
+        entity = entities.get(identifier)
+    if entity is not None:
+        evidence_id = entity.properties.get("sourceEvidenceId")
+        fact_id = entity.properties.get("factId")
+        if evidence_id is None and fact_id is not None:
+            fact = getattr(snapshot, "facts", {}).get(fact_id)
+            if fact is not None and len(fact.evidence_ids) == 1:
+                evidence_id = fact.evidence_ids[0]
+        if evidence_id is not None and _located_kind(snapshot.evidence, evidence_id) is not None:
+            return "e:" + evidence_id
+    return "n:" + identifier
+
+
+def _mids(edge, locate, exclude=()):
+    if edge.kind in {"expands_to", "calls", "includes"}:
+        middle = "include" if edge.kind == "includes" else "macro_replacement_token"
+        for key in edge.evidence_ids:
+            if "e:" + key not in exclude and locate(key) == middle:
+                yield "e:" + key
+
+
+def _segments(edge, endpoints, locate):
+    source = endpoints.get(edge.source_id, "n:" + edge.source_id)
+    target = endpoints.get(edge.target_id, "n:" + edge.target_id)
+    if edge.kind == "guarded_by":
+        source, target = target, source
+    sequence = [source, *sorted(set(_mids(edge, locate, (source, target)))), target]
+    for left,right in zip(sequence,sequence[1:]):
+        if left != right:
+            yield left,right
+
+
+class _StoredArcs:
+    """同一条边只写一次，按起终点、宏调用和分支范围查询。"""
+
+    def __init__(self, store, *, physical=False, lazy=None):
+        self.lazy = lazy
+        self.store = store
+        self.order = "relation,rowid" if physical else "rowid"
+        self.batch, self.size = [], 0
+        self.limit = min(512*1024, store.budget.batch)
+        self.memo = ProjectionMemo()
+        if lazy is not None:
+            return
+        self.table = "arcs_" + uuid4().hex
+        with database_errors():
+            store.db.execute(f"CREATE TABLE {self.table}(src, dst, kind, relation, branch, invocation)")
+
+    def add(self, arc, branch, invocation):
+        with database_errors():
+            fields = (arc.source, arc.target, arc.kind, arc.relation_ids[0], branch, invocation)
+            size = 256 + sum(len(value.encode()) for value in fields if value)
+            if self.batch and (self.size + size > self.limit or len(self.batch) >= 256):
+                self._write()
+            self.batch.append(fields)
+            self.size += size
+            if size > self.limit:
+                self._write()
+
+    def _write(self):
+        self.store._account(self.size)
+        self.store.db.executemany(f"INSERT INTO {self.table} VALUES(?,?,?,?,?,?)", self.batch)
+        self.batch.clear()
+        self.size = 0
+
+    def seal(self):
+        if self.lazy is not None:
+            return self.lazy.seal()
+        with database_errors():
+            if self.batch:
+                self._write()
+            self.store.flush()
+            self.store.db.execute(f"CREATE INDEX {self.table}_src ON {self.table}(src)")
+            self.store.db.execute(f"CREATE INDEX {self.table}_dst ON {self.table}(dst)")
+
+    def adjacent(self, node, incoming, anchor, invocation):
+        field = "dst" if incoming else "src"
+        key = node, incoming
+        rows = self.memo.get(key)
+        if rows is None:
+            rows = self._load(key, field, node)
+        if rows is None:
+            rows = ((Arc(s,t,k,(rid,)),branch,owner)
+                    for s,t,k,rid,branch,owner in self._rows(field,node))
+        for arc, branch, owner in rows:
+            if branch is None:
+                if invocation is None or owner is None or owner == invocation:
+                    yield arc
+            elif branch == anchor or branch == invocation:
+                yield arc
+
+    def _rows(self, field, node):
+        if self.lazy is not None:
+            yield from self.lazy.rows(field,node)
+            return
+        with database_errors():
+            yield from self.store.db.execute(
+                f"SELECT src,dst,kind,relation,branch,invocation FROM {self.table} "
+                f"WHERE {field}=? ORDER BY {self.order}", (node,))
+
+    def _load(self, key, field, node):
+        budget = self.memo.budget
+        if budget is None or budget.pressure:
+            return None
+        limit = min(1024 * 1024, budget.cache.capacity // 32)
+        size, rows = 512 + 4 * len(node), []
+        with database_errors():
+            for row in self._rows(field,node):
+                size += 1024 + sum(len(value) * 4 for value in row if value)
+                if size > limit or len(rows) >= 512:
+                    return None
+                src, dst, kind, rid, branch, owner = row
+                rows.append((Arc(src, dst, kind, (rid,)), branch, owner))
+        result = tuple(rows)
+        self.memo.put(key, result, size)
+        return result
+
+
 class SourceChainIndex:
     def __init__(self, snapshot):
         self.snapshot = snapshot
@@ -43,16 +185,16 @@ class SourceChainIndex:
         self.branch_incoming = defaultdict(list)
         self.branch_outgoing = defaultdict(list)
         self.macro_files = defaultdict(set)
-        self.evidence_nodes = {identifier: "e:" + identifier for identifier, evidence in snapshot.evidence.items() if evidence.location}
-        facts = getattr(snapshot, "facts", {})
-        endpoints = {}
-        for identifier, entity in snapshot.entities.items():
-            evidence_id = entity.properties.get("sourceEvidenceId")
-            fact = facts.get(entity.properties.get("factId"))
-            if evidence_id is None and fact is not None and len(fact.evidence_ids) == 1:
-                evidence_id = fact.evidence_ids[0]
-            endpoints[identifier] = self.evidence_nodes.get(evidence_id, "n:" + identifier)
-        for relation in sorted(snapshot.relations.values(), key=lambda r: r.id):
+        store = CURRENT.get()
+        bindings = Bindings(snapshot) if store is not None and supported(snapshot) else None
+        self.bindings = bindings
+        lazy = None
+        if bindings and demand.STRATEGY.get() == "demand" and demand.available(snapshot.relations):
+            lazy = demand.Demand(snapshot, bindings, _KINDS, _segments)
+        self.stored = _StoredArcs(store, physical=bindings is not None, lazy=lazy) if store is not None else None
+        locate = bindings.kind if bindings else lambda key: _located_kind(snapshot.evidence, key)
+        relations = demand.prescan(snapshot.relations) if lazy else indexed_relations(snapshot, _KINDS, bindings)
+        for relation, endpoints in relations:
             effect = relation.metadata.get('macroEffect')
             if effect:
                 files = self.macro_files[effect['invocationId'], relation.metadata.get('configuration')]
@@ -63,24 +205,18 @@ class SourceChainIndex:
                         files.add(getattr(getattr(evidence.location, 'start', None), 'path', None))
             if relation.kind not in _KINDS:
                 continue
-            source = endpoints.get(relation.source_id, "n:" + relation.source_id)
-            target = endpoints.get(relation.target_id, "n:" + relation.target_id)
-            mids = []
-            for identifier in relation.evidence_ids:
-                item = snapshot.evidence.get(identifier)
-                if item is not None and item.location and (
-                    relation.kind in {"expands_to", "calls"} and item.kind == "macro_replacement_token"
-                    or relation.kind == "includes" and item.kind == "include"
-                ):
-                    mids.append(self.evidence_nodes[identifier])
-            if relation.kind == "guarded_by":
-                source, target = target, source
-            sequence = [source, *sorted(set(mids) - {source, target}), target]
-            for left, right in zip(sequence, sequence[1:]):
-                if left == right:
-                    continue
+            if lazy:
+                lazy.remember(relation, _mids(relation, locate))
+                continue
+            if endpoints is None:
+                endpoints = {key:_endpoint(snapshot,key) for key in (relation.source_id,relation.target_id)}
+            for left,right in _segments(relation,endpoints,locate):
                 arc = Arc(left, right, _KINDS[relation.kind], (relation.id,))
                 branch = relation.metadata.get('branchSelection')
+                if self.stored is not None:
+                    self.stored.add(arc, branch["evidenceId"] if branch else None,
+                                    effect["invocationId"] if effect else None)
+                    continue
                 if branch:
                     self.branch_incoming[branch['evidenceId'], right].append(arc)
                     self.branch_outgoing[branch['evidenceId'], left].append(arc)
@@ -90,21 +226,29 @@ class SourceChainIndex:
                 invocation = effect['invocationId'] if effect else None
                 self.scoped_incoming[invocation, right].append(arc)
                 self.scoped_outgoing[invocation, left].append(arc)
+        if self.stored is not None:
+            self.stored.seal()
 
     def query(self, anchor, *, configuration=None, max_depth=16, max_visited=256, max_paths=32):
         if min(max_depth, max_visited, max_paths) < 1:
             raise ValueError("source-chain budgets must be positive")
-        if anchor not in self.evidence_nodes:
+        if self.bindings is not None:
+            self.bindings.check(self.snapshot)
+        item = self.snapshot.evidence.get(anchor)
+        if item is None or not item.location:
             raise ValueError("source-chain anchor must have a source location")
-        start = self.evidence_nodes[anchor]
+        start = "e:" + anchor
         queue = deque([(start, 0)])
+        scheduled = {start}
         visited = set()
         arcs = set()
         reasons = set()
-        invocation = self.snapshot.evidence[anchor].metadata.get('callEvidenceId')
+        invocation = item.metadata.get('callEvidenceId')
         macro_files = self.macro_files.get((invocation, configuration), set()) - {None}
 
         def adjacent(node, incoming):
+            if self.stored is not None:
+                return self.stored.adjacent(node, incoming, anchor, invocation or None)
             branches = self.branch_incoming if incoming else self.branch_outgoing
             own = chain.from_iterable(branches.get((eid, node), ()) for eid in {anchor, invocation} if eid)
             if not invocation:
@@ -125,40 +269,44 @@ class SourceChainIndex:
                         and self.snapshot.evidence[eid].kind == 'include' and self.snapshot.evidence[eid].location
                     ):
                         return False
+            if not configuration or configuration == "default":
+                return True
             configs = {self.snapshot.relations[rid].metadata.get("configuration") for rid in arc.relation_ids}
             configs.discard(None)
             configs.discard("default")
-            return not configuration or configuration == "default" or not configs or configs == {configuration}
+            return not configs or configs == {configuration}
 
         while queue:
             node, depth = queue.popleft()
-            if node in visited:
-                continue
-            if len(visited) >= max_visited:
-                reasons.add("reference_budget_exceeded")
-                break
             visited.add(node)
             if node.startswith("n:") and node[2:] not in self.snapshot.entities:
                 reasons.add("missing_reference")
-            candidates = [(arc, arc.source) for arc in adjacent(node, True) if applicable(arc)]
+            origins = None
             if node.startswith("e:") and self.snapshot.evidence[node[2:]].metadata.get("sourceChain", {}).get("role") == "recipe":
                 origins = {eid for successor in adjacent(node, False) if successor.target in visited
                            for rid in successor.relation_ids for eid in self.snapshot.relations[rid].evidence_ids}
-                candidates = [(arc, other) for arc, other in candidates if not other.startswith("e:") or other[2:] in origins]
-            # Only invocation/replacement descendants, never fan out through
-            # abstract file/configuration entities into unrelated occurrences.
+            previous = ((arc, arc.source) for arc in adjacent(node, True) if applicable(arc)
+                        and (origins is None or not arc.source.startswith("e:") or arc.source[2:] in origins))
+            following = ()
             if node.startswith("e:"):
-                candidates.extend((arc, arc.target) for arc in adjacent(node, False) if
-                    (arc.kind in _EXPAND or any(self.snapshot.relations[rid].kind == "function_attribute_owner" for rid in arc.relation_ids))
-                    and arc.target.startswith("e:") and applicable(arc))
-            if depth >= max_depth:
-                if any(other not in visited for _, other in candidates):
-                    reasons.add("reference_budget_exceeded")
-                continue
-            for arc, other in candidates:
-                arcs.add(arc)
-                if other not in visited:
+                following = ((arc, arc.target) for arc in adjacent(node, False) if
+                    arc.target.startswith("e:") and (arc.kind in _EXPAND or
+                        (arc.kind == "defines" and any(self.snapshot.relations[rid].kind == "function_attribute_owner"
+                                                       for rid in arc.relation_ids)))
+                    and applicable(arc))
+            # 只保留按 BFS 顺序必能出队的目标。已排队的共享后继仍保留每条路径的边。
+            for arc, other in chain(previous, following):
+                if depth >= max_depth:
+                    if other not in visited:
+                        reasons.add("reference_budget_exceeded")
+                    continue
+                if other not in scheduled:
+                    if len(scheduled) >= max_visited:
+                        reasons.add("reference_budget_exceeded")
+                        continue
+                    scheduled.add(other)
                     queue.append((other, depth + 1))
+                arcs.add(arc)
         arcs = {arc for arc in arcs if arc.source in visited and arc.target in visited}
         degree = {node: 0 for node in visited}
         followers = defaultdict(set)

@@ -7,7 +7,6 @@ validate-rules 与 list-rules 用于在发布前校验规则包（bundle）的�
 from __future__ import annotations
 
 import argparse
-import os
 from pathlib import Path
 
 from . import __version__
@@ -18,6 +17,9 @@ from .knowledge import GeneratedFactsKnowledgeProvider
 from .pipeline.default import create_default_application
 from .projection import DEFAULT_PROJECTION_POLICY
 from .failure_diagnostics import ACTIVE, DiagnosticSession, observe, classify
+from .working_set import MemoryBudget, ResourceFailure, configured_limit, effective_limit
+from .scratch import scratch
+from .intermediate import IntermediateStore
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -80,12 +82,10 @@ def main(argv: list[str] | None = None) -> int:
 def _apply_memory_budget() -> tuple[str, ...]:
     """沿用配置设置 RLIMIT_AS soft limit，记录实际应用事实。
 
-    默认 2048 MiB；0 关闭。不改变父进程 hard limit。地址空间限制不是 RSS，
-    MemoryError 也不是容器 OOM 的证明。本次只补充诊断，不调整既有限额策略。
+    默认 2048 MiB。0 不新增系统限额，内部预算仍有上限。保留父进程硬限制。
+    地址空间、常驻页与容器用量分别记录，MemoryError 不能证明发生了容器 OOM。
     """
-    limit_mib = int(os.environ.get("KB_SCANNER_MEMORY_LIMIT_MIB", "2048"))
-    if limit_mib < 0:
-        raise ValueError("negative memory budget")
+    limit_mib = configured_limit()
     session = ACTIVE.get()
     if session is not None:
         session.memory["configuredLimitMib"] = limit_mib
@@ -125,9 +125,16 @@ def run_scan(args: argparse.Namespace) -> int:
         if budget_notes[0] != "memory-budget-applied":
             session.emit(budget_notes[0])
         observe("context")
-        result = create_default_application().run(scan_request_from_namespace(args))
+        request = scan_request_from_namespace(args)
+        budget = MemoryBudget(effective_limit(session.memory["configuredLimitMib"]))
+        with scratch((request.input_path, request.output_path, request.rules_path), session.emit) as directory:
+            with IntermediateStore(directory, budget):
+                result = create_default_application().run(request)
         session.result(result)
         return result.exit_code
+    except ResourceFailure as exc:
+        session.emit(str(exc), fatal=True)
+        return 2
     except MemoryError:
         session.emit("pipeline.memory-budget-exceeded", fatal=True, exception_type="MemoryError")
         return 2

@@ -10,6 +10,46 @@ from kb_scanner.core import stable_id, KnowledgeEntry
 
 
 class QueryIndexTests(unittest.TestCase):
+    def test_only_unreferenced_high_confidence_leaves_can_be_lazy(self):
+        ctx = context(Path("/tmp"))
+        source, other = file("calls.c"), file("guard.c")
+        items = (evidence(source, "call_expression", "idle", 1),
+                 evidence(source, "call_expression", "demand", 2),
+                 evidence(source, "call_expression", "macro", 3),
+                 replace(evidence(source, "call_expression", "gap", 4), confidence="medium"),
+                 evidence(other,"call_expression","guarded",5),
+                 evidence(other,"macro_definition","macro",6),
+                 evidence(other,"selection_condition","guard",7))
+        facts = snapshot(source, other, evidence_items=items)
+        indexer = GraphEntityIndexer()
+        full = indexer.index(ctx,facts,knowledge())
+        lazy = indexer.index(ctx,facts,knowledge(),required_calls={items[1].id})
+        self.assertEqual({items[0].id},set(full.evidence_entities)-set(lazy.evidence_entities))
+        relations = RelationBuilder(ctx,facts,knowledge(),lazy).build()[0]
+        self.assertFalse(any(items[0].id in r.evidence_ids for r in relations))
+        self.assertTrue(any(items[1].id in r.evidence_ids for r in relations))
+        self.assertTrue(any(r.status == "partial" for r in relations))
+
+    def test_non_text_and_incomplete_macro_tokens_do_not_make_edges(self):
+        subject = file("ignored.c")
+        raw = [replace(evidence(subject, kind, "unresolved", line),value=42)
+               for line,kind in enumerate(("call_expression", "include", "macro_replacement_token"),1)]
+        raw.extend((evidence(subject, "macro_definition", "A", 5),
+                    evidence(subject, "macro_replacement_token", "A", 6)))
+        data = snapshot(subject, evidence_items=tuple(raw))
+        ctx = context(Path("/tmp"))
+        index = GraphEntityIndexer().index(ctx,data,knowledge())
+        self.assertFalse(index.symbol_entities)
+        self.assertFalse(index.invocation_entities)
+        builder = RelationBuilder(ctx,data,knowledge(),index)
+        self.assertFalse(builder._includes())
+        builder._calls_and_macro_invocations({})
+        builder._macro_replacements()
+        self.assertFalse(builder._relations)
+        broken = replace(raw[-1],metadata={"tokenRole":"call_candidate"})
+        with self.assertRaisesRegex(ValueError,"unknown macro definition"):
+            RelationBuilder(ctx,replace(data,evidence=(broken,)),knowledge(),index)._macro_replacements()
+
     def test_enum_condition_reverse_index_avoids_whole_snapshot_rescans(self):
         source, other = file("enum.cc"), file("other.cc")
         member = evidence(source, "enum_member_declaration", "Backend::avx2", 1)
@@ -48,14 +88,15 @@ class QueryIndexTests(unittest.TestCase):
         cache = {}
         import re
         with patch("kb_scanner.analyzers.evidence_graph.re.compile", wraps=re.compile) as compile_pattern:
-            for text in ("_mm_add", "call(_mm_add)", "prefix_mm_add_suffix", "special.op", "specialXop", "αxβ"):
+            for text in ("_mm_add", "call(_mm_add)", "prefix_mm_add_suffix", "special.op", "specialXop", "αxβ",
+                         "_MM_ADD + _mm_add + special.op", "x0 x_0", "prefix.special.op_suffix"):
                 item = evidence(source, "call_expression", text, 1)
                 actual = _family_knowledge_ids(item, facts, cache)
                 expected = tuple(sorted(entry.id for entry in entries if
                     text.casefold() == entry.canonical_value.casefold() or
                     re.search(r"(?<![A-Za-z0-9_])" + re.escape(entry.canonical_value.casefold()) + r"(?![A-Za-z0-9_])", text.casefold())))
                 self.assertEqual(expected, actual)
-            self.assertEqual(3, compile_pattern.call_count)
+            self.assertEqual(1, compile_pattern.call_count)
         self.assertEqual((), _family_knowledge_ids(replace(item, value=None), facts))
         self.assertEqual((), _family_knowledge_ids(item, knowledge(), {}))
 

@@ -24,6 +24,16 @@ from .paths import ProofPath
 
 
 T = TypeVar("T")
+
+
+class SealedRecords(Generic[T]):
+    """只读记录视图。具体存储由适配器持有，领域层不接触连接和行号。"""
+
+
+def _records(values):
+    return values if isinstance(values, SealedRecords) else tuple(values)
+
+
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -106,7 +116,7 @@ class FrontendSnapshot:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "entities", tuple(self.entities))
-        object.__setattr__(self, "evidence", tuple(self.evidence))
+        object.__setattr__(self, "evidence", _records(self.evidence))
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,8 +129,8 @@ class NormalizedSnapshot:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "entities", tuple(self.entities))
-        object.__setattr__(self, "evidence", tuple(self.evidence))
-        object.__setattr__(self, "facts", tuple(self.facts))
+        object.__setattr__(self, "evidence", _records(self.evidence))
+        object.__setattr__(self, "facts", _records(self.facts))
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,9 +142,9 @@ class AnalysisSnapshot:
     proof_paths: tuple[ProofPath, ...] = ()
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "relations", tuple(self.relations))
-        object.__setattr__(self, "entities", tuple(self.entities))
-        object.__setattr__(self, "proof_paths", tuple(self.proof_paths))
+        object.__setattr__(self, "relations", _records(self.relations))
+        object.__setattr__(self, "entities", _records(self.entities))
+        object.__setattr__(self, "proof_paths", _records(self.proof_paths))
 
 
 @dataclass(frozen=True, slots=True)

@@ -15,6 +15,23 @@ from .support import graph_with_source, graph, report
 
 
 class FindingMapperTests(unittest.TestCase):
+    def test_pressure_releases_views_without_changing_repeated_evidence(self):
+        with tempfile.TemporaryDirectory() as temp:
+            context, _, knowledge, frontend, facts, analysis, detections, classes, assessments, _ = graph_with_source(Path(temp))
+            source = SourceContextProjector(context.input_root)
+            index = SnapshotIndex.build(knowledge, frontend, facts, analysis, detections, classes, assessments)
+            chain = EvidenceChainBuilder(index, knowledge, source)
+            mapper = V2FindingMapper(index, chain, source)
+            expected, = mapper.map(classes)
+            self.assertTrue(source._projections)
+            store = SimpleNamespace(written=0, budget=SimpleNamespace(pressure=True, batch=65536))
+            repeated = SimpleNamespace(classifications=classes.classifications * 2)
+            first, second = mapper.iter_findings(repeated, store=store)
+            self.assertEqual(expected, first)
+            self.assertEqual(expected, second)
+            self.assertIsNot(first.fact.primaryLocation, second.fact.primaryLocation)
+            self.assertFalse(source._projections or chain._incoming_cache or chain._step_cache)
+
     def test_function_and_family_namespaces_coexist(self):
         values=graph(Path('/synthetic'))
         historical=report().findings[0]

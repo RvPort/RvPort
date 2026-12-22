@@ -69,7 +69,7 @@ def call_records(node, source, positions, call, *, token_limit=4096):
         if len(tokens) >= token_limit:
             return {'status': 'unknown', 'reason': 'macro-token-budget'}, ()
         tokens.append((match.group(), start + 1 + match.start(), start + 1 + match.end()))
-    return _copy_arguments(tokens, call, positions.span)
+    return _copy_arguments(tokens, call, positions.span, getattr(positions, "coordinate_span", None))
 
 
 def clang_call_records(cursor, call, token_span, *, token_limit=4096):
@@ -93,7 +93,7 @@ def clang_call_records(cursor, call, token_span, *, token_limit=4096):
         return {'status':'unknown','reason':'unavailable-native-call-tokens'}, ()
 
 
-def _copy_arguments(tokens, call, span_for):
+def _copy_arguments(tokens, call, span_for, coordinates=None):
     """把 token 序列按顶层逗号切分为参数，并为标识符 token 挂 macro_argument_token 证据。
 
     括号深度计数决定逗号是否为参数分隔符；出现非 名字/数字/括号 的
@@ -117,9 +117,14 @@ def _copy_arguments(tokens, call, span_for):
     for ordinal, arg in enumerate(args):
         copied_arg = []
         for index, (value, first, last) in enumerate(arg):
-            span = span_for(first, last)
-            record = {'value': value, 'range': (span.start.line, span.start.column, span.end.line, span.end.column)}
-            if _NAME.fullmatch(value.encode('ascii', errors='replace')):
+            named = _NAME.fullmatch(value.encode('ascii', errors='replace'))
+            if named or coordinates is None:
+                span = span_for(first, last)
+                bounds = (span.start.line, span.start.column, span.end.line, span.end.column)
+            else:
+                bounds = coordinates(first, last)
+            record = {'value': value, 'range': bounds}
+            if named:
                 item = make_evidence(kind='macro_argument_token', subject_id=call.subject_id, value=value,
                     producer=call.producer, parse_mode=call.parse_mode, confidence=call.confidence,
                     span=span, context_id=call.metadata.get('compilationContextId'),

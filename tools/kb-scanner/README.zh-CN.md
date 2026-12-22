@@ -8,6 +8,8 @@
 
 ## Docker 运行
 
+扫描进程沿用 `KB_SCANNER_MEMORY_LIMIT_MIB`，默认 2048 MiB。设为 0 时保留系统已有地址空间限制，内部仍按最多 2048 MiB 管理。请给 `TMPDIR` 指定可写的独立磁盘目录。预算、清理、失败诊断和验收限制见[大项目内存与临时存储](docs/memory-bounded.md)。
+
 从仓库根目录执行：
 
 ```powershell

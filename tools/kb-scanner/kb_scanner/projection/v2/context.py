@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from hashlib import sha256
 from pathlib import Path
 
 from ...core import SourceSpan, normalize_project_path
+from .memo import ProjectionMemo, source_weight
 from .models import ContextBudget, ContextLine, Highlight, Position, Source, SourceContext, Span
 
 
@@ -13,6 +15,7 @@ class SourceContextProjector:
         max_characters: int = 65536, reader: Callable[[Path], str] | None = None,
     ) -> None:
         self._root = root.resolve()
+        self._memo = ProjectionMemo()
         if min(before, after) < 0 or min(max_lines, max_characters) < 1:
             raise ValueError("context windows must be nonnegative and budgets positive")
         self._before = before
@@ -20,12 +23,19 @@ class SourceContextProjector:
         self._max_lines = min(max_lines, 256)
         self._max_characters = min(max_characters, 65536)
         self._reader = reader or (lambda path: path.read_text(encoding="utf-8"))
-        self._cache: dict[Path, tuple[str, ...] | Exception] = {}
+        self._cache: dict[Path, tuple[str, ...]] = {}
+        self._digests: dict[Path, bytes | None] = {}
         self._projections: dict[SourceSpan, Source] = {}
         self._paths: dict[str, Path | None] = {}
         self._relative_paths: dict[str, str] = {}
         self._budgets: dict[bool, ContextBudget] = {}
         self._line_models: dict[tuple[Path, int], ContextLine] = {}
+
+    def release_batch(self):
+        """保留已确认路径和内容身份，释放整文件、窗口及行模型。"""
+        self._projections.clear()
+        self._line_models.clear()
+        self._cache.clear()
 
     def project(self, source_span: SourceSpan) -> Source:
         if source_span not in self._projections:
@@ -54,15 +64,21 @@ class SourceContextProjector:
         cached = self._cache.get(candidate)
         if cached is None:
             try:
-                cached = tuple(self._reader(candidate).splitlines())
-            except (OSError, UnicodeError) as exc:
-                cached = exc
+                content = self._reader(candidate)
+                digest = sha256(content.encode("utf-8")).digest()
+            except (OSError, UnicodeError):
+                content, digest = "", None
+            if self._digests.setdefault(candidate, digest) != digest:
+                raise ValueError("source changed during report projection")
+            cached = tuple(content.splitlines())
             self._cache[candidate] = cached
-        if isinstance(cached, Exception):
-            return Source(file=relative, span=span, context=self._unavailable())
         lines = cached
         if not lines or source_span.start.line > len(lines):
             return Source(file=relative, span=span, context=self._unavailable())
+        # 每批首次访问仍须验证源码，避免跨批复用掩盖内容变化。
+        previous = self._memo.get(source_span)
+        if previous is not None:
+            return previous
         first = max(1, source_span.start.line - self._before)
         last = min(len(lines), source_span.end.line + self._after)
         end_line = source_span.end.line - int(source_span.end.column == 1 and source_span.end.line > source_span.start.line)
@@ -104,7 +120,9 @@ class SourceContextProjector:
             highlights=tuple(highlights),
             budget=self._budget(truncated),
         )
-        return Source(file=relative, span=span, context=context)
+        result = Source(file=relative, span=span, context=context)
+        self._memo.put(source_span, result, source_weight(result) + 8 * len(raw_path))
+        return result
 
     @staticmethod
     def _priority_lines(start: int, end: int, first: int, last: int):

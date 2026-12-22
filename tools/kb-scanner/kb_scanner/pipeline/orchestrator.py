@@ -14,7 +14,16 @@ from ..core.context import ScanContext
 from ..core.diagnostics import Diagnostic, DiagnosticSeverity, merge_diagnostics
 from ..core.results import CompletionStatus, PipelineResult, StageResult
 from .profile import PipelineProfile
-from ..failure_diagnostics import observe
+from ..failure_diagnostics import observe as _observe, RESOURCE_MESSAGES
+from ..working_set import ResourceFailure
+from ..intermediate import CURRENT
+
+
+def observe(stage):
+    _observe(stage)
+    store = CURRENT.get()
+    if store is not None:
+        store.budget.checkpoint()
 
 
 class StagedPipelineRunner:
@@ -53,11 +62,12 @@ class StagedPipelineRunner:
                 merge_diagnostics(initial_diagnostics, (fatal,)),
             )
         except Exception as exc:  # noqa: BLE001 - convert stage invariant failures at the boundary
+            resource_code = str(exc) if isinstance(exc, ResourceFailure) else None
             fatal = Diagnostic(
-                code="pipeline.internal-error",
+                code=resource_code or "pipeline.internal-error",
                 stage="orchestrator",
                 severity=DiagnosticSeverity.FATAL,
-                message=f"Pipeline internal error: {exc}",
+                message=RESOURCE_MESSAGES[resource_code][1] if resource_code in RESOURCE_MESSAGES else f"Pipeline internal error: {exc}",
                 producer="staged-pipeline-runner",
                 affects_exit_code=True,
             )

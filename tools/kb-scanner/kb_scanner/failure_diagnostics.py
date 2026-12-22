@@ -16,7 +16,17 @@ MAX_COUNT = 32
 ACTIVE: ContextVar[DiagnosticSession | None] = ContextVar("kb_diagnostics", default=None)
 STAGES = frozenset(("cli", "context", "workspace", "knowledge", "frontend", "normalizer",
     "analyzer", "detector", "classifier", "assessor", "projector", "unknown"))
+RESOURCE_MESSAGES = {
+    "scratch-cancelled": ("扫描收到终止请求，已停止处理。", "The scan stopped after a termination request."),
+    "working-set-exhausted": ("扫描工作集超过可用预算，缩批后仍无法继续。", "Insufficient working memory after batch reduction."),
+    "scratch-full": ("扫描临时磁盘空间不足。", "Insufficient scan scratch space."),
+    "scratch-unavailable": ("无法创建独立扫描临时目录。", "Cannot create isolated scan scratch directory."),
+    "scratch-io": ("扫描中间数据读写失败。", "Scan intermediate storage I/O failed."),
+    "scratch-invalid": ("扫描中间数据校验失败。", "Scan intermediate data failed validation."),
+    "scratch-cleanup": ("扫描临时目录清理未完成。", "Scan scratch directory cleanup incomplete."),
+}
 MESSAGES = {
+    **RESOURCE_MESSAGES,
     "pipeline.memory-budget-exceeded": ("扫描发生内存分配失败。", "The scan encountered a memory allocation failure."),
     "input-invalid": ("扫描输入或预算配置无效。", "Scan input or budget configuration is invalid."),
     "rules-invalid": ("扫描规则不可用或无效。", "Scan rules are unavailable or invalid."),
@@ -40,7 +50,7 @@ def observe(stage: str, relative_path: str | None = None, processed: int | None 
 
 
 def classify(code: str, stage: str) -> str:
-    if code == "pipeline.memory-budget-exceeded":
+    if code == "pipeline.memory-budget-exceeded" or code in RESOURCE_MESSAGES:
         return code
     if stage.startswith("projector") or code.startswith("projection."):
         return "output-write-failed"
@@ -89,7 +99,7 @@ class DiagnosticSession:
         attempted_write = False
         try:
             record = {"schemaVersion": "kb-diagnostic-v1", "attemptId": self.attempt,
-                "code": code, "severity": "FATAL" if fatal else "WARNING" if code.startswith("memory-") else "INFO",
+                "code": code, "severity": "FATAL" if fatal else "WARNING" if code.startswith(("memory-", "scratch-")) else "INFO",
                 "stage": self.stage, "message": MESSAGES[code][0], "message_en": MESSAGES[code][1],
                 "elapsedMs": max(0, int((self.clock() - self.started) * 1000)),
                 "memory": self.memory, "truncated": self.truncated, "diagnosticIncomplete": False}

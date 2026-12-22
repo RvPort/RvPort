@@ -3,6 +3,7 @@
 默认用途 Analyzer 生成有界局部证明；缺失证据仍为 unknown，
 此准入门禁不承担 codec/算法名称识别。
 """
+from ..graph import catalog as graph_catalog
 from collections import defaultdict
 from dataclasses import dataclass
 from .usage_proof import UsageProofValidator
@@ -22,12 +23,12 @@ class AdmissionDecision:
 
 class SemanticAdmissionIndex:
     def __init__(self, analysis):
-        self.entities = {item.id: item for item in analysis.entities}
-        self.relations = {item.id: item for item in analysis.relations}
+        self.entities = graph_catalog.lookup(analysis.entities)
+        self.relations = graph_catalog.lookup(analysis.relations)
         self.usage_validator = UsageProofValidator(self.entities, self.relations)
         self.roles = defaultdict(list)
         self.proofs = defaultdict(list)
-        for item in analysis.relations:
+        for item in graph_catalog.only(analysis.relations, "has_semantic_role"):
             if item.kind == "has_semantic_role":
                 self.roles[item.metadata.get("factId")].append(item)
         for proof in analysis.proof_paths:

@@ -90,7 +90,8 @@ class TreeSitterCppAdapter:
         """
         source_path = (workspace_root / relative_path).resolve()
         try:
-            source = source_path.read_bytes()
+            with source_path.open("rb") as stream:
+                source = stream.read(MAX_FILE_BYTES + 1)
         except OSError as exc:
             diagnostic = Diagnostic(
                 code="tree-sitter.read-failed",

@@ -40,6 +40,7 @@
       ],
       "supportingUnits": [
         "tests/unit/evidence_graph/test_architecture_guards.py",
+        "tests/unit/test_graph_catalog.py",
         "tests/unit/frontends/cpp/test_fake_enum_graph.py",
         "tests/unit/performance/test_proof_queries.py",
         "tests/unit/test_source_chain_relations.py",

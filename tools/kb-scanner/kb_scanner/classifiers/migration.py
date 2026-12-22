@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ..graph import catalog as graph_catalog
 from collections import defaultdict
 
 from ..core import (
@@ -35,7 +36,7 @@ class MigrationClassifier:
         analysis: AnalysisSnapshot,
     ) -> StageResult[ClassificationSnapshot]:
         del context
-        relation_by_id = {item.id: item for item in analysis.relations}
+        relation_by_id = graph_catalog.lookup(analysis.relations)
         proof_by_id = {item.id: item for item in analysis.proof_paths}
         proofs_by_relation = defaultdict(set)
         for proof in analysis.proof_paths:

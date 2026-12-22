@@ -1,6 +1,8 @@
 """Offline acceptance contracts. All external boundaries are injectable."""
 import hashlib
 import json
+import math
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -39,6 +41,32 @@ def runtime_metadata(package_version, read, image_id, scanner_revision, source_p
     return {"python": sys.version, "packages": versions, "imageId": image_id,
             "scannerRevision": scanner_revision, "knowledge": knowledge,
             "sourceDigest": digest({str(path): hashlib.sha256(read(path)).hexdigest() for path in source_paths})}
+
+
+def diagnostic_cpu(read=Path.read_text):
+    """仅用于剖析与采样。外部数字是声明值，不能代替容器强制限额。"""
+    declared = os.getenv("RVPORT_KB_SCANNER_TEST_CPUS", "").strip()
+    if declared:
+        cpu = float(declared)
+        if not math.isfinite(cpu) or cpu <= 0:
+            raise ValueError("RVPORT_KB_SCANNER_TEST_CPUS 必须是有限正数")
+        return {"cpu": cpu, "cpuSource": "environment"}
+    root = Path("/sys/fs/cgroup")
+    try:
+        try:
+            quota, period = read(root / "cpu.max").split()
+            version = "cgroup-v2"
+        except FileNotFoundError:
+            quota = read(root / "cpu/cpu.cfs_quota_us").strip()
+            period = read(root / "cpu/cpu.cfs_period_us").strip()
+            version = "cgroup-v1"
+        if quota in ("max", "-1"):
+            return {"cpu": None, "cpuSource": "unlimited"}
+        if int(quota) <= 0 or int(period) <= 0:
+            raise ValueError("invalid quota")
+        return {"cpu": int(quota) / int(period), "cpuSource": version}
+    except (OSError, ValueError, OverflowError):
+        return {"cpu": None, "cpuSource": "unknown"}
 
 
 def verify_limits(read):

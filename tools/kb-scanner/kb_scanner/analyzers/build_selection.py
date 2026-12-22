@@ -7,6 +7,8 @@
 """
 from __future__ import annotations
 
+from ..graph import catalog as graph_catalog
+from ..spool import Records, record_index, without_dialect
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
@@ -109,16 +111,16 @@ class BuildSelectionAnalyzer:
         if result.value is None:
             return result
         from .build_macro_binding import bind_build_macros
-        entities = {item.id: item for item in result.value.entities}
-        relations = {item.id: item for item in result.value.relations}
+        entities = graph_catalog.fork(result.value.entities)
+        relations = graph_catalog.fork(result.value.relations)
         limited = bind_build_macros(facts, entities, relations, max_relations=100000,
                                     demand_symbols={entry.canonical_value for entry in knowledge.entries})
         diagnostics = result.diagnostics
         if limited:
             diagnostics += (_warning('build-selection.macro-budget',
                 '宏作用证明达到预算，保留未知 / Macro effect proof budget exceeded', 'max-relations'),)
-        snapshot = replace(result.value, entities=tuple(sorted(entities.values(), key=lambda item: (item.kind, item.name, item.id))),
-                           relations=tuple(sorted(relations.values(), key=lambda item: (item.kind, item.source_id, item.target_id, item.id))))
+        snapshot = replace(result.value, entities=graph_catalog.freeze(entities, "kind,label,id"),
+                           relations=graph_catalog.freeze(relations, "kind,src,dst,id"))
         from .branch_selection import bind_branch_selection
         source_root = context.input_root if context.input_root.is_dir() else context.input_root.parent
         snapshot, branch_diagnostics = bind_branch_selection(facts, snapshot, target_arch=context.target_arch, source_root=source_root)
@@ -144,15 +146,16 @@ class BuildSelectionAnalyzer:
            中间节点）；随后做 Make 源码可达性解析；最后扫描 x86 分支
            无 RISC-V/通用路径的 subject，生成 selection_gap 实体与证据。
         """
-        evidence_ids = {item.id for item in facts.evidence}
-        entity_by_id = {item.id: item for item in (*facts.entities, *base.entities)}
-        for fact in facts.facts:
-            if fact.subject_id not in entity_by_id or not set(fact.evidence_ids).issubset(evidence_ids):
-                return _failed("build-selection.invalid-fact-reference", "Build fact references unknown Entity or Evidence")
-        build_facts = tuple(item for item in facts.facts if item.kind.startswith("build_"))
+        evidence_ids = record_index(facts.evidence).keys()
+        entity_by_id = graph_catalog.fork(base.entities, facts.entities)
+        from ..spool import valid_links
+        if not valid_links(facts, entity_by_id, evidence_ids):
+            return _failed("build-selection.invalid-fact-reference", "Build fact references unknown Entity or Evidence")
+        pool = facts.facts.extra if isinstance(facts.facts, Records) else facts.facts
+        build_facts = tuple(item for item in pool if item.kind.startswith("build_"))
         if any("cmake" in fact.metadata for fact in build_facts):
             from .cmake_selection import analyze_cmake
-            other = self._analyze(context, replace(facts, facts=tuple(f for f in facts.facts if "cmake" not in f.metadata)), knowledge, base)
+            other = self._analyze(context, replace(facts, facts=without_dialect(facts.facts, "cmake")), knowledge, base)
             if other.value is None:
                 return other
             result = analyze_cmake(context, facts, knowledge, other.value,
@@ -163,7 +166,7 @@ class BuildSelectionAnalyzer:
                 (*other.diagnostics, *result.diagnostics))
         if any("autoconf" in fact.metadata for fact in build_facts):
             from .autoconf_selection import analyze_autoconf
-            other = self._analyze(context, replace(facts, facts=tuple(f for f in facts.facts if "autoconf" not in f.metadata)), knowledge, base)
+            other = self._analyze(context, replace(facts, facts=without_dialect(facts.facts, "autoconf")), knowledge, base)
             if other.value is None:
                 return other
             result = analyze_autoconf(context, facts, other.value,
@@ -174,7 +177,7 @@ class BuildSelectionAnalyzer:
                 (*other.diagnostics, *result.diagnostics))
         if any("rpm" in fact.metadata for fact in build_facts):
             from .rpm_selection import analyze_rpm
-            other = self._analyze(context, replace(facts, facts=tuple(f for f in facts.facts if "rpm" not in f.metadata)), knowledge, base)
+            other = self._analyze(context, replace(facts, facts=without_dialect(facts.facts, "rpm")), knowledge, base)
             if other.value is None:
                 return other
             rpm_result = analyze_rpm(context, facts, other.value,
@@ -192,14 +195,20 @@ class BuildSelectionAnalyzer:
             properties={"identityVersion": 1, "targetArchitecture": context.target_arch},
         )
         entity_by_id[selector.id] = selector
-        relations = {item.id: item for item in base.relations}
-        base_relation_ids = frozenset(relations)
+        relations = graph_catalog.fork(base.relations)
+        base_relation_ids = graph_catalog.lookup(base.relations)
         proofs = {item.id: item for item in base.proof_paths}
         # Limits count this stage's additions, not inherited graph occupancy.
         budgets = replace(self._budgets, max_relations=len(relations) + self._budgets.max_relations,
                           max_paths=len(proofs) + self._budgets.max_paths)
         diagnostics: list[Diagnostic] = []
-        branch_by_key: dict[tuple[str, str, str], Entity] = {}
+        branch_by_key: dict[tuple[str, str, str], tuple[Entity, Relation]] = {}
+        # 只索引本轮有精确路径引用的源码。沿用实体迭代次序，首个同名项优先。
+        requested = {f.canonical_value.removeprefix("./") for f in build_facts if f.kind == "build_source"}
+        sources = {}
+        for source in graph_catalog.only(entity_by_id.values(), "source_file") if requested else ():
+            if source.name in requested:
+                sources.setdefault(source.name, source)
         relevant_by_subject: dict[str, list[NormalizedFact]] = defaultdict(list)
         item_by_fact: dict[str, Entity] = {}
 
@@ -218,27 +227,29 @@ class BuildSelectionAnalyzer:
                 # 同一 (subject, conditionGroup, role) 的事实共享一个 build_branch
                 # 中间节点，避免选择器到分支的关系重复；后续项都从分支出发。
                 key = (fact.subject_id, condition_group, role)
-                branch = branch_by_key.get(key)
-                if branch is None:
+                previous = branch_by_key.get(key)
+                if previous is None:
                     branch = Entity(
                         stable_id("build_entity", 1, "build_branch", *key),
                         "build_branch",
                         f"{condition_group}:{role}",
                         properties={"identityVersion": 1, "conditionGroup": condition_group, "role": role},
                     )
-                    branch_by_key[key] = branch
                     entity_by_id[branch.id] = branch
                     relation = _relation(
                         "selects", selector.id, branch.id, fact.evidence_ids, status,
                         {"targetArchitecture": context.target_arch, "role": role, "conditionGroup": condition_group, "reason": reason or "condition-evaluation"},
                     )
                     relations[relation.id] = relation
+                    branch_by_key[key] = (branch, relation)
                 else:
-                    relation = next(item for item in relations.values() if item.source_id == selector.id and item.target_id == branch.id)
+                    branch, relation = previous
                 source_entity = branch
                 path_relations.append(relation.id)
-            item = _item_entity(fact, entity_by_id)
+            item = _item_entity(fact, sources)
             entity_by_id[item.id] = item
+            if item.kind == "source_file":
+                sources.setdefault(item.name, item)
             item_by_fact[fact.id] = item
             relation = _relation(
                 _RELATION_KIND[fact.kind],
@@ -320,11 +331,11 @@ class BuildSelectionAnalyzer:
                 )
                 proofs[proof.id] = proof
 
-        if any(item.status == "unknown" for item in relations.values() if item.id not in base_relation_ids):
+        if any(item.id not in base_relation_ids for item in graph_catalog.with_status(relations.values(), "unknown")):
             diagnostics.append(_warning("build-selection.partial", "Some build selections remain unknown", "selection-evidence-incomplete"))
         snapshot = AnalysisSnapshot(
-            relations=tuple(sorted(relations.values(), key=lambda item: (item.kind, item.source_id, item.target_id, item.id))),
-            entities=tuple(sorted(entity_by_id.values(), key=lambda item: (item.kind, item.name, item.id))),
+            relations=graph_catalog.freeze(relations, "kind,src,dst,id"),
+            entities=graph_catalog.freeze(entity_by_id, "kind,label,id"),
             proof_paths=tuple(sorted(proofs.values(), key=lambda item: item.id)),
         )
         return StageResult(snapshot, CompletionStatus.PARTIAL if diagnostics else CompletionStatus.COMPLETE, tuple(diagnostics))
@@ -376,23 +387,21 @@ class BuildSourceReachabilityResolver:
         状态合成规则：模式与目标状态均为 selected 才是 selected；目标
         inactive/not_selected 传递为 inactive；其余情况一律 unknown。
         """
-        source_by_path = {item.name: item for item in entities.values() if item.kind == "source_file"}
+        source_by_path = {item.name: item for item in graph_catalog.only(entities.values(), "source_file")}
         subject_by_id = {item.id: item for item in facts.entities}
         patterns_by_subject: dict[str, list[NormalizedFact]] = defaultdict(list)
-        for fact in facts.facts:
+        from ..spool import build_partition, subject_facts
+        inputs = build_partition(facts.facts)
+        for fact in inputs:
             if fact.kind == "build_source" and "%" in fact.canonical_value:
                 patterns_by_subject[fact.subject_id].append(fact)
-        facts_by_subject: dict[str, list[NormalizedFact]] = defaultdict(list)
-        for fact in facts.facts:
-            if fact.kind in self._KNOWLEDGE_KINDS:
-                facts_by_subject[fact.subject_id].append(fact)
         entries_by_kind = defaultdict(list)
         for entry in knowledge.entries:
             if entry.architecture_family.lower() == context.source_arch:
                 entries_by_kind[entry.fact_kind].append(entry)
         source_facts: dict[str, list[tuple[NormalizedFact, tuple[str, ...]]]] = {}
 
-        for target_fact in sorted((item for item in facts.facts if item.kind == "build_target"), key=lambda item: item.id):
+        for target_fact in sorted((item for item in inputs if item.kind == "build_target"), key=lambda item: item.id):
             target_name = target_fact.canonical_value
             if not self._TARGET.fullmatch(target_name) or target_name in {"all", "clean", "run", "runall"}:
                 continue
@@ -473,7 +482,7 @@ class BuildSourceReachabilityResolver:
             for reachable, include_path in reachable_files:
                 if reachable.id not in source_facts:
                     matches = []
-                    for fact in facts_by_subject.get(reachable.id, ()):
+                    for fact in subject_facts(facts.facts, reachable.id, self._KNOWLEDGE_KINDS):
                         matched = tuple(sorted(
                             entry.id
                             for kind in self._KNOWLEDGE_KINDS[fact.kind]
@@ -545,7 +554,7 @@ class BuildSourceReachabilityResolver:
         while queue:
             current = queue.pop(0)
             path = output[current][1]
-            for relation in sorted(relations.values(), key=lambda item: item.id):
+            for relation in sorted(graph_catalog.only(relations.values(),"includes"), key=lambda item: item.id):
                 target = entities.get(relation.target_id)
                 if relation.kind != "includes" or relation.source_id != current or relation.status != "complete":
                     continue
@@ -556,14 +565,13 @@ class BuildSourceReachabilityResolver:
         return tuple(sorted(output.values(), key=lambda item: item[0].id))
 
 
-def _item_entity(fact: NormalizedFact, entities: dict[str, Entity]) -> Entity:
+def _item_entity(fact: NormalizedFact, sources: dict[str, Entity]) -> Entity:
     """把 build_* 事实映射为图实体；source_file 类复用同名已有实体避免重复。"""
     kind = _ITEM_KIND[fact.kind]
     if kind == "source_file":
         normalized = fact.canonical_value.removeprefix("./")
-        for entity in entities.values():
-            if entity.kind == "source_file" and entity.name == normalized:
-                return entity
+        if normalized in sources:
+            return sources[normalized]
     return Entity(
         stable_id("build_entity", 1, kind, fact.subject_id, fact.canonical_value, fact.scope),
         kind,

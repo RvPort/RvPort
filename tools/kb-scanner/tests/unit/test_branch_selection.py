@@ -52,6 +52,21 @@ class BranchSelectionTests(unittest.TestCase):
             self.assert_excluded(graph)
             self.assertTrue(any(r.kind == 'defines' and stable_id('USE_RVV1') in r.evidence_ids for r in graph.relations))
 
+    def test_header_scope_is_shared_only_until_next_include(self):
+        graph, _ = self.bind((branch("if", "preproc_if", "1", 1),
+                              event("first", "call_expression", "A", 2),
+                              event("second", "call_expression", "B", 3),
+                              event("header", "include", "<stdint.h>", 4),
+                              event("third", "call_expression", "C", 5)))
+        first, second, third = (terminal(graph, name)[0].metadata["branchSelection"]["inputScope"]
+                                for name in ("first", "second", "third"))
+        self.assertIs(first, second)
+        self.assertEqual(first["headers"], ())
+        self.assertEqual(len(third["headers"]), 1)
+        self.assertIsNot(first, third)
+        with self.assertRaises(TypeError):
+            first["headers"] = third["headers"]
+
     def test_activity_unknown_and_unguarded_are_not_excluded(self):
         for condition in ('1', 'MISSING', 'defined(__riscv_v_intrinsic)', 'sizeof(int)'):
             graph, _ = self.bind((branch('if','preproc_if',condition,1), event('use','call_expression','AVX',3)))

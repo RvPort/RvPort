@@ -52,7 +52,7 @@ _KIND_MAP = {
 class CppEvidenceNormalizer:
     __slots__ = ()
 
-    def normalize(self, context: ScanContext, frontend: FrontendSnapshot) -> StageResult[NormalizedSnapshot]:
+    def normalize(self, context: ScanContext, frontend: FrontendSnapshot, *, registry=None) -> StageResult[NormalizedSnapshot]:
         entity_ids = {item.id for item in frontend.entities}
         evidence = list(frontend.evidence)
         diagnostics: list[Diagnostic] = []
@@ -76,6 +76,8 @@ class CppEvidenceNormalizer:
         enum_members = {value.id for value in evidence if value.kind == "enum_member_declaration"}
         definitions = {value.id for value in evidence if value.kind == "macro_definition"}
         functions = {value.id: value for value in evidence if value.kind == "function_declaration"}
+        def known(key, local, kind):
+            return key in local or (registry is not None and registry.definition(key, kind))
         for item in sorted(evidence, key=lambda value: value.id):
             if item.kind == "usage_scope" and (errors := validate_usage(item)):
                 diagnostics.append(_diagnostic("normalization.invalid-usage-structure",
@@ -91,7 +93,7 @@ class CppEvidenceNormalizer:
                 continue
             if item.kind in {"macro_parameter", "macro_replacement_token"}:
                 definition_id = item.metadata.get("macroDefinitionEvidenceId")
-                if not isinstance(definition_id, str) or definition_id not in definitions:
+                if not isinstance(definition_id, str) or not known(definition_id, definitions, "macro_definition"):
                     diagnostics.append(
                         _diagnostic(
                             "normalization.invalid-macro-definition-reference",
@@ -103,13 +105,13 @@ class CppEvidenceNormalizer:
                     continue
             if item.kind == "enum_member_declaration":
                 declaration_id = item.metadata.get("enumDeclarationEvidenceId")
-                if not isinstance(declaration_id, str) or declaration_id not in enum_declarations:
+                if not isinstance(declaration_id, str) or not known(declaration_id, enum_declarations, "enum_declaration"):
                     diagnostics.append(_diagnostic("normalization.invalid-enum-declaration-reference", "Enum member references an unknown enum declaration Evidence", error=True))
                     fatal = True
                     continue
             if item.kind == "enum_member_reference":
                 member_ids = item.metadata.get("enumMemberDeclarationEvidenceIds", ())
-                if not isinstance(member_ids, tuple) or any(not isinstance(value, str) or value not in enum_members for value in member_ids):
+                if not isinstance(member_ids, tuple) or any(not isinstance(value, str) or not known(value, enum_members, "enum_member_declaration") for value in member_ids):
                     diagnostics.append(_diagnostic("normalization.invalid-enum-member-reference", "Enum reference contains an unknown member declaration Evidence", error=True))
                     fatal = True
                     continue

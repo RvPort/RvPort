@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ..graph import catalog as graph_catalog
 from collections import defaultdict
 
 from ..core import (
@@ -29,25 +30,23 @@ class TestSelectionDetector:
         knowledge: KnowledgeSnapshot,
     ) -> StageResult[DetectionSnapshot]:
         del context
-        evidence_ids = {item.id for item in facts.evidence}
-        entity_ids = {item.id for item in analysis.entities}
-        relation_ids = {item.id for item in analysis.relations}
+        entity_ids = graph_catalog.lookup(analysis.entities)
+        relation_ids = graph_catalog.lookup(analysis.relations)
         knowledge_ids = {item.id for item in knowledge.entries}
-        for relation in analysis.relations:
-            if relation.source_id not in entity_ids or relation.target_id not in entity_ids or not set(relation.evidence_ids).issubset(evidence_ids):
-                return _failed("test-detector.invalid-relation-reference", "Test relation references unknown Entity or Evidence")
+        if not graph_catalog.valid_edges(analysis.relations, entity_ids, facts.evidence):
+            return _failed("test-detector.invalid-relation-reference", "Test relation references unknown Entity or Evidence")
         for proof in analysis.proof_paths:
-            if proof.source_id not in entity_ids or proof.target_id not in entity_ids or not set(proof.relation_ids).issubset(relation_ids):
+            if proof.source_id not in entity_ids or proof.target_id not in entity_ids or any(key not in relation_ids for key in proof.relation_ids):
                 return _failed("test-detector.invalid-proof-reference", "Test proof references unknown Entity or Relation")
 
-        entities = {item.id: item for item in analysis.entities}
+        entities = graph_catalog.lookup(analysis.entities)
         observations: dict[str, Observation] = {}
         target_proofs = defaultdict(list)
         for proof in analysis.proof_paths:
             target_proofs[proof.target_id].append(proof)
         proofs_by_target = {target: tuple(sorted(item.id for item in proofs))
             for target, proofs in target_proofs.items()}
-        for relation in analysis.relations:
+        for relation in graph_catalog.kinds(analysis.relations, "selects_test", "exercises"):
             target = entities[relation.target_id]
             if relation.kind == "selects_test" and target.kind == "test_candidate":
                 _add(observations, "test_selection_unknown", relation, (), (), "candidate-role", "candidate", "medium")
@@ -75,12 +74,13 @@ class TestSelectionDetector:
             elif relation.metadata.get("x86Candidate"):
                 _add(observations, "test_selection_unknown", relation, (), related_proofs, "x86-shaped-test-dependency-without-knowledge", "candidate", "medium")
 
-        coverage_relations = [item for item in analysis.relations if item.kind == "covers_candidate" and item.status == "selected"]
+        coverage_relations = [item for item in graph_catalog.only(analysis.relations, "covers_candidate")
+                              if item.status == "selected"]
         confirmed_test_scope = [
-            item for item in analysis.relations
-            if item.kind == "selects_test" and entities[item.target_id].kind == "test_target" and item.status in {"selected", "inactive", "not_selected"}
+            item for item in graph_catalog.only(analysis.relations, "selects_test")
+            if entities[item.target_id].kind == "test_target" and item.status in {"selected", "inactive", "not_selected"}
         ]
-        for implementation in analysis.entities:
+        for implementation in graph_catalog.marked(analysis.entities, "coverageRequired"):
             if implementation.properties.get("coverageRequired") is not True:
                 continue
             covered = any(item.target_id == implementation.id for item in coverage_relations)

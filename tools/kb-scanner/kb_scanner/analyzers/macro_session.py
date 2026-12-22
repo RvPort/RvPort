@@ -4,11 +4,12 @@
 # 展开文件、按 #if/#elif/#else 分支合并宏环境，并通过回调把每条证据的
 # 活跃性（active）与求值结果交给调用方。不执行任何输入代码。
 from collections import defaultdict
+from ..spool import Attachments, Records, event_order as order
 from pathlib import Path, PurePosixPath
 import posixpath
 
-from .macro_state import MacroState, Evaluation, evaluate, join
-from .architecture_constraints import ConstraintEnvironment, ARCHES, possible, merge
+from .macro_state import MacroState, Evaluation, evaluate, join, join_states
+from .architecture_constraints import ConstraintEnvironment, ARCHES, possible
 from ..normalization.known_headers import header_kind, project_owned, scope_record
 
 
@@ -41,10 +42,39 @@ def conjunction(left, right):
     return False if left is False or right is False else None if left is None or right is None else True
 
 
-def order(item):
-    """计算证据的排序键：优先 metadata 的 sourceOrder，否则按行列折算
-    （行*1e6+列），保证同文件内预处理事件有序。"""
-    return item.metadata.get('sourceOrder', item.location.start.line * 1000000 + (item.location.start.column or 1))
+class _ValueEnvironment(dict):
+    """构建绑定与测试内容只需普通值。每个条件组仅合并分支写过的名字。"""
+    changed = None
+
+    def copy(self):
+        result = _ValueEnvironment(self)
+        if self.changed is not None:
+            result.changed = self.changed.copy()
+        return result
+
+    def fork(self):
+        result = _ValueEnvironment(self)
+        result.changed = set()
+        return result
+
+    def define(self, name, state):
+        self[name] = state
+        if self.changed is not None:
+            self.changed.add(name)
+
+    def converge(self, outcomes):
+        # 未知 include 或超限使整份环境失效，不能按局部写集处理。
+        if any(arm.changed is None for arm in outcomes):
+            return _ValueEnvironment(join(outcomes))
+        result = self.copy()
+        if len(outcomes) == 1:
+            arm = outcomes[0]
+            for name in sorted(arm.changed):
+                result.define(name, arm.get(name))
+        else:
+            for name in sorted(set().union(*(arm.changed for arm in outcomes))):
+                result.define(name, join_states([arm.get(name) for arm in outcomes]))
+        return result
 
 
 class MacroSession:
@@ -59,8 +89,10 @@ class MacroSession:
     def __init__(self, evidence, files, *, event_limit=100000, include_depth=16, include_limit=128, branch_depth=32, observe=None, source_root=None):
         """evidence: 全量证据；files: 文件名 → 实体映射，用于解析 include。"""
         self.files = files
+        self._scope = object()
         self.source_root = Path(source_root).resolve() if source_root is not None else None
         self.header_records = {}
+        self.header_revision = 0
         self.project_macros = ()
         self.include_blocked = False
         self.observe = observe
@@ -71,6 +103,11 @@ class MacroSession:
         self.processed = set()
         self.include_directories = ()
         self.observed_arches, self.observed_origins = ARCHES, ()
+        if isinstance(evidence, Records):
+            self.by_subject = evidence
+            self.overlay_subjects = evidence.event_overlays()
+            self.replacements = Attachments(evidence, "macro_replacement_token")
+            return
         self.by_subject, self.replacements = defaultdict(list), defaultdict(list)
         baseline = {item.subject_id for item in evidence if item.parse_mode == 'tree_sitter_baseline'}
         for item in evidence:
@@ -84,14 +121,81 @@ class MacroSession:
         for items in self.replacements.values():
             items.sort(key=lambda item: item.metadata.get('ordinal', 0))
 
+    def _events(self, subject, *, project_only=False):
+        if not isinstance(self.by_subject, Records):
+            return self.by_subject[subject]
+        if subject not in self.overlay_subjects:
+            return self.by_subject.event_sequence(subject, project_only)
+        # 一个文件内的基线优先级取决于全部记录，包括没有位置的证据。
+        events, baseline = [], False
+        for item in self.by_subject.macro_events(subject, project_only):
+            if item.parse_mode == "tree_sitter_baseline" and not baseline:
+                events.clear()
+                baseline = True
+            if baseline and item.parse_mode != "tree_sitter_baseline":
+                continue
+            if item.location and item.kind in {"preprocessor_condition", "preprocessor_branch",
+                    "macro_definition", "include", "call_expression", "macro_expansion",
+                    "type_reference", "inline_asm"}:
+                events.append(item)
+        events.sort(key=lambda item: (order(item), item.id))
+        return events
+
     def invalidate(self, environment, reason, evidence=None):
         """把环境中所有宏状态降为未知（defined/value 置 None，保留溯源）
         并记录原因；返回降级后的新环境，原环境不被修改。"""
         self.reasons.add(reason)
         if evidence is not None:
             self.invalidations[evidence.id] = (evidence, reason)
-        values = {name: MacroState(None, None, state.evidence_id, state.origins) for name, state in environment.items()}
-        return environment.invalidate(values) if isinstance(environment, ConstraintEnvironment) else values
+        unknown = MacroState(None, None, '')
+        values = {name: MacroState(None, None, state.evidence_id, state.origins)
+                  if state.evidence_id or state.origins else unknown for name, state in environment.items()}
+        return environment.invalidate(values) if isinstance(environment, ConstraintEnvironment) else _ValueEnvironment(values)
+
+    def _structure(self, key, load, weight):
+        """按会话隔离不可变的文件结构，不缓存任何宏值判断或活动性。"""
+        if not isinstance(self.by_subject, Records):
+            return load()
+        store = self.by_subject.store
+        store._check(self.by_subject.generation)
+        budget = store.budget
+        slot = (self._scope, self.by_subject.generation, *key)
+        if not budget.pressure and slot in budget.cache.entries:
+            with budget.cache.borrow(slot, None, 0) as value:
+                return value
+        value = load()
+        size = weight(value)
+        if not budget.pressure and size + 512 <= budget.cache.capacity // 32:
+            with budget.cache.borrow(slot, lambda: value, size) as cached:
+                return cached
+        return value
+
+    def _definition(self, item, kind):
+        def load():
+            tokens = self.replacements.get(item.id, ())
+            supported = item.metadata.get('structureComplete') is not False and not any(
+                t.metadata.get('unsupportedSemantics') for t in tokens)
+            value = ' '.join(str(token.value) for token in tokens) if supported else None
+            return MacroState(not bool(item.metadata.get('macroUndefName')) if supported else None,
+                              value, item.id,
+                              function_like=bool(item.metadata.get('functionLike') or kind == 'preproc_function_def'))
+        return self._structure(('definition', item.id), load, lambda state: 640 + 4 * len(state.value or ''))
+
+    def _arms(self, items, item, index, last):
+        def load():
+            region = item.metadata.get('preprocessorRegion', {})
+            end = region.get('groupEnd', (item.location.end.line + 1) * 1000000)
+            finish, alternatives = index, []
+            while finish < last:
+                candidate = items[finish]
+                if order(candidate) >= end:
+                    break
+                other = candidate.metadata.get('preprocessorRegion', {})
+                if region and other.get('groupStart') == region.get('groupStart'):
+                    alternatives.append(finish)
+                finish += 1
+            return finish, tuple(alternatives)
+        return self._structure(('arms', item.id, index, last), load, lambda pair: 384 + 40 * len(pair[1]))
 
     def notify(self, item, active, guards, trail, env):
         if self.observe is not None:
@@ -145,7 +249,7 @@ class MacroSession:
             visited.add(file.id)
             if len(visited) > self.include_limit:
                 return ()
-            for item in self.by_subject[file.id]:
+            for item in self._events(file.id, project_only=True):
                 name = item.metadata.get('macroUndefName') or (str(item.value) if item.kind == 'macro_definition' else None)
                 if name and project_owned(name):
                     names.add(name)
@@ -168,12 +272,19 @@ class MacroSession:
         降级。inactive 分支中的事件仍以 active=False 回调（保序），
         但不真正执行其中的 define/include。trail 记录 include 路径防环。
         """
+        if not trail:
+            # 文件结构可以复用，头文件覆盖记录及其预算只能属于本次 TU。
+            self.header_records = {}
+            self.header_revision = 0
+            self.invalidations = {}
         self.processed.add(file.id)
+        if not isinstance(environment, (ConstraintEnvironment, _ValueEnvironment)):
+            environment = _ValueEnvironment(environment)
         self.visits += 1
         if len(trail) >= self.include_depth or file.id in trail or self.visits > self.include_limit:
             return self.invalidate(environment, 'macro-include-cycle-or-budget')
         trail = (*trail, file.id)
-        items = self.by_subject[file.id]
+        items = self._events(file.id)
 
         def sequence(first, last, env, outer, guard_path):
             """回放 items[first:last) 区间：处理条件组分支合并与普通事件。
@@ -194,16 +305,7 @@ class MacroSession:
                     return self.invalidate(env, 'macro-event-budget')
                 kind = item.metadata.get('nodeType')
                 if item.kind == 'preprocessor_condition' and kind not in {'preproc_call', 'preproc_elif'}:
-                    region = item.metadata.get('preprocessorRegion', {})
-                    end = region.get('groupEnd', (item.location.end.line + 1) * 1000000)
-                    finish = index
-                    alternatives = []
-                    while finish < last and order(items[finish]) < end:
-                        candidate = items[finish]
-                        other = candidate.metadata.get('preprocessorRegion', {})
-                        if region and other.get('groupStart') == region.get('groupStart'):
-                            alternatives.append(finish)
-                        finish += 1
+                    finish, alternatives = self._arms(items, item, index, last)
                     starts = [index - 1, *alternatives]
                     outcomes, remaining, previous = [], True, []
                     remaining_arches = ARCHES
@@ -213,7 +315,7 @@ class MacroSession:
                         branch = items[arm]
                         is_else = branch.kind == 'preprocessor_branch'
                         result = Evaluation(1) if is_else else condition(branch, env)
-                        arm_env = env.copy()
+                        arm_env = env
                         if isinstance(env, ConstraintEnvironment):
                             if is_else or result.truth is not None:
                                 yes, no = (ARCHES, frozenset()) if result.truth else (frozenset(), ARCHES)
@@ -221,9 +323,10 @@ class MacroSession:
                             elif branch.metadata.get('structureComplete') is False:
                                 yes, no, constraint_origins = ARCHES, ARCHES, ()
                             else:
-                                (yes, no), constraint_origins = possible(condition_text(branch), env)
+                                (yes, no), constraint_origins = possible(condition_text(branch), env, compact=True)
                             arm_env = env.fork(remaining_arches & yes, branch.id)
-                            arm_env.origins = tuple(sorted({*arm_env.origins, *constraint_origins}))
+                            if constraint_origins:
+                                arm_env.origins = env.index.snapshot(arm_env.origins.bits | constraint_origins.bits)
                             remaining_arches &= no
                         feasible = conjunction(remaining, result.truth)
                         current_guards = (*guard_path, *previous, (branch, result))
@@ -231,6 +334,8 @@ class MacroSession:
                         self.notify(branch, conjunction(outer, feasible), current_guards, trail, arm_env)
                         callback(branch, env, conjunction(outer, feasible), result)
                         if feasible is not False:
+                            if arm_env is env:
+                                arm_env = env.fork()
                             outcomes.append(sequence(arm + 1, stop, arm_env, conjunction(outer, feasible), current_guards))
                         else:
                             # Preserve occurrence activity without executing any inactive define/include.
@@ -244,9 +349,8 @@ class MacroSession:
                         remaining = conjunction(remaining, None if result.truth is None else not result.truth)
                         previous.append((branch, result))
                     if remaining is not False:
-                        outcomes.append(env.fork(remaining_arches, item.id) if isinstance(env, ConstraintEnvironment) else env.copy())
-                    values = join(outcomes)
-                    env = merge(outcomes, values) if isinstance(env, ConstraintEnvironment) else values
+                        outcomes.append(env.fork(remaining_arches, item.id) if isinstance(env, ConstraintEnvironment) else env.fork())
+                    env = env.converge(outcomes)
                     index = finish
                     continue
                 self.notify(item, outer, guard_path, trail, env)
@@ -258,12 +362,7 @@ class MacroSession:
                     # 宏定义/#undef：结构完整且替换 token 语义受支持时记录
                     # 布尔值与展开文本；否则 defined=None（未知），不猜测。
                     name = item.metadata.get('macroUndefName') or str(item.value)
-                    tokens = self.replacements.get(item.id, ())
-                    supported = item.metadata.get('structureComplete') is not False and not any(t.metadata.get('unsupportedSemantics') for t in tokens)
-                    value = ' '.join(str(token.value) for token in tokens)
-                    env[name] = MacroState(not bool(item.metadata.get('macroUndefName')) if supported else None,
-                                           value if supported else None, item.id,
-                                           function_like=bool(item.metadata.get('functionLike') or kind == 'preproc_function_def'))
+                    env.define(name, self._definition(item, kind))
                 elif item.kind == 'include':
                     path = self.include_path(item)
                     included = self.resolve_include(file, path)
@@ -272,6 +371,7 @@ class MacroSession:
                     self.header_records[item.id] = scope_record(item, kind, name)
                     if self.include_blocked:
                         self.header_records[item.id]['projectSearch'] = 'incomplete'
+                    self.header_revision += 1
                     if len(self.header_records) > 128:
                         return self.invalidate(env, 'macro-header-scope-budget', item)
                     if kind == 'unknown':
@@ -285,4 +385,5 @@ class MacroSession:
 
         if active is False:
             return environment.copy()
-        return sequence(0, len(items), environment.copy(), active, guards)
+        result = sequence(0, len(items), environment.copy(), active, guards)
+        return result.flush() if isinstance(result, ConstraintEnvironment) and len(trail) == 1 else result

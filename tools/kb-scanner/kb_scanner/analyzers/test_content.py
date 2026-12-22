@@ -1,4 +1,6 @@
 """原始项目测试语境与静态内容关联；不产生第二份迁移结论。"""
+from ..graph import catalog as graph_catalog
+from ..spool import record_index, kind_in_id_order, build_partition, CallSites, Records
 from collections import defaultdict
 
 from ..core import AnalysisSnapshot, CompletionStatus, Diagnostic, DiagnosticSeverity, Entity, Relation, StageResult, candidate_test_path, stable_id
@@ -56,9 +58,7 @@ class TestContentAnalyzer:
 
     def analyze(self, context, facts, knowledge, base):
         inventories, conflicts = {}, set()
-        for item in sorted(facts.evidence, key=lambda e: e.id):
-            if item.kind != "test_content":
-                continue
+        for item in kind_in_id_order(facts.evidence, "test_content"):
             previous = inventories.get(item.subject_id)
             if previous is not None and previous.metadata != item.metadata:
                 conflicts.add(item.subject_id)
@@ -66,11 +66,11 @@ class TestContentAnalyzer:
         if not inventories:
             return StageResult(base)
         requested = self.demand(facts, knowledge)
-        evidence = {e.id: e for e in facts.evidence}
+        evidence = record_index(facts.evidence)
         files = {e.name: e for e in facts.entities if e.kind == "source_file"}
         files_by_id = {e.id: e for e in files.values()}
         registrations, members, build_keys = defaultdict(list), defaultdict(list), {}
-        for item in facts.evidence:
+        for item in build_partition(facts.evidence):
             data = item.metadata.get("cmake", {})
             if "key" in data:
                 build_keys[data["key"]] = item
@@ -81,19 +81,19 @@ class TestContentAnalyzer:
                 target = data.get("target") or item.metadata.get("target")
                 cfg = item.metadata.get("configuration", "default")
                 members[str(item.value).removeprefix("./")].append((item, target, cfg))
-        entities = {e.id: e for e in (*facts.entities, *base.entities)}
-        relations = {r.id: r for r in base.relations}
+        entities = graph_catalog.fork(base.entities, facts.entities)
+        relations = graph_catalog.fork(base.relations)
         indexes, assertion_cache, macro_session = {}, {}, None
         observed = defaultdict(lambda: defaultdict(list))
         legacy_members = defaultdict(list)
-        for relation in base.relations:
+        for relation in graph_catalog.only(base.relations, "contains_test"):
             target = entities.get(relation.source_id)
             if relation.kind == "contains_test" and target and target.kind == "test_target":
                 legacy_members[relation.target_id].append((target, relation))
         entries, truncated, visits = [], False, 0
         partial_sources = {}
         location_ids = {}
-        for item in facts.evidence:
+        for item in () if isinstance(facts.evidence, Records) else facts.evidence:
             profile = item.metadata.get("standardAssert")
             if item.location and profile:
                 observed[item.subject_id][item.location.start.line, item.location.start.column].append({**profile, "evidenceId": item.id})
@@ -147,6 +147,9 @@ class TestContentAnalyzer:
             if item.subject_id not in indexes:
                 indexes[item.subject_id] = ContentIndex(inventories[item.subject_id].metadata["testContent"])
             result = indexes[item.subject_id].resolve((item.location.start.line, item.location.start.column))
+            if (isinstance(facts.evidence, Records) and isinstance(location_ids, dict)
+                    and ("callSpan" in result or "assertionSpan" in result)):
+                location_ids = CallSites(facts.evidence)
             for member, registration, data in contexts:
                 if len(entries) >= self.limit:
                     truncated = True
@@ -163,7 +166,8 @@ class TestContentAnalyzer:
                         if macro_session is None:
                             macro_session = MacroSession(facts.evidence, files)
                         assertion_cache[source.id] = _assert_states(facts.evidence, files, source,
-                            session=macro_session, observed=observed[source.id])
+                            session=macro_session, observed=(facts.evidence.assertion_sites(source.id)
+                                if isinstance(facts.evidence, Records) else observed[source.id]))
                     state = assertion_cache[source.id].get(tuple(result["assertionSpan"][:2]),
                         {"status": "unknown", "reasonCodes": ("test-assert-environment-unavailable",), "evidenceIds": ()})
                     reasons.update(state["reasonCodes"])
@@ -224,6 +228,6 @@ class TestContentAnalyzer:
             location=inventories[subject].location.start if inventories[subject].location else None,
             details={"reasonCodes": inventories[subject].metadata["testContent"]["reasonCodes"]})
             for subject in sorted(partial_sources))
-        return StageResult(AnalysisSnapshot(tuple(sorted(relations.values(), key=lambda r:r.id)),
-            tuple(sorted(entities.values(), key=lambda e:e.id)), base.proof_paths),
+        return StageResult(AnalysisSnapshot(graph_catalog.freeze(relations),
+            graph_catalog.freeze(entities), base.proof_paths),
             CompletionStatus.PARTIAL if diagnostics else CompletionStatus.COMPLETE, diagnostics)

@@ -5,8 +5,10 @@ analyzer 阶段入口。流程：grouping.discover 按 (路径, 签名, 链接�
 把组、成员边、属性归属边物化为实体与关系，并输出 function_multiversion_catalog
 目录实体。所有边 semanticRole 均为非执行性（membership/source_provenance）。
 """
+from ...graph import catalog as graph_catalog
 from ...core import AnalysisSnapshot, CompletionStatus, Diagnostic, DiagnosticSeverity, Entity, Relation, StageResult, stable_id
 from .grouping import Budget, discover
+from ...spool import record_index
 from .bindings import associate
 
 CATALOG_KIND = "function_multiversion_catalog"
@@ -39,8 +41,8 @@ class FunctionMultiversionAnalyzer:
             return StageResult(base)
         links, binding_issues = associate(catalog, facts, base, self.budget)
         issues = set(catalog["reasonCodes"]) | binding_issues
-        entities = {e.id: e for e in base.entities}
-        relations = {r.id: r for r in base.relations}
+        entities = graph_catalog.fork(base.entities)
+        relations = graph_catalog.fork(base.relations)
         def node(eid):
             # 证据 -> function_source 实体的懒创建缓存；同一证据只建一个节点。
             identifier = stable_id("function_source_node", eid)
@@ -56,10 +58,11 @@ class FunctionMultiversionAnalyzer:
                 rid = stable_id("function_version_member", nid, group["id"])
                 relations[rid] = Relation(rid, "function_version_member", nid, group["id"], evidence_ids=(eid,),
                     metadata={"semanticRole": "non_executing_membership", "configuration": group["configuration"]})
-        owners = {e.id: e.metadata.get("functionOwnerEvidenceId") for e in facts.evidence}
+        evidence = record_index(facts.evidence)
         for group in catalog["groups"]:
             for eid in group["evidenceIds"]:
-                owner = owners.get(eid)
+                record = evidence.get(eid)
+                owner = record.metadata.get("functionOwnerEvidenceId") if record else None
                 if owner is not None:
                     # 属性归属边：属性证据节点 -> 其所属函数的证据节点，source_provenance。
                     rid = stable_id("function_attribute_owner", eid, owner, group["configuration"])
@@ -78,6 +81,6 @@ class FunctionMultiversionAnalyzer:
         diagnostics = tuple(Diagnostic(reason, "analysis.function-multiversion", DiagnosticSeverity.WARNING,
             "函数版本分析存在未闭合证据，保留原始事实。", producer="function-multiversion",
             details={"message_en": "Function version analysis has incomplete evidence; original facts are retained."}) for reason in sorted(issues))
-        return StageResult(AnalysisSnapshot(tuple(sorted(relations.values(), key=lambda r: r.id)),
-            tuple(sorted(entities.values(), key=lambda e: e.id)), base.proof_paths),
+        return StageResult(AnalysisSnapshot(graph_catalog.freeze(relations),
+            graph_catalog.freeze(entities), base.proof_paths),
             CompletionStatus.PARTIAL if issues else CompletionStatus.COMPLETE, diagnostics)

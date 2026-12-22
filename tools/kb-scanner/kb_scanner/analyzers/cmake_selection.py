@@ -2,6 +2,7 @@
 # CMake 事件证明与目标/源闭包分析：基于 CMake 事件流（metadata 带 "cmake"
 # 键的事实）构建选择证明，与 Make recipe 路径相互独立。位于 analyzer 阶段，
 # 由 BuildSelectionAnalyzer 检测到 CMake 方言事实时调用。
+from ..graph import catalog as graph_catalog
 from collections import defaultdict
 
 from ..core import AnalysisSnapshot, CompletionStatus, Diagnostic, DiagnosticSeverity, Entity, ProofPath, Relation, StageResult, stable_id
@@ -19,10 +20,11 @@ def analyze_cmake(context, facts, knowledge, base, max_relations, max_paths):
     返回 StageResult；预算耗尽、父事件缺失等以 WARNING 诊断标注 PARTIAL。
     """
     from .build_selection import BuildSourceReachabilityResolver, _knowledge_matches
-    selected = [f for f in facts.facts if "cmake" in f.metadata]
+    from ..spool import build_partition, subject_facts
+    selected = [f for f in build_partition(facts.facts) if "cmake" in f.metadata]
     by_key = {f.metadata["cmake"]["key"]: f for f in selected}
-    entities = {e.id: e for e in (*facts.entities, *base.entities)}
-    relations, proofs = {r.id: r for r in base.relations}, {p.id: p for p in base.proof_paths}
+    entities = graph_catalog.fork(base.entities, facts.entities)
+    relations, proofs = graph_catalog.fork(base.relations), {p.id: p for p in base.proof_paths}
     root = Entity(stable_id("cmake-root", context.target_arch), "architecture_selector", context.target_arch)
     entities[root.id] = root
     memo, reasons = {}, set()
@@ -98,15 +100,11 @@ def analyze_cmake(context, facts, knowledge, base, max_relations, max_paths):
     # Macro effects are bound once by BuildSelectionAnalyzer after all dialects
     # have contributed their records, with a separate per-scan relation budget.
     source_entities = {e.name: e for e in facts.entities if e.kind == "source_file"}
-    local = defaultdict(list)
     entries_by_kind = defaultdict(list)
     for entry in knowledge.entries:
         if entry.architecture_family.lower() == context.source_arch:
             entries_by_kind[entry.fact_kind].append(entry)
     matches_by_value = {}
-    for fact in facts.facts:
-        if fact.kind in BuildSourceReachabilityResolver._KNOWLEDGE_KINDS:
-            local[fact.subject_id].append(fact)
     # Multiple target memberships must not be silently collapsed into one proof.
     memberships = defaultdict(list)
     for fact in selected:
@@ -126,7 +124,7 @@ def analyze_cmake(context, facts, knowledge, base, max_relations, max_paths):
                 continue
             if len(states) > 1:
                 state = "unknown"
-            for fact in local[source.id]:
+            for fact in subject_facts(facts.facts, source.id, BuildSourceReachabilityResolver._KNOWLEDGE_KINDS):
                 key = (fact.kind, fact.canonical_value)
                 if key not in matches_by_value:
                     matches_by_value[key] = tuple(sorted(e.id
@@ -148,6 +146,6 @@ def analyze_cmake(context, facts, knowledge, base, max_relations, max_paths):
                      prefix, "depends_on")
     diagnostics = tuple(Diagnostic("build-selection.cmake-partial", "analysis.build-selection", DiagnosticSeverity.WARNING,
                                    reason, producer="cmake-selection", details={"reason": reason}) for reason in sorted(reasons))
-    snapshot = AnalysisSnapshot(entities=tuple(sorted(entities.values(), key=lambda e:e.id)),
-        relations=tuple(sorted(relations.values(), key=lambda r:r.id)), proof_paths=tuple(sorted(proofs.values(), key=lambda p:p.id)))
+    snapshot = AnalysisSnapshot(entities=graph_catalog.freeze(entities),
+        relations=graph_catalog.freeze(relations), proof_paths=tuple(sorted(proofs.values(), key=lambda p:p.id)))
     return StageResult(snapshot, CompletionStatus.PARTIAL if diagnostics else CompletionStatus.COMPLETE, diagnostics)

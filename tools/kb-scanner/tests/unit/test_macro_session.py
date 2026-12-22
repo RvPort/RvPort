@@ -23,6 +23,74 @@ def branch(name, kind, value, line, start=10, end=70):
 
 
 class MacroSessionTests(unittest.TestCase):
+    def test_header_scope_budget_is_local_to_each_root_but_shared_with_includes(self):
+        main = Entity(stable_id('cpp'), 'source_file', 'x.cpp')
+        header = Entity(stable_id('header'), 'source_file', 'h.h')
+        include = event('inc', 'include', 'h.h', 1)
+        nested = event('nested', 'include', '<stddef.h>', 1, subject='header')
+        session = MacroSession((include, nested), {main.name: main, header.name: header})
+        session.header_records = dict.fromkeys(range(128))
+        session.invalidations = {'old': None}
+        session.run(main, {}, lambda *args: None)
+        self.assertEqual({include.id, nested.id}, set(session.header_records))
+        self.assertNotIn('macro-header-scope-budget', session.reasons)
+        self.assertEqual({}, session.invalidations)
+        session.run(header, {}, lambda *args: None)
+        self.assertEqual({nested.id}, set(session.header_records))
+
+    def test_cached_structure_keeps_configuration_and_generation_separate(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from kb_scanner.intermediate import IntermediateStore
+        from kb_scanner.spool import Records, put
+        from tests.unit.test_memory_bounded import budget
+        source = Entity(stable_id('cpp'), 'source_file', 'x.cpp')
+        store = self.enterContext(IntermediateStore(Path(self.enterContext(TemporaryDirectory())), budget()))
+
+        def make_session(value):
+            with store.write() as gen:
+                for item in (branch('guard', 'preproc_if', 'X', 1), *definition('A', value, 2),
+                             branch('else', 'preproc_else', 'else', 4), *definition('A', '0', 5),
+                             event('use', 'call_expression', 'A', 8)):
+                    put(store, gen, item)
+            return MacroSession(Records(store, gen, False), {source.name: source})
+
+        def run(session, value):
+            return session.run(source, {'X': MacroState(True, value, 'flag')}, lambda *args: None)['A'].value
+
+        session = make_session('1')
+        self.assertEqual('1', run(session, '1'))
+        self.assertEqual('0', run(session, '0'))
+        hits = store.budget.cache.hits
+        self.assertEqual('1', run(session, '1'))
+        self.assertGreaterEqual(store.budget.cache.hits - hits, 2)
+        self.assertEqual('2', run(make_session('2'), '1'))
+        store.budget.cache.trim()
+        self.assertEqual('1', run(session, '1'))
+        store.budget.pressure = True
+        self.assertEqual('bypass', session._structure(('key',), lambda: 'bypass', lambda _: 1))
+        store.budget.pressure = False
+        self.assertEqual('large', session._structure(('key',), lambda: 'large', lambda _: 1 << 30))
+        self.assertEqual('fresh', session._structure(('key',), lambda: 'fresh', lambda _: 1))
+
+    def test_unknown_header_invalidates_unchanged_macros_within_nested_branch(self):
+        items = (branch('if', 'preproc_if', 'FLAG', 1),
+                 event('missing', 'include', '<thirdparty_unknown.h>', 2))
+        result, _, session = self.run_session(items, {'X': MacroState(True, '1', 'original')})
+        self.assertIsNone(result['X'].defined)
+        self.assertEqual(('original',), result['X'].evidence_ids)
+        self.assertIn('macro-include-unresolved', session.reasons)
+
+    def test_invalidation_preserves_observed_origins_and_shares_only_anonymous_unknowns(self):
+        session = MacroSession((), {})
+        values = session.invalidate({'X': MacroState(False, None, ''),
+                                     'Y': MacroState(True, '1', ''),
+                                     'Z': MacroState(True, '1', 'z', ('origin',))}, 'gap')
+        self.assertIs(values['X'], values['Y'])
+        self.assertEqual(('origin', 'z'), values['Z'].evidence_ids)
+        self.assertIsNone(values['Z'].defined)
+        self.assertEqual({'gap'}, session.reasons)
+
     def run_session(self, items, env=None, **budgets):
         source = Entity(stable_id('cpp'), 'source_file', 'x.cpp')
         header = Entity(stable_id('header'), 'source_file', 'h.h')

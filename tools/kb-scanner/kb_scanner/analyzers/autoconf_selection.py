@@ -4,6 +4,7 @@
 # 在检测到 autoconf 方言事实时调用，产出实体/关系/证明路径快照。
 from __future__ import annotations
 
+from ..graph import catalog as graph_catalog
 from ..core import AnalysisSnapshot, CompletionStatus, Diagnostic, DiagnosticSeverity, Entity, ProofPath, Relation, StageResult, stable_id
 
 
@@ -17,10 +18,11 @@ def analyze_autoconf(context, facts, base, max_relations, max_paths):
       max_relations/max_paths: 本阶段可新增的关系数/证明路径数预算。
     返回 StageResult；预算耗尽等情形以 WARNING 诊断形式标注为 PARTIAL。
     """
-    selected = [fact for fact in facts.facts if "autoconf" in fact.metadata and not fact.metadata["autoconf"].get("raw")]
+    from ..spool import build_partition
+    selected = [fact for fact in build_partition(facts.facts) if "autoconf" in fact.metadata and not fact.metadata["autoconf"].get("raw")]
     by_key = {fact.metadata["autoconf"]["key"]: fact for fact in selected}
-    entities = {item.id: item for item in (*facts.entities, *base.entities)}
-    relations = {item.id: item for item in base.relations}
+    entities = graph_catalog.fork(base.entities, facts.entities)
+    relations = graph_catalog.fork(base.relations)
     proofs = {item.id: item for item in base.proof_paths}
     root = Entity(stable_id("build_entity", 1, "architecture_selector", context.target_arch),
                   "architecture_selector", context.target_arch)
@@ -96,7 +98,7 @@ def analyze_autoconf(context, facts, base, max_relations, max_paths):
     diagnostics = tuple(Diagnostic("build-selection.autoconf-partial", "analysis.build-selection",
                                    DiagnosticSeverity.WARNING, reason, producer="autoconf-selection",
                                    details={"reason": reason}) for reason in sorted(reasons))
-    return StageResult(AnalysisSnapshot(entities=tuple(sorted(entities.values(), key=lambda item: item.id)),
-                                       relations=tuple(sorted(relations.values(), key=lambda item: item.id)),
+    return StageResult(AnalysisSnapshot(entities=graph_catalog.freeze(entities),
+                                       relations=graph_catalog.freeze(relations),
                                        proof_paths=tuple(sorted(proofs.values(), key=lambda item: item.id))),
                        CompletionStatus.PARTIAL if diagnostics else CompletionStatus.COMPLETE, diagnostics)

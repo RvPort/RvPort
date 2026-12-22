@@ -1,5 +1,6 @@
 """用途审计的有界、自包含视图；不把抽象语义角色伪装为源码。"""
 from dataclasses import dataclass
+from ...graph import catalog as graph_catalog
 import html
 
 from ...analyzers.candidate_usage.analysis import CATALOG_KIND
@@ -32,7 +33,7 @@ class CandidateUsageProjection:
         self.index, self.context = index, context
         self._source_views, self._line_views = {}, {}
         self.budget = budget or ProjectionBudget()
-        catalogs = [entity for entity in index.entities.values() if entity.kind == CATALOG_KIND]
+        catalogs = list(graph_catalog.only(index.entities.values(), CATALOG_KIND))
         if len(catalogs) > 1:
             raise ValueError("multiple candidate usage catalogs")
         self.catalog = catalogs[0].properties if catalogs else None
@@ -45,9 +46,14 @@ class CandidateUsageProjection:
         self.decisions = {}
         self.gate, self.classified = None, set()
         if self.catalog is not None:
-            self.gate = SemanticAdmissionIndex(AnalysisSnapshot(tuple(index.relations.values()),
-                tuple(index.entities.values()), tuple(index.proofs.values())))
+            self.gate = SemanticAdmissionIndex(AnalysisSnapshot(index.relations.values(),
+                index.entities.values(), tuple(index.proofs.values())))
             self.classified = {oid for classification in index.classifications.values() for oid in classification.observation_ids}
+
+    def release_batch(self):
+        self._source_views.clear()
+        self._line_views.clear()
+        self.decisions.clear()
 
     def _decision(self, observation):
         if observation.id not in self.decisions:

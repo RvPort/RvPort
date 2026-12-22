@@ -7,6 +7,11 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+from collections import defaultdict
+from ..spool import Records, put
+from ..intermediate import CURRENT
+
 from ..analyzers import BuildSelectionAnalyzer, EvidenceGraphAnalyzer, TestAssetAnalyzer, TestSelectionAnalyzer
 from ..core import (
     AnalysisSnapshot,
@@ -75,6 +80,15 @@ class CompositeProjectFrontend:
             tuple(path for path in workspace.files
                   if set(language_candidates_for_path(path, context.languages)) & {"c", "cpp"}),
         )
+        store = CURRENT.get()
+        if store is not None and type(self._cpp) is CppFrontend:
+            with store.write() as gen:
+                cpp = self._cpp._collect(context, cpp_workspace, usage_selector, store, gen)
+                if cpp.value is None:
+                    return cpp
+                build = self._build.analyze(context, workspace)
+                other = self._other_languages(context, workspace, store, gen)
+            return annotate_inventory(_merge_frontend(cpp, build, other), workspace, context)
         cpp_result = self._cpp.analyze(context, cpp_workspace,
             **({"usage_selector": usage_selector} if usage_selector is not None else {}))
         build_result = self._build.analyze(context, workspace)
@@ -84,9 +98,34 @@ class CompositeProjectFrontend:
         java_result = self._java.analyze(context, workspace)
         python_result = self._python.analyze(context, workspace)
         return annotate_inventory(
-            _merge_frontend(_merge_frontend(_merge_frontend(_merge_frontend(_merge_frontend(
-                _merge_frontend(cpp_result, build_result), asm_result), rust_result), go_result), java_result), python_result),
+            _merge_frontend(cpp_result, build_result, asm_result, rust_result, go_result, java_result, python_result),
             workspace, context)
+
+    def _other_languages(self, context, workspace, store, gen):
+        entities = {}
+        status = CompletionStatus.COMPLETE
+        diagnostics = ()
+        for lang, adapter in (("asm", self._asm), ("rust", self._rust), ("go", self._go),
+                              ("java", self._java), ("python", self._python)):
+            if lang not in context.languages:
+                continue
+            for path in sorted(workspace.files):
+                if lang not in language_candidates_for_path(path, (lang,)):
+                    continue
+                store.budget.admit()
+                result = adapter.analyze(context, WorkspaceSnapshot(workspace.root, (path,)))
+                diagnostics = merge_diagnostics(diagnostics, result.diagnostics)
+                if result.value is None:
+                    return StageResult(None, result.status, diagnostics)
+                if result.status is not CompletionStatus.COMPLETE:
+                    status = CompletionStatus.PARTIAL
+                entities.update((e.id, e) for e in result.value.entities)
+                for item in result.value.evidence:
+                    if item.subject_id not in entities:
+                        return StageResult(None, CompletionStatus.FAILED, diagnostics)
+                    put(store, gen, item)
+                del result
+        return StageResult(FrontendSnapshot(tuple(entities.values())), status, diagnostics)
 
 
 class CompositeNormalizer:
@@ -104,12 +143,64 @@ class CompositeNormalizer:
         kind 以 "build_" 开头的证据走构建归一化器，其余走 C/C++ 归一化器；
         实体随之分流（source_file 实体两边都保留）。
         """
+        if isinstance(frontend.evidence, Records):
+            return self._by_subject(context, frontend)
         cpp_evidence = tuple(item for item in frontend.evidence if not item.kind.startswith("build_"))
         cpp_subjects = {item.subject_id for item in cpp_evidence}
         cpp_entities = tuple(item for item in frontend.entities if item.id in cpp_subjects or item.kind == "source_file")
         cpp_result = self._cpp.normalize(context, FrontendSnapshot(cpp_entities, cpp_evidence))
         build_result = self._build.normalize(context, frontend)
         return _merge_normalized(cpp_result, build_result)
+
+    def _by_subject(self, context, frontend):
+        # 归一化键含 subject_id。一个主体的全部 producer 和编译上下文在同一批。
+        records = frontend.evidence
+        entities = {e.id: e for e in frontend.entities}
+        arguments, diagnostics = self._cpp._compiler_argument_evidence(context, frontend)
+        local = replace(context, compile_contexts=())
+        extras = defaultdict(list)
+        build = []
+        for item in (*records.extra, *arguments):
+            if item.kind.startswith("build_"):
+                build.append(item)
+            else:
+                extras[item.subject_id].append(item)
+
+        def batches():
+            for subject, stream in records.groups():
+                yield subject, stream, extras.pop(subject, ())
+            for subject, additional in extras.items():
+                yield subject, (), additional
+
+        status = CompletionStatus.PARTIAL if diagnostics else CompletionStatus.COMPLETE
+        with records.store.write() as gen:
+            for subject, stream, additional in batches():
+                records.store.budget.admit()
+                items = {x.id: x for x in stream}
+                items.update((x.id, x) for x in additional)
+                batch = FrontendSnapshot((entities[subject],) if subject in entities else (), tuple(items.values()))
+                result = self._cpp.normalize(local, batch, registry=records)
+                diagnostics = merge_diagnostics(diagnostics, result.diagnostics)
+                if result.value is None:
+                    return StageResult(None, result.status, diagnostics)
+                if result.status is CompletionStatus.PARTIAL:
+                    status = CompletionStatus.PARTIAL
+                for fact in result.value.facts:
+                    put(records.store, gen, fact)
+                del items, batch, result
+
+        built = self._build.normalize(context, FrontendSnapshot(frontend.entities, tuple(build)))
+        diagnostics = merge_diagnostics(diagnostics, built.diagnostics)
+        if built.value is None:
+            return StageResult(None, built.status, diagnostics)
+        if built.status is CompletionStatus.PARTIAL:
+            status = CompletionStatus.PARTIAL
+        entities.update((x.id, x) for x in built.value.entities)
+        snapshot = NormalizedSnapshot(
+            tuple(sorted(entities.values(), key=lambda x: (x.kind, x.name, x.id))),
+            records.extend(arguments).extend(built.value.evidence),
+            Records(records.store, gen, True).extend(built.value.facts))
+        return StageResult(snapshot, status, diagnostics)
 
 
 class CompositeAnalyzer:
@@ -143,15 +234,27 @@ class CompositeAnalyzer:
         self._test_content = test_content or TestContentAnalyzer()
 
     def analyze(self, context: ScanContext, facts: NormalizedSnapshot, knowledge: KnowledgeSnapshot) -> StageResult[AnalysisSnapshot]:
+        store = CURRENT.get()
+        if store is not None:
+            with store.budget.analyzer_window():
+                return self._analyze(context, facts, knowledge)
+        return self._analyze(context, facts, knowledge)
+
+    def _analyze(self, context, facts, knowledge):
         """执行 analyzer 阶段：先分流源码侧事实，再沿八环依赖链推进。
 
         源码侧子分析器只接收非 build_ 前缀的证据/事实（构建事实由
         构建分析器单独消费）。最终状态：任一环 partial 则整体 partial。
         """
-        source_evidence = tuple(item for item in facts.evidence if not item.kind.startswith("build_"))
-        source_ids = {item.subject_id for item in source_evidence}
+        if isinstance(facts.evidence, Records):
+            source_evidence = facts.evidence.plain().extend(x for x in facts.evidence.extra if not x.kind.startswith("build_"))
+            source_facts = facts.facts.plain().extend(x for x in facts.facts.extra if not x.kind.startswith("build_"))
+            source_ids = {item.subject_id for item in source_evidence.extra}
+        else:
+            source_evidence = tuple(item for item in facts.evidence if not item.kind.startswith("build_"))
+            source_ids = {item.subject_id for item in source_evidence}
+            source_facts = tuple(item for item in facts.facts if not item.kind.startswith("build_"))
         source_entities = tuple(item for item in facts.entities if item.id in source_ids or item.kind == "source_file")
-        source_facts = tuple(item for item in facts.facts if not item.kind.startswith("build_"))
         source_result = self._source.analyze(context, NormalizedSnapshot(source_entities, source_evidence, source_facts), knowledge)
         if source_result.status in {CompletionStatus.FAILED, CompletionStatus.UNAVAILABLE} or source_result.value is None:
             return source_result
@@ -254,11 +357,15 @@ def _merge_frontend(*results: StageResult[FrontendSnapshot]) -> StageResult[Fron
     if any(item.status is CompletionStatus.FAILED or item.value is None for item in results):
         return StageResult(None, CompletionStatus.FAILED, diagnostics)
     entities = {value.id: value for item in results for value in item.value.entities}
-    evidence = {value.id: value for item in results for value in item.value.evidence}
+    first = results[0].value.evidence
+    inputs = results[1:] if isinstance(first, Records) else results
+    evidence = {value.id: value for item in inputs for value in item.value.evidence}
     if any(value.subject_id not in entities for value in evidence.values()):
         return StageResult(None, CompletionStatus.FAILED, diagnostics)
     status = CompletionStatus.PARTIAL if any(item.status is not CompletionStatus.COMPLETE for item in results) else CompletionStatus.COMPLETE
-    return StageResult(FrontendSnapshot(tuple(sorted(entities.values(), key=lambda item: (item.kind, item.name, item.id))), tuple(sorted(evidence.values(), key=lambda item: item.id))), status, diagnostics)
+    records = (Records(first.store, first.generation, extra=tuple(evidence.values()))
+               if isinstance(first, Records) else tuple(sorted(evidence.values(), key=lambda item: item.id)))
+    return StageResult(FrontendSnapshot(tuple(sorted(entities.values(), key=lambda item: (item.kind, item.name, item.id))), records), status, diagnostics)
 
 
 def _merge_normalized(*results: StageResult[NormalizedSnapshot]) -> StageResult[NormalizedSnapshot]:

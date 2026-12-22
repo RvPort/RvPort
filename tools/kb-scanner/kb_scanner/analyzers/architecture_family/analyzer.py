@@ -7,6 +7,7 @@
    证明下的 family_gap 升格实体/关系/proof）。
 全过程只新增候选关系，不删除或改写任何原始事实与结论。
 """
+from ...graph import catalog as graph_catalog
 from ...core import AnalysisSnapshot, CompletionStatus, Diagnostic, DiagnosticSeverity, Entity, Relation, StageResult, stable_id
 from .grouping import FamilyBudget, discover
 from .bindings import bind
@@ -49,8 +50,8 @@ class ArchitectureFamilyAnalyzer:
         if not catalog["families"] and not issues:
             # 无家族无问题：零新增，直接透传上一阶段快照。
             return StageResult(base)
-        entities = {e.id: e for e in base.entities}
-        relations = list(base.relations)
+        entities = graph_catalog.fork(base.entities)
+        relations = graph_catalog.fork(base.relations)
         added = 0
         for family in catalog["families"]:
             # 每个家族一个 architecture_family 实体，模板 key 即其名称。
@@ -65,14 +66,15 @@ class ArchitectureFamilyAnalyzer:
                     issues.add("family-relation-budget")
                     continue
                 # 成员边稳定ID = stable_id("candidate-member", 成员文件ID, 家族实体ID)。
-                relations.append(Relation(stable_id("candidate-member", member["fileId"], entity.id),
+                relation = Relation(stable_id("candidate-member", member["fileId"], entity.id),
                     "candidate_member_of", member["fileId"], entity.id,
-                    metadata={"semanticRole": "candidate", "path": member["path"], "rule": member["rule"]}))
+                    metadata={"semanticRole": "candidate", "path": member["path"], "rule": member["rule"]})
+                relations[relation.id] = relation
                 added += 1
         # 升格条目并入图谱：family_gap 实体 + selects 关系（BUILD.SELECTION 检测器
         # 按关系 metadata.issue 消费为 missing_riscv_family_member 观察）。
         entities.update(gap_entities)
-        relations.extend(gap_relations)
+        relations.update((r.id, r) for r in gap_relations)
         catalog["reasonCodes"] = sorted(issues)
         catalog["discoveryStatus"] = "partial" if issues else "complete"
         # 目录根实体固定为 stable_id(CATALOG_KIND, 1)，整份目录作为其 properties。
@@ -83,6 +85,6 @@ class ArchitectureFamilyAnalyzer:
             "架构家族分析不完整；保留原有事实与结论。", producer="architecture-family",
             details={"reason": reason, "message_en": "Architecture family analysis is incomplete; existing facts and conclusions are preserved."}) for reason in sorted(issues))
         # 关系与实体按 ID 排序保证输出确定性；升格 proof 并入快照。
-        return StageResult(AnalysisSnapshot(tuple(sorted(relations, key=lambda r: r.id)),
-            tuple(sorted(entities.values(), key=lambda e: e.id)), tuple(sorted((*base.proof_paths, *gap_proofs), key=lambda p: p.id))),
+        return StageResult(AnalysisSnapshot(graph_catalog.freeze(relations),
+            graph_catalog.freeze(entities), tuple(sorted((*base.proof_paths, *gap_proofs), key=lambda p: p.id))),
             CompletionStatus.PARTIAL if issues else CompletionStatus.COMPLETE, diagnostics)

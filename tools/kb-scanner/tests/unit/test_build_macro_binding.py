@@ -24,6 +24,95 @@ def facts(extra=(), flags="-DX=1", source="x.cpp", recipe=None):
 
 
 class BuildMacroBindingTests(unittest.TestCase):
+    def test_full_binding_budget_stops_only_between_independent_sources(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from kb_scanner.analyzers.macro_session import MacroSession
+        from kb_scanner.graph.catalog import Edges, Layer
+        from kb_scanner.intermediate import IntermediateStore
+        from tests.unit.test_memory_bounded import budget
+
+        sources = sorted(facts(()).entities[:2], key=lambda item: item.id)
+        records = []
+        for suffix, source in zip(('a', 'b'), sources):
+            subject = 'cpp' if source.name == 'x.cpp' else 'header'
+            records.extend((
+                ev('def'+suffix, 'macro_definition', 'CHECK', 1, subject=subject),
+                ev('cond'+suffix, 'preprocessor_condition', 'CHECK', 2, 3,
+                   subject=subject, nodeType='preproc_ifdef'),
+                ev('cond2'+suffix, 'preprocessor_condition', 'CHECK', 5, 6,
+                   subject=subject, nodeType='preproc_ifdef'),
+                ev('call'+suffix, 'call_expression', 'CHECK', 8, subject=subject),
+            ))
+        snapshot = NormalizedSnapshot(tuple(sources), tuple(records))
+        visited = []
+
+        class Traced(MacroSession):
+            def run(self, source, *args, **kwargs):
+                visited.append(source.name)
+                return super().run(source, *args, **kwargs)
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        store = self.enterContext(IntermediateStore(root, budget(), batch_rows=19))
+        with patch('kb_scanner.analyzers.build_macro_binding.MacroSession', Traced):
+            nodes, edges, limited = self.resolve(snapshot, limit=1)
+            self.assertTrue(limited)
+            self.assertEqual(1, len(edges))
+            self.assertEqual([sources[0].name], visited)
+            edge = next(iter(edges.values()))
+            self.assertEqual('source:' + sources[0].name, edge.metadata['configuration'])
+            # 父代已有宏效果时保留逐次覆盖顺序。无宏效果时即使已有其他关系也可停止。
+            for inherited in (False, True):
+                parent = Edges(store)
+                existing = replace(edge, id=stable_id('parent', inherited),
+                                   metadata={'macroEffect': {}} if inherited else {})
+                parent[existing.id] = existing
+                parent.seal()
+                output = Layer(parent)
+                visited.clear()
+                actual = {}
+                self.assertTrue(bind_build_macros(snapshot, actual, output, max_relations=1))
+                self.assertEqual(nodes, actual)
+                self.assertEqual({existing.id: existing, **edges}, dict(output))
+                self.assertEqual([s.name for s in sources[:2 if inherited else 1]], visited)
+            # 恰好写满不代表已丢弃关系，需要处理下一个文件才能确认。
+            visited.clear()
+            self.assertTrue(self.resolve(snapshot, limit=2)[2])
+            self.assertEqual([s.name for s in sources], visited)
+            self.assertFalse(self.resolve(snapshot, limit=4)[2])
+            # 自定义配方可能与后面的无配方文件共享配置名。
+            mixed = facts(records)
+            rewritten = []
+            for item in mixed.evidence:
+                chain = item.metadata.get('sourceChain', {})
+                if chain.get('role') == 'recipe':
+                    item = replace(item, metadata={**item.metadata, 'configuration': 'source:h.h'})
+                rewritten.append(item)
+            visited.clear()
+            self.assertTrue(self.resolve(replace(mixed, evidence=tuple(rewritten)), limit=1)[2])
+            self.assertEqual(['x.cpp', 'h.h'], visited)
+
+    def test_identical_include_does_not_rewrite_condition_edges(self):
+        class Once(dict):
+            def __setitem__(self, key, value):
+                if key in self:
+                    raise AssertionError('duplicate write')
+                super().__setitem__(key, value)
+
+        condition = ev('cond', 'preprocessor_condition', 'defined(X)', 1, 2,
+                       subject='header', nodeType='preproc_if')
+        inputs = (condition, ev('first', 'include', 'h.h', 1))
+        expected_nodes, expected_edges, _ = self.resolve(facts(inputs))
+        self.assertTrue(any(edge.target_id in expected_nodes and
+                            expected_nodes[edge.target_id].properties['sourceEvidenceId'] == condition.id
+                            for edge in expected_edges.values()))
+        entities, edges = Once(), Once()
+        self.assertFalse(bind_build_macros(facts((*inputs, ev('again', 'include', 'h.h', 2))),
+                                           entities, edges, max_relations=len(expected_edges)))
+        self.assertEqual(expected_nodes, entities)
+        self.assertEqual(expected_edges, edges)
+
     def test_condition_values_definedness_and_unknown_are_distinct(self):
         for text, kind, macros, expected in (
             ("X", "preproc_ifdef", {"X": MacroState(True, "0", "x")}, True),

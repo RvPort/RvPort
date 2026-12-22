@@ -17,6 +17,21 @@ class SearchOnly:
 
 
 class ProofQueryTests(unittest.TestCase):
+    def test_batch_hook_belongs_to_active_plan_only(self):
+        from kb_scanner.core import PathSearchResult
+        source, sink = stable_id("source"), stable_id("sink")
+        plan = Mock()
+        plan.sources.return_value = [source]
+        plan.get.return_value = [sink]
+        plan.search_many.return_value = [(sink, PathSearchResult())]
+        store = Mock()
+        store.plan_queries.return_value = plan
+        budgets = ProofBudgets(3, 7, 2)
+        self.assertEqual(ProofPathResolver(store, budgets).resolve((source,), (sink,), ()), ())
+        plan.search_many.assert_called_once_with(source, [sink], max_depth=3, max_visited=7, max_paths=2)
+        store.search_paths.assert_not_called()
+        store.search_many.assert_not_called()
+
     def test_planner_keeps_mid_path_evidence_depth_and_parallel_edges(self):
         nodes = [entity(str(i)) for i in range(4)]
         requested = stable_id("requested")

@@ -53,17 +53,21 @@ class CandidateUsageDemand:
         """
         index, entries = prepared if prepared is not None else self.prepare(knowledge)
         # 已被引用的枚举成员证据：这些 occurrence 有更精确的引用身份，跳过。
-        referenced = {eid for fact in facts.facts if fact.kind == "enum_reference"
+        from ...spool import of_kind
+        from ...detectors.demand import matching_facts
+        referenced = {eid for fact in of_kind(facts.facts, "enum_reference")
             for eid in fact.metadata.get("enumMemberDeclarationEvidenceIds", ())
             if isinstance(eid, str)}
         roots = set()
         matched_values = {}
-        for fact in facts.facts:
+        for fact in matching_facts(facts.facts, self.by_kind, index):
             if fact.kind not in self.kinds or fact.kind == "enum_member" and referenced.intersection(fact.evidence_ids):
                 continue
             # match_fact 仅依赖 kind/canonical_value 和本次知识索引；身份仍逐 fact 构造。
             value_key = fact.kind, fact.canonical_value
             if value_key not in matched_values:
+                if len(matched_values) >= 2048:
+                    matched_values.clear()
                 matched_values[value_key] = [(definition, match_fact(definition, fact, index))
                     for definition in self.by_kind[fact.kind]]
             matches = matched_values[value_key]

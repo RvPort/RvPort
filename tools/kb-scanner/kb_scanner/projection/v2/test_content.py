@@ -3,6 +3,7 @@ from collections import defaultdict
 from html import escape
 
 from ...core.metadata import to_json_compatible
+from ...graph import catalog as graph_catalog
 
 
 NAMESPACE = "org.rvport.kb-scanner.test-content"
@@ -14,11 +15,10 @@ class TestContentProjection:
         self.context = source_context
         self.entries = defaultdict(list)
         self.truncated = False
-        for entity in index.entities.values():
-            if entity.kind == "test_content_catalog":
-                self.truncated |= bool(entity.properties["truncated"])
-                for entry in entity.properties["entries"]:
-                    self.entries[entry["evidenceId"]].append(entry)
+        for entity in graph_catalog.only(index.entities.values(), "test_content_catalog"):
+            self.truncated |= bool(entity.properties["truncated"])
+            for entry in entity.properties["entries"]:
+                self.entries[entry["evidenceId"]].append(entry)
 
     def finding(self, evidence_ids, *, limit=16, source_limit=64):
         if min(limit, source_limit) < 1:

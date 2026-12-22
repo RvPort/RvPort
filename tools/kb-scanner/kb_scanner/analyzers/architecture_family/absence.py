@@ -16,6 +16,7 @@
 3. 对称性：角色判定全部经 paths._tables(source_architecture) 折叠，x86 源与
    arm64 源自动对称；推导目标恒为 riscv64（目标架构词，与源无关）。
 """
+from ...graph import catalog as graph_catalog
 from ...core import Entity, ProofPath, Relation, stable_id
 from .paths import VERSION
 
@@ -117,9 +118,10 @@ def _emit_gap(family, member, binding, derived, facts, base, target_arch):
     绑定 proof 链上全部实存证据 ID。任何引用无法在 facts/base 中落实即返回
     (None, None, None)——绝不发悬空引用（检测器校验会整段 FAILED）。
     """
-    relations = {r.id: r for r in base.relations}
-    entities = {e.id: e for e in base.entities}
-    evidence_ids = {e.id for e in facts.evidence}
+    relations = graph_catalog.lookup(base.relations)
+    entities = graph_catalog.lookup(base.entities)
+    from ...spool import record_index
+    evidence_ids = record_index(facts.evidence).keys()
     chain = [relations.get(rid) for rid in binding["relationIds"]]
     if binding["proofId"] not in {p.id for p in base.proof_paths} or any(r is None for r in chain):
         return None, None, None

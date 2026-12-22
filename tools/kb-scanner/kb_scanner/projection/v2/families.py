@@ -1,6 +1,7 @@
 """Bounded, self-contained path descriptions without fake code locations."""
 from collections import defaultdict
 from dataclasses import dataclass
+from ...graph import catalog as graph_catalog
 import html
 
 from ...core.metadata import to_json_compatible
@@ -26,7 +27,7 @@ class ProjectionBudget:
 class FamilyProjection:
     def __init__(self, entities, budget=None):
         self.budget = budget or ProjectionBudget()
-        catalogs = [e for e in entities if e.kind == CATALOG_KIND]
+        catalogs = list(graph_catalog.only(entities, CATALOG_KIND))
         if len(catalogs) > 1:
             raise ValueError("multiple architecture family catalogs")
         self.catalog = to_json_compatible(catalogs[0].properties) if catalogs else None

@@ -1,14 +1,19 @@
 """消费端复核用途闭包引用和计数，不凭 scopeComplete 布尔值排除候选。"""
 from collections.abc import Mapping
 from types import MappingProxyType
+from ..graph.catalog import GraphTable
 
 
 class UsageProofValidator:
     """在不可变分析快照内复用支持图校验；每根身份与来源仍独立复核。"""
 
     def __init__(self, entities, relations):
-        self.entities = MappingProxyType(dict(entities))
-        self.relations = MappingProxyType(dict(relations))
+        def immutable(values):
+            if isinstance(values, GraphTable) and values.sealed:
+                return MappingProxyType(values)
+            return MappingProxyType(dict(values))
+        self.entities = immutable(entities)
+        self.relations = immutable(relations)
         self.graphs = {}
 
     def valid(self, role, roots, configuration):

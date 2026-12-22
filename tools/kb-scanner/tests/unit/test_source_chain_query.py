@@ -19,6 +19,64 @@ def snapshot(eids, edges, *, kinds=None, configs=None, structural=()):
 
 
 class SourceChainQueryTests(unittest.TestCase):
+    def test_streaming_endpoint_caches_only_repeated_nodes_and_keeps_missing_identity(self):
+        from dataclasses import replace
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from kb_scanner.graph.catalog import Nodes
+        from kb_scanner.intermediate import IntermediateStore
+        from kb_scanner.projection.v2.source_chain import _endpoint
+        from tests.unit.evidence_graph.support import file
+        from tests.unit.test_memory_bounded import budget
+
+        graph = snapshot("a", [])
+        with TemporaryDirectory() as root, IntermediateStore(Path(root), budget()) as store:
+            graph.entities = Nodes(store)
+            node = replace(file("source.c"), properties={"sourceEvidenceId": "a"})
+            graph.entities[node.id] = node
+            graph.entities.seal()
+            self.assertEqual(_endpoint(graph, "missing"), "n:missing")
+            self.assertEqual(_endpoint(graph, node.id), "e:a")
+            self.assertEqual(store.budget.cache.used, 0)
+            self.assertEqual(_endpoint(graph, node.id), "e:a")
+            self.assertGreater(store.budget.cache.used, 0)
+            self.assertEqual(graph.entities[node.id], node)
+            self.assertEqual(store.budget.cache.hits, 1)
+
+    def test_disk_arcs_match_memory_without_enumerating_evidence(self):
+        import sqlite3
+        from unittest.mock import Mock
+        from kb_scanner.intermediate import CURRENT
+
+        class Lazy(dict):
+            def items(self):
+                raise AssertionError("不能遍历全部证据")
+
+        graph = snapshot("abcdef", [("a","b","selects",()), ("b","c","expands_to",()),
+                                   ("d","c","expands_to",()), ("f","b","includes",())])
+        graph.entities["a"].properties = {"factId":"fact"}
+        graph.facts["fact"] = NS(evidence_ids=("a",))
+        graph.evidence = Lazy(graph.evidence)
+        graph.evidence["c"].metadata["callEvidenceId"] = "b"
+        graph.relations["0"].metadata["branchSelection"] = {"evidenceId":"b"}
+        for key, invocation in (("1","b"),("2","d")):
+            graph.relations[key].metadata["macroEffect"] = {"invocationId":invocation}
+        expected = SourceChainIndex(graph)
+        store = Mock(db=sqlite3.connect(":memory:"), budget=NS(batch=512*1024))
+        self.addCleanup(store.db.close)
+        token = CURRENT.set(store)
+        try:
+            disk = SourceChainIndex(graph)
+            self.assertFalse(disk.incoming or disk.outgoing)
+            for eid in graph.evidence:
+                self.assertEqual(expected.query(eid), disk.query(eid))
+            store._account.assert_called_once()
+            self.assertGreaterEqual(store._account.call_args.args[0], 4*256)
+            self.assertEqual(4, store.db.execute(f"SELECT COUNT(*) FROM {disk.stored.table}").fetchone()[0])
+            store.flush.assert_called_once()
+        finally:
+            CURRENT.reset(token)
+
     def test_shared_guards_do_not_consume_budget_with_sibling_reference_proofs(self):
         uses=tuple('use'+str(i) for i in range(800))
         edges=[]

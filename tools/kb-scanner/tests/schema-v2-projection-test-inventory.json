@@ -22,17 +22,24 @@
       "unit": "tests/unit/schema_v2_projection/test_version_selector.py"
     },
     "projection/publisher.py": {
+      "supportingUnits": ["tests/unit/test_memory_bounded.py"],
       "unit": "tests/unit/schema_v2_projection/test_projector.py"
     },
     "projection/v2/models.py": {
       "unit": "tests/unit/schema_v2_projection/test_models.py"
     },
+    "projection/v2/memo.py": {"unit": "tests/unit/schema_v2_projection/test_projection_cache.py"},
+    "projection/v2/bindings.py": {"unit": "tests/unit/schema_v2_projection/test_projection_paths.py"},
+    "projection/v2/demand.py": {"unit": "tests/unit/schema_v2_projection/test_projection_paths.py"},
+    "projection/v2/endpoints.py": {"unit": "tests/unit/schema_v2_projection/test_projection_cache.py"},
+    "projection/v2/pages.py": {"unit": "tests/unit/schema_v2_projection/test_projection_cache.py", "supportingUnits": ["tests/unit/test_memory_bounded.py"]},
     "projection/v2/context.py": {
       "unit": "tests/unit/schema_v2_projection/test_source_context.py"
     },
     "projection/v2/index.py": {
       "unit": "tests/unit/schema_v2_projection/test_evidence_chain_builder.py",
       "supportingUnits": [
+        "tests/unit/test_graph_catalog.py",
         "tests/unit/candidate_semantics/test_projection.py"
       ]
     },
@@ -84,6 +91,7 @@
     },
     "projection/v2/projector.py": {
       "supportingUnits": [
+        "tests/unit/test_memory_bounded.py",
         "tests/unit/test_failure_diagnostics.py"
       ],
       "unit": "tests/unit/schema_v2_projection/test_projector.py"

@@ -34,6 +34,31 @@ def selected_fixture(paths, selected_path):
 
 
 class AbsenceDerivationTests(unittest.TestCase):
+    def test_unresolved_slots_and_root_architecture_do_not_create_parent_gaps(self):
+        member = {"rule":"directory-slot-v1","candidateStatus":"candidate","path":"x86/a.c",
+                  "roleHint":"x86","token":"x86","bindings":[]}
+        root = {"template":"directory:{architecture}/a.c","members":[member]}
+        invalid = {"template":"directory:src/foo.c","members":[member]}
+        self.assertEqual(derive_target_path(root,member),"riscv64")
+        self.assertIsNone(derive_target_path(invalid,member))
+        alternative = dict(root,members=[dict(member,roleHint="arm")])
+        other = dict(root,members=[dict(member,rule="unrecognized")])
+        data = {"families":[root,invalid,alternative,other]}
+        self.assertEqual(analyse(data,NormalizedSnapshot(),AnalysisSnapshot(),"x86","riscv64",FamilyBudget()),
+                         ({},[],[],()))
+        self.assertEqual([],data["directoryAbsence"])
+        for family in (invalid,alternative,other):
+            self.assertNotIn("candidateMissingMember",family)
+
+    def test_reject_unresolvable_selector_and_evidence(self):
+        files, facts, base = selected_fixture(("src/foo_x86.c",),"src/foo_x86.c")
+        for snapshot,graph in ((replace(facts,evidence=()),base),(facts,replace(base,entities=files))):
+            catalog = discover(files,FamilyBudget())
+            bind(catalog,facts,base,FamilyBudget())
+            entities,relations,proofs,issues = analyse(catalog,snapshot,graph,"x86","riscv64",FamilyBudget())
+            self.assertEqual((entities,relations,proofs),({},[],[]))
+            self.assertTrue(issues)
+
     def test_false_positive_regressions_never_fire(self):
         """误报四件套：alarm/harmony 不产候选；无词边界中缀永不命中。"""
         catalog = discover(sources("alarm.c", "harmony.c", "plain.cpp"), FamilyBudget())
