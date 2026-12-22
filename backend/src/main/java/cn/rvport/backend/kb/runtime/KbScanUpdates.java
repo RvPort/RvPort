@@ -1,5 +1,6 @@
 package cn.rvport.backend.kb.runtime;
 
+import cn.rvport.backend.config.RvPortProperties;
 import cn.rvport.backend.task.TaskLogType;
 import cn.rvport.backend.worker.*;
 import java.util.concurrent.TimeUnit;
@@ -22,7 +23,7 @@ final class KbScanUpdates {
 
     static int seconds(Integer stored, Integer configured) {
         if (stored != null && stored > 0) return stored;
-        return configured != null && configured > 0 ? configured : 1800;
+        return RvPortProperties.KbScan.timeoutOrDefault(configured);
     }
 
     void update(KbProgress.Event value, long elapsedMs, boolean running) {

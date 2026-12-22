@@ -172,6 +172,25 @@ class AiMigrationDiffTests {
         assertThat(logged).contains("error line 0 some padding text");
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"4096,4096", "4096,4097", "4095,4097"})
+    void truncatesOnlyWhenStderrExceedsLimitAcrossChunks(int firstChunk, int length) throws Exception {
+        prepareSource();
+        String text = "x".repeat(4095) + "界" + (length > 4096 ? "尾" : "");
+        var stderr = new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)) {
+            @Override public int read(byte[] bytes, int offset, int size) {
+                return super.read(bytes, offset, pos == 0 && firstChunk < 4096 ? Math.min(size, firstChunk) : size);
+            }
+            // 让解码器返回当前分块，避免依赖操作系统的管道调度。
+            @Override public int available() { return 0; }
+        };
+        var service = runtime(ws -> new StubProcess(new ByteArrayInputStream(new byte[0]), stderr),
+                Duration.ofSeconds(5));
+        service.run(projection(), sourceRoot, selection, context);
+        String suffix = length > 4096 ? "...（错误输出过长，已截断）" : "";
+        verify(context).log(TaskLogType.STDERR, "DIFF_STDERR " + "x".repeat(4095) + "界" + suffix);
+    }
+
     @Test
     void logsFullErrorOutputWithoutTruncationMarkWhenWithinLimit() throws Exception {
         prepareSource();

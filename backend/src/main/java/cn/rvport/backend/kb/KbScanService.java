@@ -483,7 +483,7 @@ public class KbScanService {
 
     private int timeoutSeconds() {
         Integer configured = properties.kbScan() == null ? null : properties.kbScan().timeoutSeconds();
-        return configured == null || configured <= 0 ? 1800 : configured;
+        return RvPortProperties.KbScan.timeoutOrDefault(configured);
     }
 
     private int contextLines() {

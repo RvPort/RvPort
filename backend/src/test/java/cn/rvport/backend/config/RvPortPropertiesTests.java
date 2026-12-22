@@ -33,6 +33,18 @@ class RvPortPropertiesTests {
     }
 
     @Test
+    void kbScanTimeoutDefaultsToThreeHoursAndAcceptsDeploymentOverride() {
+        var defaults = ApplicationYamlTestSupport.environment();
+        defaults.getPropertySources().remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
+        defaults.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
+        assertThat(ApplicationYamlTestSupport.bind(defaults, "rvport", RvPortProperties.class)
+                .kbScan().timeoutSeconds()).isEqualTo(10_800);
+        var custom = ApplicationYamlTestSupport.environment(java.util.Map.of("RVPORT_KB_SCAN_TIMEOUT_SECONDS", "7200"));
+        assertThat(ApplicationYamlTestSupport.bind(custom, "rvport", RvPortProperties.class)
+                .kbScan().timeoutSeconds()).isEqualTo(7200);
+    }
+
+    @Test
     void bindsDefaultMultipartUploadLimitsToTenGb() {
         StandardEnvironment environment = ApplicationYamlTestSupport.environment();
 

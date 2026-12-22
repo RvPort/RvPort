@@ -588,6 +588,13 @@ public class MigrationRepoService {
 
     /** 生产实现：进程直调 git CLI。 */
     static final class ProcessGitCli implements GitCli {
+        static void configureEnvironment(Map<String, String> environment) {
+            environment.keySet().removeIf(key -> key.startsWith("GIT_") || key.equals("SSH_ASKPASS"));
+            environment.put("GIT_CONFIG_NOSYSTEM", "1");
+            environment.put("GIT_CONFIG_GLOBAL", "/dev/null");
+            environment.put("GIT_TERMINAL_PROMPT", "0");
+        }
+
         @Override
         public void run(Path workingDir, Duration timeout, String... args) throws IOException, InterruptedException {
             execute(workingDir, timeout, args);
@@ -617,10 +624,7 @@ public class MigrationRepoService {
             }
             command.addAll(List.of(args));
             ProcessBuilder builder = new ProcessBuilder(command);
-            builder.environment().keySet().removeIf(key->key.startsWith("GIT_") || key.equals("SSH_ASKPASS"));
-            builder.environment().put("GIT_CONFIG_NOSYSTEM","1");
-            builder.environment().put("GIT_CONFIG_GLOBAL","/dev/null");
-            builder.environment().put("GIT_TERMINAL_PROMPT","0");
+            configureEnvironment(builder.environment());
             builder.directory(workingDir.toFile());
             builder.redirectErrorStream(true);
             Process process = builder.start();

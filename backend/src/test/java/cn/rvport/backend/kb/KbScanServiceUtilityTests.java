@@ -35,7 +35,7 @@ class KbScanServiceUtilityTests {
                 .containsExactly(".git", "build");
         assertThat(this.<List<String>>invoke(defaults, "excludePaths", java.util.Arrays.asList(" src ", null, " ")))
                 .containsExactly("src");
-        assertThat((int) invoke(defaults, "timeoutSeconds")).isEqualTo(1800);
+        assertThat((int) invoke(defaults, "timeoutSeconds")).isEqualTo(10_800);
         assertThat((int) invoke(defaults, "contextLines")).isEqualTo(20);
         assertThat((String) invoke(defaults, "defaultLanguage")).isEqualTo("c,cpp");
 

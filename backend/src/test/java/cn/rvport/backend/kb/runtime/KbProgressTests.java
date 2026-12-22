@@ -103,8 +103,10 @@ class KbProgressTests {
     @Test void deadlineAndFallback() {
         assertThat(KbScanUpdates.seconds(10800,60)).isEqualTo(10800);
         assertThat(KbScanUpdates.seconds(0,60)).isEqualTo(60);
-        assertThat(KbScanUpdates.seconds(null,0)).isEqualTo(1800);
-        assertThat(KbScanUpdates.seconds(null,null)).isEqualTo(1800);
+        assertThat(KbScanUpdates.seconds(1800,10_800)).isEqualTo(1800);
+        assertThat(KbScanUpdates.seconds(null,0)).isEqualTo(10_800);
+        assertThat(KbScanUpdates.seconds(-1,-1)).isEqualTo(10_800);
+        assertThat(KbScanUpdates.seconds(null,null)).isEqualTo(10_800);
         var ctx=mock(TaskExecutionContext.class);
         TaskView task=new TaskView(ID,ID,"KB_SCAN",TaskStatus.RUNNING,null,null,null,null,null,null,null,null,null,null,0);
         when(ctx.task()).thenReturn(task,cn.rvport.backend.testfixture.TestDataFixtures.task());

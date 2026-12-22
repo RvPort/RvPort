@@ -230,6 +230,7 @@ class KbScanServiceTests {
         ArgumentCaptor<TaskCreateCommand> commandCaptor = ArgumentCaptor.forClass(TaskCreateCommand.class);
         verify(taskService).create(commandCaptor.capture());
         assertThat(commandCaptor.getValue().type()).isEqualTo(RvPortTaskTypes.KB_SCAN);
+        assertThat(commandCaptor.getValue().timeoutSeconds()).isEqualTo(1800);
         assertThat(commandCaptor.getValue().inputSnapshot().get("sourceRevisionId")).isEqualTo(sourceRevisionId);
         assertThat(((KbExecutionContext) commandCaptor.getValue().inputSnapshot().get("executionContext")).sourceOnly()).isTrue();
         assertThat(commandCaptor.getValue().inputSnapshot().toString()).doesNotContain(source.toString());
@@ -252,6 +253,9 @@ class KbScanServiceTests {
                 .create(projectId, null, actorId, false, new MockHttpServletRequest());
 
         assertThat(response.id()).isEqualTo(taskId);
+        var command = ArgumentCaptor.forClass(TaskCreateCommand.class);
+        verify(taskService).create(command.capture());
+        assertThat(command.getValue().timeoutSeconds()).isEqualTo(10_800);
         ArgumentCaptor<KbScanInput> input = ArgumentCaptor.forClass(KbScanInput.class);
         verify(kbScanRepository).createRun(input.capture(), eq(taskId));
         assertThat(input.getValue().language()).isEqualTo("c,cpp");

@@ -253,7 +253,7 @@ class KbScanRuntimeServiceUtilityTests {
         var budgetContext = mock(TaskExecutionContext.class);
         org.mockito.Mockito.when(budgetContext.task()).thenReturn(new TaskView(UUID.randomUUID(),UUID.randomUUID(),
                 "KB_SCAN", null, null,null,null,null,null,null,null,null,null,null,0));
-        assertThat((int) invoke(defaults, "timeoutSeconds", budgetContext)).isEqualTo(1800);
+        assertThat((int) invoke(defaults, "timeoutSeconds", budgetContext)).isEqualTo(10_800);
         assertThat((long) invoke(defaults, "maxOutputBytes")).isZero();
 
         Path scanner = Files.createDirectories(tempDir.resolve("scanner"));
@@ -280,7 +280,7 @@ class KbScanRuntimeServiceUtilityTests {
         assertThat((String) invoke(blankService, "defaultLanguage")).isEqualTo("c,cpp");
         assertThat((String) invoke(blankService, "defaultSourceArch")).isEqualTo("x86");
         assertThat((String) invoke(blankService, "defaultTargetArch")).isEqualTo("riscv64");
-        assertThat((int) invoke(blankService, "timeoutSeconds", budgetContext)).isEqualTo(1800);
+        assertThat((int) invoke(blankService, "timeoutSeconds", budgetContext)).isEqualTo(10_800);
         assertThat((long) invoke(blankService, "maxOutputBytes")).isZero();
         assertThat((int) invoke(blankService, "memoryLimitMib")).isEqualTo(2048);
     }

@@ -280,6 +280,28 @@ class MigrationRollbackServiceTests {
     }
 
 
+    @Test void rollbackKeepsAmbiguousPathsPendingAndRecognizesUnchangedSource() throws Exception {
+        String marker = repo.commitAgentFinish(path);
+        var paths = List.of(" ", "/absolute.c", "C:\\src\\a.c", "../outside.c", "src/..", "src/../untouched.c");
+        var items = new java.util.ArrayList<Map<String,Object>>();
+        var ids = new java.util.ArrayList<String>();
+        for (String file : paths) {
+            String id = "item-" + ids.size();
+            ids.add(id);
+            items.add(Map.of("originalSnapshot", Map.of("id", id, "filePath", file)));
+        }
+        items.add(Map.of("originalSnapshot", "invalid"));
+        when(runs.reportItemsFor(report)).thenReturn(items);
+        var scoped = new AiMigrationRunView(runId, project, task, null, revision, "SUCCEEDED",
+                Map.of("projectedItemIds", ids), 1, 1, 0, 0, null, null, null, null, null);
+        List<MigrationStatusWriter.StatusEntry> result = org.springframework.test.util.ReflectionTestUtils
+                .invokeMethod(service, "rollbackStatuses", scoped, path, base, marker);
+        assertThat(result).extracting(MigrationStatusWriter.StatusEntry::itemId).containsExactlyElementsOf(ids);
+        assertThat(result).extracting(MigrationStatusWriter.StatusEntry::state).containsExactly(
+                "MIGRATION_PENDING", "MIGRATION_PENDING", "MIGRATION_PENDING",
+                "MIGRATION_PENDING", "MIGRATION_PENDING", "NOT_MIGRATED");
+    }
+
     @Test void rollbackStatusesToleratesInvalidPathCharacters()throws Exception {
         // rollbackPath 的 InvalidPathException catch 分支：含 NUL/非法字符的 filePath 归一化失败 → null → MIGRATION_PENDING
         String marker=repo.commitAgentFinish(path);

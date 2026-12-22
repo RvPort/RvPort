@@ -7,7 +7,9 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -48,9 +50,17 @@ class MigrationRepoServiceCoverageTests {
                 "src 'bogus' not in whitelist");
         assertThatThrownBy(() -> repo.commit(repoPath, "manual", "init", "rvport-init", "bogus-reason", true),
                 "reason 'bogus-reason' not in whitelist");
-        // migration-rollback 需要 boundary marker 形态
-        assertThatThrownBy(() -> repo.commit(repoPath, "ai", "end", "rvport-agent", "migration-rollback", true),
-                "reason 'migration-rollback' requires the dedicated boundary marker");
+    }
+
+    @Test
+    void rollbackNeedsDedicatedTypeStageAndSourceAndNeverMovesHeadOnRejection() throws Exception {
+        for (var label : List.of(List.of("ai", "marker", "rvport-boundary"),
+                List.of("marker", "end", "rvport-boundary"), List.of("marker", "marker", "rvport-agent"))) {
+            assertThatThrownBy(() -> repo.commit(repoPath, label.get(0), label.get(1), label.get(2),
+                    "migration-rollback", true)).isInstanceOf(IOException.class)
+                    .hasMessage("MIGRATION_REPO_COMMIT_REJECTED: reason 'migration-rollback' requires the dedicated boundary marker");
+        }
+        assertThat(repo.headHashOrThrow(repoPath)).isEqualTo(baseline);
     }
 
     @Test
@@ -121,6 +131,14 @@ class MigrationRepoServiceCoverageTests {
     }
 
     @Test
+    void reinitializingCommittedRepoPreservesLocalChanges() throws Exception {
+        Files.writeString(repoPath.resolve(".gitignore"), "/local-build/\n");
+        repo.initialize(repoPath);
+        assertThat(Files.readString(repoPath.resolve(".gitignore"))).isEqualTo("/local-build/\n");
+        assertThat(repo.headHashOrThrow(repoPath)).isEqualTo(baseline);
+    }
+
+    @Test
     void initializeIsIdempotentSafeOnFreshDir() throws Exception {
         // initialize 在空目录执行（幂等性：再跑一次不抛）
         Path fresh = tempDir.resolve("fresh2");
@@ -175,12 +193,41 @@ class MigrationRepoServiceCoverageTests {
     }
 
     @Test
-    void reasonDisplayFallsBackToRawReasonForUnknownValues() throws Exception {
-        // reasonDisplay default 分支：未知 reason 显示原文（经 history 的 label 断言）
+    void isolatesGitSettingsWithoutDiscardingUnrelatedVariables() {
+        var env = new HashMap<>(Map.of("PATH", "/bin", "GIT_DIR", "/different/repo",
+                "GIT_CONFIG_GLOBAL", "/external/config", "GIT_TERMINAL_PROMPT", "1",
+                "SSH_ASKPASS", "/interactive", "OTHER_GIT_DIR", "keep"));
+        MigrationRepoService.ProcessGitCli.configureEnvironment(env);
+        assertThat(env).containsExactlyInAnyOrderEntriesOf(Map.of("PATH", "/bin",
+                "GIT_CONFIG_NOSYSTEM", "1", "GIT_CONFIG_GLOBAL", "/dev/null",
+                "GIT_TERMINAL_PROMPT", "0", "OTHER_GIT_DIR", "keep"));
+    }
+
+    @Test
+    void acceptsExplicitNoPagerWhenReadingHead() {
+        assertThat(new MigrationRepoService.ProcessGitCli().read(repoPath, "--no-pager", "rev-parse", "HEAD").trim())
+                .isEqualTo(baseline);
+    }
+
+    @Test
+    void historyIncludesAgentFinishLabel() throws Exception {
         Files.writeString(repoPath.resolve("source/a.c"), "migrated\n");
         repo.commit(repoPath, "ai", "end", "rvport-agent", "agent-finish", false);
-        var history = repo.history(repoPath, 10);
-        assertThat(history).anyMatch(h -> h.label().reason().equals("agent-finish"));
+        assertThat(repo.history(repoPath, 10)).anyMatch(h -> "agent-finish".equals(h.label().reason())
+                && "agent 完成".equals(h.label().display()));
+    }
+
+    @Test
+    void historyLabelsTranslateKnownReasonsAndRetainUnknownOnes() {
+        Map.of("stage-end-success", "运行成功", "stage-end-cancel", "运行取消", "stage-end-error", "运行失败",
+                "intermediate-error", "运行中断", "intermediate-user-stop", "用户中断",
+                "optimize-apply", "性能优化落盘", "verify-report", "验证报告更新", "future-event", "future-event")
+                .forEach((reason, display) -> {
+                    var label = MigrationRepoService.parseLabel("Save type:ai stage:end src:rvport-agent reason:" + reason);
+                    assertThat(label.structured()).isTrue();
+                    assertThat(label.reason()).isEqualTo(reason);
+                    assertThat(label.display()).isEqualTo(display);
+                });
     }
 
     @Test

@@ -23,7 +23,7 @@
 
 ## 展示与历史
 
-使用 `message`/`message_en`、`suggestion`/`suggestion_en`，并按需展开 phase、toolStage、toolDiagnosticCode、异常类型、耗时、限制应用事实及截断信息。源码、规则和输入摘要来自任务固定计划。MemoryError 说明分配失败，不应展示“容器已 OOM”。本轮不提高 2 GiB/30 分钟预算，也不解决扫描算法的内存问题。
+使用 `message`/`message_en`、`suggestion`/`suggestion_en`，并按需展开 phase、toolStage、toolDiagnosticCode、异常类型、耗时、限制应用事实及截断信息。源码、规则和输入摘要来自任务固定计划。MemoryError 说明分配失败，不应展示“容器已 OOM”。默认内存预算为 2 GiB，扫描时限为 3 小时。排查超时时以任务保存的实际时限为准，详见[知识库扫描进度说明](kb-scan-progress.md)。
 
 重试领取时清除扫描摘要的前次失败，历史保留在 tool runs 及带 attemptId 的任务日志。旧任务无诊断时返回 null；不得根据旧日志关键字推断原因。失败不发布 findings 或自动报告，最终 findings、扫描成功状态和 tool run 成功状态在同一个围栏事务中提交。
 

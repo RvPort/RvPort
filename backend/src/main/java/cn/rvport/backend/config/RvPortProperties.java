@@ -87,6 +87,10 @@ public record RvPortProperties(
             Integer contextLines,
             Integer memoryLimitMib
     ) {
+        public static int timeoutOrDefault(Integer seconds) {
+            return seconds != null && seconds > 0 ? seconds : 10_800;
+        }
+
         public KbScan {
             if (maxOutputBytes == null) maxOutputBytes = 0L;
             if (maxOutputBytes < 0) throw new IllegalArgumentException("RVPORT_KB_SCAN_MAX_OUTPUT_BYTES must be non-negative");
