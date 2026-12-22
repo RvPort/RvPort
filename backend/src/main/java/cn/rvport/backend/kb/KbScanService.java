@@ -55,6 +55,12 @@ public class KbScanService {
     private final ProjectContextService projectContextService;
     private final AuditLogService auditLogService;
     private final RvPortProperties properties;
+    private String schemaVersion = "2.0";
+
+    @org.springframework.beans.factory.annotation.Value("${RVPORT_KB_SCAN_SCHEMA_VERSION:2.0}")
+    void configureSchemaVersion(String version) {
+        schemaVersion = KbScanInput.checkedVersion(version);
+    }
     private final StoredArtifactService storedArtifactService;
     private final NodeReportInclusionService nodeReportInclusionService;
     @Autowired
@@ -143,6 +149,7 @@ public class KbScanService {
         inputSnapshot.put("scanScope", scanScope);
         inputSnapshot.put("excludePaths", excludePaths);
         inputSnapshot.put("executionContext", executionContext);
+        inputSnapshot.put("schemaVersion", schemaVersion);
 
         TaskResponse task = taskService.create(new TaskCreateCommand(
                 projectId,
@@ -152,7 +159,7 @@ public class KbScanService {
                 timeoutSeconds(),
                 "KB 扫描任务已创建"
         ));
-        KbScanInput runInput = new KbScanInput(projectId, null, sourceRevision.id(), ruleVersion, language, sourceArch, targetArch, scanScope, excludePaths, executionContext);
+        KbScanInput runInput = new KbScanInput(projectId, null, sourceRevision.id(), ruleVersion, language, sourceArch, targetArch, scanScope, excludePaths, executionContext, schemaVersion);
         UUID runId = kbScanRepository.createRun(runInput, task.id());
         auditLogService.record(projectId, actorUserId, "kb.scan.create", "kb_scan_run", runId,
                 Map.of("taskId", task.id(), "sourceRevisionId", sourceRevision.id()), httpRequest);
@@ -283,6 +290,7 @@ public class KbScanService {
         );
         boolean summary="SUMMARY".equals(detail);
         if (detail!=null && !summary) throw badRequest("FINDING_QUERY_INVALID","详情类型无效 / Invalid detail");
+        summary |= "3.0".equals(finding.evidence().get("schemaVersion"));
         if (finding.evidence().get("storageVersion") instanceof String version) {
             var ev=new java.util.LinkedHashMap<>(finding.evidence());
             var root=kbScanRepository.evidenceReader().reconstruct(UUID.fromString(version),findingId,summary);
@@ -344,7 +352,19 @@ public class KbScanService {
 
     @Transactional(readOnly = true)
     public FindingCodeContextResponse codeContext(UUID findingId, UUID actorUserId, boolean superAdmin) {
+        return codeContext(findingId,actorUserId,superAdmin,null,null);
+    }
+
+    @Transactional(readOnly = true)
+    public FindingCodeContextResponse codeContext(UUID findingId, UUID actorUserId, boolean superAdmin, String type, String key) {
         FindingView finding = requireAccessibleFinding(findingId, actorUserId, superAdmin);
+        if ("3.0".equals(finding.evidence().get("schemaVersion"))) {
+            var location=kbScanRepository.evidenceReader().location(finding,type,key);
+            var revision=sourceRepository.findById(finding.sourceRevisionId())
+                .orElseThrow(() -> notFound("FINDING_SOURCE_FILE_NOT_FOUND","固定源码不可用 / Pinned source unavailable"));
+            return location.read(Path.of(revision.workingCopyPath()),finding);
+        }
+        if (type!=null) throw badRequest("FINDING_QUERY_INVALID","旧结果使用内嵌位置 / Use embedded locations for V2");
         if (finding.filePath() == null || finding.filePath().isBlank() || finding.lineStart() == null) {
             throw notFound("FINDING_SOURCE_LOCATION_UNAVAILABLE", "Finding 源码位置不可用");
         }

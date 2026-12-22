@@ -31,6 +31,12 @@ public record FindingResponse(
         UUID latestReportId,
         OffsetDateTime createdAt
 ) {
+    @com.fasterxml.jackson.annotation.JsonProperty("schemaVersion")
+    public String schemaVersion() { return String.valueOf(evidence.getOrDefault("schemaVersion","2.0")); }
+
+    @com.fasterxml.jackson.annotation.JsonProperty("contextMode")
+    public String contextMode() { return "3.0".equals(schemaVersion()) ? "onDemand" : "embedded"; }
+
     static FindingResponse from(FindingView view) {
         return from(view, null);
     }

@@ -68,14 +68,13 @@ public class ReportAiReviewRuntime {
         try {
             // 投影：manifest SCANNER/KB_FINDING 条目 → v2 findings；骨架取 KB 原产 scan-result.json
             // （技能 --input-only 预检要求 scan/project/diagnostics 顶层键——纯合成文档会被拒收 INPUT_INVALID）
-            var baseResult=loadBaseScanResult(manifest.items(),context);
-            var inputDir=java.nio.file.Files.createDirectories(workspace.resolve("input"));
-            var reader=new cn.rvport.backend.kb.KbEvidenceReader(dsl,mapper);
-            if(ExecutorEnhancementProjector.write(manifest.items(),mapper,baseResult,reader,
-                    inputDir.resolve("scan-result.json"))==0) {
+            if(manifest.items().stream().allMatch(item -> ExecutorEnhancementProjector.findingId(item).isBlank())) {
                 return new Reviewed(List.of(),Map.of("execution","NOT_REQUIRED","expected",0,"valid",0,
                         "skippedInheritedExcluded",manifest.items().size()),List.of());
             }
+            var baseResult=loadBaseScanResult(manifest.items(),context);
+            var inputDir=java.nio.file.Files.createDirectories(workspace.resolve("input"));
+            var reader=new cn.rvport.backend.kb.KbEvidenceReader(dsl,mapper);
             // 源码快照物化（manifest.source.files 的 artifact → source/{path}）
             var sourceRoot=workspace.resolve("source");java.nio.file.Files.createDirectories(sourceRoot);
             // CommandFactory 对 input/baseline/source/output/.prompt.txt 全部 bind——目录必须存在
@@ -88,6 +87,11 @@ public class ReportAiReviewRuntime {
                     var output=java.nio.file.Files.newOutputStream(target)) {
                     input.transferTo(output);
                 }
+            }
+            if(ExecutorEnhancementProjector.write(manifest.items(),mapper,baseResult,reader,
+                    inputDir.resolve("scan-result.json"))==0) {
+                return new Reviewed(List.of(),Map.of("execution","NOT_REQUIRED","expected",0,"valid",0,
+                        "skippedInheritedExcluded",manifest.items().size()),List.of());
             }
             // 技能经镜像内置路径加载（对齐独立增强链/verify 链）——workspace 复制方案不可行：
             // CommandFactory 的 bind 清单不含 workspace 根，复制进 workspace 的目录容器内不可见。
@@ -106,7 +110,7 @@ public class ReportAiReviewRuntime {
                     "AI_MIGRATION_SKILL_PATH",cn.rvport.backend.ai.enhancement.AiEnhancementScanRuntime.ENHANCE_SKILL_PATH);
             var resultFile=executorRuntime.execute(workspace,ids,context,cn.rvport.backend.ai.migration.executor.ExecutorContainerService.CancellationToken.none(),modelEnv);
             // 翻译回 Reviewed
-            var enhanced=mapper.readTree(resultFile.toFile());
+            var enhanced=cn.rvport.backend.ai.enhancement.EnhancementStream.read(resultFile,mapper,true).projection();
             return ExecutorEnhancementTranslator.translate(manifest.items(),enhanced,mapper);
         } finally {
             // workspace 清理（best-effort；执行器容器已由框架回收）

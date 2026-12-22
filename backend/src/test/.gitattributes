@@ -1,0 +1,2 @@
+fixtures/kb_exclusion_vectors.json text eol=lf
+resources/kb-v3/** text eol=lf

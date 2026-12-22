@@ -62,7 +62,6 @@ public class KbScanRuntimeService {
     private cn.rvport.backend.source.baseline.SourceAnalysisFacts sourceFacts;
 
     private static final String TOOL_NAME = "kb-scanner";
-    private static final String DEFAULT_SCHEMA_VERSION = "2.0";
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {
     };
 
@@ -226,18 +225,29 @@ public class KbScanRuntimeService {
             });
             var output=outputRoot();
             var stream=new KbResultStream(objectMapper,
-                    (key,text) -> (String)sanitizeValue(text,key,sourceRoot,output),batch,version);
+                    (key,text) -> (String)sanitizeValue(text,key,sourceRoot,output),batch,version)
+                    .expected(input.schemaVersion(), sourceRoot);
             KbResultStream.Result imported;
             try {
                 imported=stream.read(resultFile,maxOutputBytes(),finding ->
-                    mapFindings(run,sourceRoot,new KbScannerResult(DEFAULT_SCHEMA_VERSION,null,null,null,List.of(finding),null)).getFirst(),
+                    mapFindings(run,sourceRoot,new KbScannerResult(input.schemaVersion(),null,null,null,List.of(finding),null)).getFirst(),
                     item -> new KbEvidenceRows(version,item.id(),batch).index(item.ordinal(),item.input(),item.count(),item.hash()));
+                if ("3.0".equals(input.schemaVersion())) {
+                    context.publish(() -> {
+                        kbScanRepository.resolveV3(version, attempt, stream.manifest(), stream.rawDigest());
+                        return null;
+                    });
+                }
                 kbScanRepository.validateStorage(version);
             } catch (KbResultStream.Limit ex) {
                 throw diagnosticFailure("KB_SCAN_RESULT_TOO_LARGE",phase,context,run,toolRunId,process,false,
                         Map.of("actual",ex.actual,"limit",ex.maximum,"dimension",ex.dimension,
-                               "unit","DEPTH".equals(ex.dimension)?"levels":"bytes","batch",batch.batches()+1));
-            } catch (IOException | IllegalArgumentException invalid) {
+                               "unit",switch (ex.dimension) {
+                                   case "DEPTH" -> "levels";
+                                   case "REDACTED_REFS" -> "references";
+                                   default -> "bytes";
+                               },"batch",batch.batches()+1));
+            } catch (IOException | IllegalArgumentException | org.springframework.dao.DataIntegrityViolationException invalid) {
                 throw diagnosticFailure("KB_SCAN_RESULT_INVALID",phase,context,run,toolRunId,process,false,
                         Map.of("batch",batch.batches()+1));
             }
@@ -257,10 +267,10 @@ public class KbScanRuntimeService {
             List<StoredArtifactView> artifacts = new ArrayList<>();
             artifacts.add(saveArtifact(context, pending, run, KbScanArtifactType.SCAN_RESULT_JSON, resultFile, Map.of("findingCount", imported.findings(), "schemaVersion", result.schemaVersion())));
             if (Files.exists(reportFile)) {
-                artifacts.add(saveArtifact(context, pending, run, KbScanArtifactType.SCAN_REPORT_HTML, reportFile, Map.of("format", "html")));
+                artifacts.add(saveArtifact(context, pending, run, KbScanArtifactType.SCAN_REPORT_HTML, reportFile, Map.of("format", "html", "schemaVersion", result.schemaVersion())));
             }
             if (Files.exists(logFile)) {
-                artifacts.add(saveArtifact(context, pending, run, KbScanArtifactType.SCAN_LOG, logFile, Map.of("format", "text")));
+                artifacts.add(saveArtifact(context, pending, run, KbScanArtifactType.SCAN_LOG, logFile, Map.of("format", "text", "schemaVersion", result.schemaVersion())));
             }
 
             phase = "PUBLISH";
@@ -363,7 +373,7 @@ public class KbScanRuntimeService {
         command.add("--format");
         command.add("json,html");
         command.add("--schema-version");
-        command.add(DEFAULT_SCHEMA_VERSION);
+        command.add(input.schemaVersion());
         command.add("--language");
         command.add(defaultText(input.language(), defaultLanguage()));
         command.add("--source-arch");
@@ -549,7 +559,7 @@ public class KbScanRuntimeService {
                         lineEnd = lineStart;
                     }
                     String category = defaultText(conclusion == null ? null : conclusion.findingType(), defaultText(fact == null ? null : fact.kind(), "issue"));
-                    Map<String, Object> evidence = evidence(finding, sourceRoot);
+                    Map<String, Object> evidence = evidence(finding, sourceRoot, result.schemaVersion());
                     String ruleId = defaultText(finding.id(), "UNKNOWN");
                     return new KbFindingInput(
                             run.projectId(),
@@ -572,9 +582,9 @@ public class KbScanRuntimeService {
                 .toList();
     }
 
-    private Map<String, Object> evidence(KbScannerResult.Finding finding, Path sourceRoot) {
+    private Map<String, Object> evidence(KbScannerResult.Finding finding, Path sourceRoot, String schemaVersion) {
         Map<String, Object> evidence = new LinkedHashMap<>();
-        evidence.put("schemaVersion", DEFAULT_SCHEMA_VERSION);
+        evidence.put("schemaVersion", schemaVersion);
         evidence.put("finding", objectMapper.convertValue(finding, MAP_TYPE));
         putIfNotNull(evidence, "scannerFindingId", finding.id());
         KbScannerResult.Fact fact = finding.fact();
@@ -759,7 +769,7 @@ public class KbScanRuntimeService {
                 run.taskId(),
                 run.id(),
                 type,
-                DEFAULT_SCHEMA_VERSION,
+                (String)summary.get("schemaVersion"),
                 storedArtifact.sha256(),
                 Files.size(path),
                 path.toAbsolutePath().normalize().toString(),

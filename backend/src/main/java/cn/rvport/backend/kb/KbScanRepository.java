@@ -221,8 +221,8 @@ public class KbScanRepository {
 
     public void stage(KbScanView scan, UUID version, UUID attempt) {
         dsl.execute("""
-            insert into kb_result_versions(id,project_id,source_revision_id,scan_run_id,attempt_id,state)
-            values(?,?,?,?,?,'STAGING')
+            insert into kb_result_versions(id,project_id,source_revision_id,scan_run_id,attempt_id,state,schema_version)
+            values(?,?,?,?,?,'STAGING','2.0')
             """,version,scan.projectId(),scan.sourceRevisionId(),scan.id(),attempt);
     }
 
@@ -231,6 +231,10 @@ public class KbScanRepository {
                 update kb_result_versions set updated_at=now() where id=? and attempt_id=? and state='STAGING'
                 """, version, attempt)!=1) throw new cn.rvport.backend.worker.TaskAttemptLostException();
         KbWriteBatch.write(dsl,rows);
+    }
+
+    public void resolveV3(UUID version, UUID attempt, String manifest, String digest) {
+        KbDictionaryStorage.resolve(dsl,version,attempt,manifest,digest);
     }
 
     public void validateStorage(UUID version) {

@@ -77,4 +77,25 @@ class KbScanControllerTests {
         return new RvPortUserPrincipal(UUID.randomUUID(), "user", "User", "user@example.com",
                 false, false, UserStatus.ACTIVE);
     }
+
+    @Test
+    void contextAllowsOnlyOneLocalMemberWithinCurrentAccount() {
+        var service=mock(KbScanService.class);
+        var controller=new KbScanController(service);
+        var principal=principal();
+        UUID findingId=UUID.randomUUID();
+        for (String type:java.util.List.of("occurrenceId","stepId")) {
+            var request=new MockHttpServletRequest();
+            request.addParameter(type,"a/b:1");
+            controller.codeContext(principal,findingId,request);
+            verify(service).codeContext(findingId,principal.id(),principal.superAdmin(),type,"a/b:1");
+        }
+        for (String params:java.util.List.of("file","stepId,occurrenceId","stepId,stepId","sourceRevisionId")) {
+            var request=new MockHttpServletRequest();
+            for(String key:params.split(",")) request.addParameter(key,"foreign");
+            org.assertj.core.api.Assertions.assertThatThrownBy(()->controller.codeContext(principal,findingId,request))
+                    .isInstanceOf(cn.rvport.backend.common.error.ApiException.class);
+        }
+        org.mockito.Mockito.verifyNoMoreInteractions(service);
+    }
 }

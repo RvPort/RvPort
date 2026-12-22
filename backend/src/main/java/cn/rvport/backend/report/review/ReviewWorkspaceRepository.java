@@ -223,12 +223,14 @@ public class ReviewWorkspaceRepository {
         dsl.execute("update report_query_projection_state set ready=true where report_id=?",report);
     }
 
+    // (report_id,item_id) 同时是投影主键和指向原条目的外键。单个快照内，
+    // 等量即可证明无缺项，避免新报告统计信息尚未刷新时对整个视图作嵌套反连接。
     public boolean projectionReady(UUID report) {
         return Boolean.TRUE.equals(dsl.fetchOne("""
                 select exists(select 1 from report_query_projection_state s where report_id=? and ready and schema_version=1
                   and file_count=(select count(*) from report_file_contexts f where f.report_id=s.report_id)
-                  and not exists(select 1 from report_review_items_current i left join report_item_query_projections p
-                    on p.report_id=i.report_id and p.item_id=i.id where i.report_id=s.report_id and p.item_id is null)) as ready
+                  and (select count(*) from report_review_items i where i.report_id=s.report_id)
+                    = (select count(*) from report_item_query_projections p where p.report_id=s.report_id)) as ready
                 """,report).get("ready",Boolean.class));
     }
 

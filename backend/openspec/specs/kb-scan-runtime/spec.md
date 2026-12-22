@@ -136,7 +136,7 @@ KB artifact 下载 SHALL 在项目权限校验之后、返回文件之前校验 
 - **AND** 后端 MUST NOT 暴露服务器真实路径
 
 ### Requirement: KB finding 必须支持代码上下文读取
-后端 SHALL 为单个 finding 提供代码上下文读取能力，用于前端展示源码片段并高亮 finding 命中行。
+后端 SHALL 为单个 finding 提供代码上下文读取能力，用于前端展示源码片段并高亮 finding 命中行，V3 SHALL 支持同一发现的出现位置与跨文件证据步骤。
 
 #### Scenario: 读取 finding 代码上下文
 - **WHEN** 用户查询 finding 代码上下文
@@ -157,6 +157,10 @@ KB artifact 下载 SHALL 在项目权限校验之后、返回文件之前校验 
 - **AND** 后端 SHALL 在响应中返回 `contextBefore=20`、`contextAfter=20` 与实际起止行
 - **AND** 当源码文件开头或结尾不足 20 行时，后端 SHALL 返回实际可用行数
 - **AND** 后端 MUST NOT 允许客户端通过参数扩大代码上下文范围
+
+#### Scenario: 不同文件的定义
+- **WHEN** 用户选中头文件中的宏定义且当前项目源码已更新
+- **THEN** SHALL 按该发现的扫描版本、成员关系和清单摘要取固定头文件，拒绝越权、摘要不符、路径逃逸及用最新文件替换。
 
 ### Requirement: KB 扫描必须写入进度、日志和 tool run
 KB_SCAN handler SHALL 通过任务执行上下文写入阶段进度、日志事件和工具执行记录。
@@ -637,20 +641,24 @@ RPM spec KB 扫描实现 SHALL 覆盖正常流程、异常流程和 edge case。
 - **AND** `reasonCode` SHALL 为 `ACTIVE_SOURCE_MISSING`
 
 ### Requirement: KB 扫描运行时必须使用 schema v2
-KB 扫描任务 SHALL 显式调用新版 KB Scanner 并请求 `schemaVersion: "2.0"` 的结果。
+KB 扫描任务 SHALL 缺省显式请求 2.0，受控启用 3.0 后按冻结版本执行，严格验证实际结果版本。
 
 #### Scenario: 成功运行 schema v2 扫描
-- **WHEN** 后端执行知识库扫描任务
+- **WHEN** 后端执行冻结为 2.0 的知识库扫描任务
 - **THEN** 扫描命令 SHALL 包含 `--schema-version 2.0`
 - **AND** 后端 SHALL 读取 `scan-result.json` 中的 `schemaVersion`
 - **AND** 当版本为 `2.0` 时 SHALL 继续导入 finding、保存 artifact 并完成任务
 - **AND** 保存的扫描结果 artifact SHALL 标记为 schema v2
 
-#### Scenario: 拒绝非 schema v2 结果
-- **WHEN** `scan-result.json` 缺失 `schemaVersion` 或版本不是 `2.0`
+#### Scenario: 拒绝不匹配的结果
+- **WHEN** `scan-result.json` 缺失 `schemaVersion` 、版本不受支持或与任务冻结值不一致
 - **THEN** 后端 SHALL 将任务标记为失败
 - **AND** 错误信息 SHALL 明确说明 KB Scanner 结果版本不兼容
 - **AND** 后端 SHALL NOT 按旧 v1 DTO 继续导入 finding
+
+#### Scenario: 启用 V3 或回滚
+- **WHEN** 任务按 3.0 创建，随后配置回退到 2.0
+- **THEN** 该任务及重试 SHALL 显式请求 3.0，成功只发布 3.0 结果，新任务使用 2.0。
 
 ### Requirement: KB 扫描运行时必须逐条导入 schema v2 finding
 KB 扫描结果导入 SHALL 基于 v2 finding 的 `fact`、`conclusion`、`occurrences` 和 `evidenceChain` 建立查询投影。
@@ -678,10 +686,10 @@ KB 扫描结果导入 SHALL 基于 v2 finding 的 `fact`、`conclusion`、`occur
 - **AND** 后端 SHALL NOT 假设 diagnostics 是字符串数组
 
 ### Requirement: KB 扫描结果必须继续支持报告纳入状态
-schema v2 finding 导入后 SHALL 按 kb-candidate-v1 自动提供报告候选及输入预览，保留真实报告纳入状态；用户确认、排除与加入 SHALL 在报告复核草稿中进行，不增加 KB 节点人工确认门禁，不回写原始 finding 事实。
+schema V2 或 V3 finding 导入后 SHALL 按 kb-candidate-v1 自动提供报告候选及输入预览，保留真实报告纳入状态；用户确认、排除与加入 SHALL 在报告复核草稿中进行，不增加 KB 节点人工确认门禁，不回写原始 finding 事实。
 
 #### Scenario: 新 finding 进入报告候选
-- **WHEN** v2 finding 被导入
+- **WHEN** V2 或 V3 finding 被导入
 - **THEN** 后端 SHALL 按 kb-candidate-v1 生成或刷新报告候选资格，保留未知项并排除明确不适用项和纯提示
 - **AND** 列表接口 SHALL 能返回该 finding 是否已纳入报告
 - **AND** 用户后续手动排除或加入 SHALL 作用于具体报告复核草稿并保留审计，不改变原始 finding 或复活新扫描已明确排除的候选

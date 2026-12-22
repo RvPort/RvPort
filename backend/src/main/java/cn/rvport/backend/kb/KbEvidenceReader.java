@@ -11,6 +11,27 @@ import org.jooq.Record;
 public final class KbEvidenceReader {
     private final DSLContext db;
     private final ObjectMapper mapper;
+    public String fileDigest(UUID version, String file) {
+        return db.fetchSingle("""
+            select f.sha256 from kb_version_files f join kb_result_versions v on v.id=f.version_id
+            where v.id=? and v.state='PUBLISHED' and f.file_path=?
+            """,version,file).get(0,String.class);
+    }
+    public KbPinnedSource location(FindingView finding, String type, String id) {
+        String section=KbPinnedSource.section(type,id);
+        var row=db.fetchOptional("""
+            select e.file_path,e.line_start,e.column_start,e.line_end,e.column_end,f.sha256
+            from kb_evidence_entities e
+            join kb_result_versions v on v.id=e.version_id and v.state='PUBLISHED'
+            join kb_version_files f on f.version_id=e.version_id and f.file_path=e.file_path
+            where v.id=? and v.project_id=? and v.scan_run_id=? and v.source_revision_id=?
+              and e.finding_id=? and e.section=? and (e.section='FACT' or e.local_id=?)
+            """,UUID.fromString((String)finding.evidence().get("storageVersion")),finding.projectId(),
+                finding.scanRunId(),finding.sourceRevisionId(),finding.id(),section,id)
+                .orElseThrow(KbPinnedSource::unavailable);
+        return new KbPinnedSource(row.get(0,String.class),row.get(1,Integer.class),row.get(2,Integer.class),
+                row.get(3,Integer.class),row.get(4,Integer.class),row.get(5,String.class));
+    }
     public KbEvidenceReader(DSLContext db,ObjectMapper mapper) { this.db=db; this.mapper=mapper; }
 
     public static final Set<String> PARTS=Set.of("STEPS","EDGES","BREAKS","PATHS","PROVENANCE",
@@ -32,7 +53,7 @@ public final class KbEvidenceReader {
         boolean nested=chunks || Set.of("PROVENANCE","REASONS","CONTEXT","EXTENSIONS").contains(section);
         String table=SOURCE;
         if (nested) table+="""
-                join kb_evidence_values v on (v.version_id,v.finding_id,v.seq)=(e.version_id,e.finding_id,e.value_seq)
+                join kb_evidence_values v on (v.version_id,v.finding_id,v.seq)=(e.version_id,coalesce(e.value_owner,e.finding_id),e.value_seq)
                 """;
         if (chunks) table+="""
                 join kb_evidence_text t on (t.version_id,t.finding_id,t.seq,t.position)=(v.version_id,v.finding_id,v.seq,v.position)
@@ -70,6 +91,16 @@ public final class KbEvidenceReader {
             var details=values(UUID.fromString(version),finding.id(),data.stream().map(x->(Long)x.get("seq")).toList());
             data.forEach(x->x.put("detail",details.get(x.get("seq"))));
         }
+        if ("3.0".equals(finding.evidence().get("schemaVersion")) && ("STEPS".equals(section) || "OCCURRENCES".equals(section))) {
+            for (var item:data) {
+                boolean present=item.get("filePath")!=null;
+                item.put("canLocate",present);
+                if (present) item.put(section.equals("STEPS")?"source":"location",Map.of(
+                        "file",item.get("filePath"),"span",new FindingCodeContextResponse.MapSpan(
+                        new FindingCodeContextResponse.Point((Integer)item.get("lineStart"),(Integer)item.get("columnStart")),
+                        new FindingCodeContextResponse.Point((Integer)item.get("lineEnd"),(Integer)item.get("columnEnd")))));
+            }
+        }
         return PageResponse.of(data,page,size,total);
     }
 
@@ -99,7 +130,7 @@ public final class KbEvidenceReader {
                   coalesce(v.scalar_value,(select string_agg(t.content,'' order by t.chunk_no) from kb_evidence_text t
                   where (t.version_id,t.finding_id,t.seq,t.position)=(v.version_id,v.finding_id,v.seq,v.position))) as val
                 from kb_evidence_entities e join kb_evidence_values v on
-                 (v.version_id,v.finding_id,v.seq)=(e.version_id,e.finding_id,e.value_seq)
+                 (v.version_id,v.finding_id,v.seq)=(e.version_id,coalesce(e.value_owner,e.finding_id),e.value_seq)
                 where e.version_id=? and e.finding_id=? and e.seq=any(?::bigint[]) order by e.seq,v.position
                 """,version,id,keys.toArray(Long[]::new));
         return decode(rows);

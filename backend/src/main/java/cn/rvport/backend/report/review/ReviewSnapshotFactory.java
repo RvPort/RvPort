@@ -20,6 +20,12 @@ public class ReviewSnapshotFactory {
         var unique=new LinkedHashMap<String,Map<String,Object>>();
         for(var raw:selection.candidates()) unique.putIfAbsent(text(raw.get("sourceType"))+":"+uuid(raw.get("sourceRefId")),raw);
         Map<String,Long> occurrences=unique.values().stream().collect(java.util.stream.Collectors.groupingBy(this::identity,java.util.stream.Collectors.counting()));
+        // 每个身份只保留一次索引，重复项必须留在同一组以识别继承歧义。
+        var prior=new HashMap<Object,List<Map<String,Object>>>();
+        if (same) for (var item:previous) {
+            if ("SCANNER".equals(item.get("origin")))
+                prior.computeIfAbsent(item.get("identityHash"),ignored->new ArrayList<>()).add(item);
+        }
         for(var raw:unique.values()) {
             String type=text(raw.get("sourceType")); UUID ref=uuid(raw.get("sourceRefId"));
             String path=safePath(text(raw.get("filePath")));
@@ -44,8 +50,7 @@ public class ReviewSnapshotFactory {
             original.put("locations", locations(raw,files,file,line,end));
             original.put("groupKey", file!=null && line!=null ? hash(List.of(file.path(),line))
                     : type.equals("DEPENDENCY_RESULT") ? identity : ref.toString());
-            List<Map<String,Object>> matches=same?previous.stream().filter(p->"SCANNER".equals(p.get("origin"))
-                    && identity.equals(p.get("identityHash"))).toList():List.of();
+            var matches=prior.getOrDefault(identity,List.of());
             boolean ambiguous=occurrences.get(identity)>1 || matches.size()>1;
             boolean anchored=!text(raw.get("fingerprint")).isBlank() || !text(raw.get("externalFindingId")).isBlank()
                     || (type.equals("DEPENDENCY_RESULT")?!text(raw.get("dependencyName")).isBlank():file!=null && line!=null);

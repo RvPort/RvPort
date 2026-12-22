@@ -165,6 +165,16 @@ public class KbScanController {
             @PathVariable UUID findingId,
             HttpServletRequest request
     ) {
-        return ApiResponse.ok(kbScanService.codeContext(findingId, principal.id(), principal.superAdmin()), TraceIdFilter.currentTraceId(request));
+        var params=request.getParameterMap();
+        if (params.isEmpty()) {
+            return ApiResponse.ok(kbScanService.codeContext(findingId, principal.id(), principal.superAdmin()), TraceIdFilter.currentTraceId(request));
+        }
+        if (params.size()!=1 || params.values().iterator().next().length!=1 ||
+                !(params.containsKey("stepId") || params.containsKey("occurrenceId"))) {
+            throw new cn.rvport.backend.common.error.ApiException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                    "FINDING_QUERY_INVALID","选择参数无效 / Invalid location selector");
+        }
+        return ApiResponse.ok(kbScanService.codeContext(findingId,principal.id(),principal.superAdmin(),
+                params.keySet().iterator().next(),params.values().iterator().next()[0]),TraceIdFilter.currentTraceId(request));
     }
 }

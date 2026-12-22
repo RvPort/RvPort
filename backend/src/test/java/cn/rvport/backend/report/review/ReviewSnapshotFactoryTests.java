@@ -209,4 +209,27 @@ class ReviewSnapshotFactoryTests {
             if("MANUAL".equals(i.origin())) assertThat(i.exclusionReasonEn()).isNull();
         });
     }
+
+    @Test void previousRowsAreIndexedOnceWithoutLosingAmbiguity() {
+        var candidates=new ArrayList<Map<String,Object>>();
+        for(int n=0;n<100;n++) {
+            var row=fact("KB_FINDING");
+            row.put("fingerprint","signature-"+n);
+            candidates.add(row);
+        }
+        var previous=new ArrayList<>(items(candidates,null,List.of()).stream().map(this::old).toList());
+        previous.add(previous.getFirst());
+        Collections.reverse(previous);
+        var accesses=new java.util.concurrent.atomic.AtomicInteger();
+        var counted=new AbstractList<Map<String,Object>>() {
+            public int size() { return previous.size(); }
+            public Map<String,Object> get(int n) { accesses.incrementAndGet();return previous.get(n); }
+        };
+        var next=items(candidates,base(source),counted);
+        assertThat(next.getFirst().inheritance()).containsEntry("reasonCode","MATCH_AMBIGUOUS");
+        assertThat(next.subList(1,100)).allSatisfy(item->
+                assertThat(item.inheritance()).containsEntry("inherited",true));
+        assertThat(accesses.get()).isLessThanOrEqualTo(previous.size()*2);
+    }
+
 }

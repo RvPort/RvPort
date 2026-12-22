@@ -183,7 +183,7 @@ class ReportAiReviewRuntimeExecutorReworkTests {
                     assertThat(input.path("findings").size()).isOne();
                     assertThat(input.at("/findings/0/id").asText()).isEqualTo("finding-1");
                     return Files.writeString(Files.createDirectories(ws.resolve("output")).resolve("enhanced.json"),
-                            "{\"findings\":[{\"id\":\"finding-1\"}]}");
+                            "{\"schemaVersion\":\"2.0\",\"findings\":[{\"id\":\"finding-1\"}]}");
                 });
         var reviewed = runtime.run(mixed, selection(actor, projectId), context);
         assertThat(reviewed.results()).hasSize(3).allSatisfy(result ->
@@ -317,4 +317,42 @@ class ReportAiReviewRuntimeExecutorReworkTests {
     }
 
 
+
+    @Test
+    void projectsOnlyThePinnedDictionaryAndChecksScannerIdentity(@TempDir Path dir) throws Exception {
+        var id=UUID.randomUUID();
+        var target=java.nio.file.Files.createDirectories(dir.resolve("input")).resolve("scan-result.json");
+        var mapper=mapper();
+        var header=ExecutorEnhancementProjector.skeleton(new java.io.ByteArrayInputStream("""
+          {"schemaVersion":"3.0","scan":{"sourceManifestSha256":"sha"},"steps":[{}],"files":[],"edges":[],
+           "findings":[{"id":"unselected"}],"diagnostics":[],"extensions":{}}
+          """.getBytes()),mapper);
+        for(String scenario:List.of("ok","mismatch","missing","version","legacy")){
+            try(var db=new cn.rvport.backend.testfixture.JooqMockDatabase()){
+                var reader=new cn.rvport.backend.kb.KbEvidenceReader(db.dsl(),mapper);
+                boolean legacy=scenario.equals("legacy");
+                var evidence=Map.of("evidence",(Object)Map.of("storageVersion",id.toString(),
+                        "schemaVersion",legacy?"2.0":"3.0","scannerFindingId","selected"));
+                var item=new ReviewItemSnapshot(id,"SCANNER","KB_FINDING",id,id,
+                        "key","h",evidence,"title","title","k","src/a.c",1,1,1,1,"sha",null,null,null,null,Map.of(),actor);
+                var base=switch(scenario) {
+                    case "missing","legacy" -> null;
+                    case "version" -> mapper.createObjectNode().put("schemaVersion","2.0");
+                    default -> header;
+                };
+                cn.rvport.backend.testfixture.KbVersionFixture.finding(db,scenario.equals("mismatch")?"other":"selected");
+                if(scenario.equals("ok")||legacy){
+                    if(!legacy) cn.rvport.backend.testfixture.KbVersionFixture.finding(db,"selected");
+                    int count=ExecutorEnhancementProjector.write(legacy?List.of(item):List.of(item,item),mapper,base,reader,target);
+                    assertThat(count).isEqualTo(legacy?1:2);
+                    var result=mapper.readTree(target.toFile());
+                    assertThat(result.at("/findings/0/id").asText()).isEqualTo("selected");
+                    assertThat(result.get("schemaVersion").asText()).isEqualTo("2.0");
+                    assertThat(result.toString()).doesNotContain("unselected","sourceManifestSha256","steps");
+                } else assertThatThrownBy(()->ExecutorEnhancementProjector.write(List.of(item),mapper,base,reader,target))
+                        .isInstanceOf(java.io.IOException.class).hasMessageContaining("MISMATCH");
+                db.verifyComplete();
+            }
+        }
+    }
 }

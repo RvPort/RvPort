@@ -9,7 +9,11 @@ import org.jooq.DSLContext;
 /** 一个批次的预算包括父记录、扩展和长文本块。按依赖顺序分组发送。 */
 public final class KbWriteBatch {
     public enum Target {
+        FILE("kb_version_files","version_id,file_path,byte_count,sha256"),
+        DEFINITION("kb_definitions","version_id,section,ref,seq"),
+        STEP_CHECK("kb_step_checks","version_id,finding_id,role,step_id,ordinal"),
         ENTITY("kb_evidence_entities", "version_id,finding_id,seq,section,field_name,value_seq,owner_type,owner_id,local_id,ordinal,file_path,line_start,column_start,line_end,column_end,kind,status,selection_status,configuration,from_step,to_step"),
+        MEMBER("kb_members","version_id,finding_id,seq,section,ref,ordinal"),
         VALUE("kb_evidence_values","version_id,finding_id,seq,position,parent,section,field_name,value_type,scalar_value"),
         TEXT("kb_evidence_text","version_id,finding_id,seq,position,chunk_no,content,sha256"),
         INDEX("kb_finding_index","version_id,finding_id,ordinal,scanner_id,category,severity,title,description,file_path,line_start,line_end,symbol,suggestion,fingerprint,primary_occurrence_id,matched_text,occurrence_count,fact_kind,confidence,finding_type,actionable,blocking,reachability,conclusion_status,policy_version,disposition,uncertain,evidence_sha256");

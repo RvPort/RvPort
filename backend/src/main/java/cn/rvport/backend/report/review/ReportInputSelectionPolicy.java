@@ -114,6 +114,7 @@ public class ReportInputSelectionPolicy {
                 java.util.Collections.unmodifiableMap(new LinkedHashMap<>(run)),List.of(),List.of());
         List<Map<String,Object>> findings=sources.findings(type,id);
         List<Map<String,Object>> candidates=new ArrayList<>();
+        var coverage=CoverageIndex.create(type,run);
         for(Map<String,Object> finding:findings) {
             if (type.equals("KB_FINDING") && !cn.rvport.backend.kb.KbCandidatePolicy.candidate(finding)) continue;
             var candidate=new LinkedHashMap<>(finding);
@@ -133,6 +134,7 @@ public class ReportInputSelectionPolicy {
                         "missingEvidence", "limitations", "analysisReasonCodes", "analysisLayers")) {
                     if (summary.containsKey(key)) evidence.put(key, summary.get(key));
                 }
+                if (coverage!=null) coverage.project(evidence,finding.get("filePath"));
                 if (!evidence.isEmpty()) candidate.put("analysisEvidence", java.util.Collections.unmodifiableMap(evidence));
             }
             candidates.add(java.util.Collections.unmodifiableMap(candidate));
@@ -140,6 +142,45 @@ public class ReportInputSelectionPolicy {
         return new Source(type,id,string(run.get("status")),string(run.get("resultSchemaVersion")),null,
                 java.util.Collections.unmodifiableMap(new LinkedHashMap<>(run)),List.copyOf(findings),List.copyOf(candidates));
     }
+    // 完整文件清单只在 Source.execution 保留一次。全清单摘要参与继承判定，
+    // 避免对每个候选重复规范化、哈希、入库及导出其他文件的覆盖记录。
+    private record CoverageIndex(Map<String,Object> summary, Map<String,Object> files) {
+        private static final com.fasterxml.jackson.databind.ObjectWriter ORDERED =
+                new com.fasterxml.jackson.databind.ObjectMapper()
+                        .writer(com.fasterxml.jackson.databind.SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
+
+        static CoverageIndex create(String type, Map<String,Object> run) {
+            if (!"KB_FINDING".equals(type) || !"3.0".equals(run.get("resultSchemaVersion"))
+                    || !(run.get("summary") instanceof Map<?,?> source)
+                    || !(source.get("coverage") instanceof Map<?,?> coverage)
+                    || !(coverage.get("files") instanceof List<?> rows)) return null;
+            var summary=new LinkedHashMap<String,Object>();
+            coverage.forEach((k,v)->summary.put(k.toString(),v));
+            summary.remove("files");
+            summary.put("manifestFileCount",rows.size());
+            try {
+                var digest=cn.rvport.backend.kb.KbEvidenceRows.digest();
+                ORDERED.writeValue(new java.security.DigestOutputStream(java.io.OutputStream.nullOutputStream(),digest),rows);
+                summary.put("manifestSha256",java.util.HexFormat.of().formatHex(digest.digest()));
+            } catch(java.io.IOException error) {
+                throw new IllegalStateException("REPORT_COVERAGE_INVALID",error);
+            }
+            var indexed=new java.util.HashMap<String,Object>();
+            for(Object row:rows) {
+                if (!(row instanceof Map<?,?> item) || !(item.get("path") instanceof String path)
+                        || indexed.putIfAbsent(path,item)!=null)
+                    throw new IllegalStateException("REPORT_COVERAGE_INVALID");
+            }
+            return new CoverageIndex(java.util.Collections.unmodifiableMap(summary),indexed);
+        }
+
+        void project(Map<String,Object> evidence,Object path) {
+            evidence.put("coverage",summary);
+            Object file=files.get(path);
+            if (file!=null) evidence.put("fileCoverage",file);
+        }
+    }
+
     private static String string(Object value) { return value==null?null:value.toString(); }
     private static <T extends Enum<T>> T enumValue(Class<T> type,Object value) {
         try { return value==null?null:Enum.valueOf(type,value.toString()); }

@@ -23,12 +23,30 @@ public final class KbEvidenceRows {
         this.batch = batch;
     }
 
+    public void definition(String section, String key, JsonNode value) {
+        batch.add(DEFINITION,version,section,key,next);
+        entity("DICT_"+section,null,"DICTIONARY",next,value);
+    }
+
+    public void member(String section, int ordinal, String ref) {
+        long seq = next++;
+        batch.add(ENTITY,version,finding,seq,section,section.toLowerCase(Locale.ROOT),seq,"CHAIN",
+                finding.toString(),null,ordinal,null,null,null,null,null,null,null,null,null,null,null);
+        batch.add(MEMBER,version,finding,seq,section,ref,ordinal);
+    }
+
+    public void check(String role, JsonNode id, int ordinal) {
+        if (!id.isTextual() || id.asText().isBlank()) throw new IllegalArgumentException("KB_STEP_ID_INVALID");
+        batch.add(STEP_CHECK,version,finding,role,id.asText(),ordinal);
+    }
+
     public void entity(String section, String field, String owner, long ordinal, JsonNode item) {
         long seq = next++;
         String local = text(item,"id");
         String config = text(item,"configuration");
         JsonNode location = item.path("location");
         if (location.isMissingNode()) location = item.path("primaryLocation");
+        if (section.equals("DICT_STEPS")) location = item.path("source");
         var span = location.path("span");
         var start = span.path("start");
         var end = span.path("end");

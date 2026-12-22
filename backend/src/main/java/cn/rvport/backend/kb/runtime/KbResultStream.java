@@ -33,6 +33,16 @@ public final class KbResultStream {
     private long occurrences;
     private int diagnostics;
     private JsonGenerator output;
+    private KbV3Import v3;
+
+    public KbResultStream expected(String versionName, Path sourceRoot) {
+        if ("3.0".equals(versionName)) v3 = new KbV3Import(version,batch,sourceRoot,sanitize);
+        else if ("2.0".equals(versionName)) v3=null;
+        else throw new IllegalArgumentException("KB_SCAN_SCHEMA_VERSION_INVALID");
+        return this;
+    }
+    String manifest() { return v3.manifest; }
+    String rawDigest() { return v3.rawDigest; }
 
     public KbResultStream(ObjectMapper mapper, BiFunction<String,String,String> sanitize, KbWriteBatch batch, UUID version) {
         this.mapper=mapper;
@@ -48,10 +58,12 @@ public final class KbResultStream {
             long size = Files.size(source);
             if (size > limit) throw new Limit(size,limit,"FILE_BYTES");
         }
+        var actual=KbEvidenceRows.digest();
         Path staged = Files.createTempFile(source.getParent(),"sanitized-", ".json");
         ObjectNode header = mapper.createObjectNode();
-        try {
-            try (var stream = bounded(Files.newInputStream(source),limit);
+        try (KbV3Import dictionary=v3) {
+            if (dictionary!=null) dictionary.prepare(source,limit,mapper);
+            try (var stream = new java.security.DigestInputStream(bounded(Files.newInputStream(source),limit),actual);
                  var parser = mapper.getFactory().createParser(stream);
                  var writer = mapper.getFactory().createGenerator(Files.newOutputStream(staged))) {
                 parser.enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
@@ -63,7 +75,22 @@ public final class KbResultStream {
                     String field=parser.currentName();
                     writer.writeFieldName(field);
                     var token=parser.nextToken();
-                    if ("findings".equals(field)) {
+                    if (v3!=null && KbV3Import.TABLES.contains(field)) {
+                        writer.writeStartArray();
+                        while (parser.nextToken()!=JsonToken.END_ARRAY) {
+                            ObjectNode row=(ObjectNode)unit(parser,field);
+                            if (!"files".equals(field)) {
+                                String ref=row.path("ref").asText();
+                                if (!ref.equals(v3.mapped(ref))) continue;
+                                v3.emitBefore(field,ref,writer);
+                            }
+                            writer.writeTree(row);
+                        }
+                        if (!"files".equals(field)) v3.emitBefore(field,null,writer);
+                        writer.writeEndArray();
+                    } else if (v3!=null && "extensions".equals(field)) {
+                        extension(parser,field,0);
+                    } else if ("findings".equals(field)) {
                         require(token==JsonToken.START_ARRAY);
                         array=true;
                         writer.writeStartArray();
@@ -72,13 +99,12 @@ public final class KbResultStream {
                             index.accept(item);
                         }
                         writer.writeEndArray();
-                    } else if ("diagnostics".equals(field) && token==JsonToken.START_ARRAY) {
+                    } else if ("diagnostics".equals(field)) {
+                        require(token==JsonToken.START_ARRAY);
                         var preview=header.putArray(field);
                         writer.writeStartArray();
                         while (parser.nextToken()!=JsonToken.END_ARRAY) {
-                            JsonNode row=unit(parser,field);
-                            writer.writeTree(row);
-                            if (++diagnostics<=10 && row.toString().length()<=2048) preview.add(row);
+                            diagnostic(parser,preview);
                         }
                         writer.writeEndArray();
                     } else {
@@ -88,7 +114,8 @@ public final class KbResultStream {
                     }
                 }
                 writer.writeEndObject();
-                require(array && "2.0".equals(header.path("schemaVersion").asText()) && parser.nextToken()==null);
+                require(array && (v3==null?"2.0":"3.0").equals(header.path("schemaVersion").asText()) && parser.nextToken()==null);
+                if (v3!=null) v3.verify(header,actual,findings);
             }
             var result=mapper.treeToValue(header,KbScannerResult.class);
             batch.flush();
@@ -139,12 +166,21 @@ public final class KbResultStream {
                         String name=parser.currentName();
                         out.writeFieldName(name);
                         if (out!=hash) hash.writeFieldName(name);
+                        if (v3!=null && "evidenceChain".equals(field))
+                            require(!"steps".equals(name) && !"edges".equals(name));
                         if (parser.nextToken()==JsonToken.START_ARRAY) {
-                            array(parser,rows,KbEvidenceRows.section(field),name,part.putArray(name),hash);
+                            String target=v3!=null && name.equals("stepRefs")?"steps":v3!=null && name.equals("edgeRefs")?"edges":name;
+                            array(parser,rows,KbEvidenceRows.section(field),name,part.putArray(target),hash);
                         } else part.set(name,write(parser,name,hash));
                     }
                     out.writeEndObject();
                     if (out!=hash) hash.writeEndObject();
+                    if (v3!=null && field.equals("evidenceChain")) {
+                        require(part.path("steps").isArray() && part.path("edges").isArray()
+                                && part.path("primaryPath").size()==1
+                                && part.path("rootStepId").equals(part.path("primaryPath").get(0)));
+                        part.putArray("primaryPath");
+                    }
                     rows.entity(KbEvidenceRows.section(field),field,"FINDING",0,part);
                 } else {
                     require(!field.equals("occurrences") || token==JsonToken.VALUE_NULL);
@@ -154,6 +190,8 @@ public final class KbResultStream {
             out.writeEndObject();
             if (out!=hash) hash.writeEndObject();
         }
+        if (v3!=null) require(root.hasNonNull("id") && root.hasNonNull("evidenceChain") &&
+                root.path("fact").path("primaryLocation").hasNonNull("file") && root.hasNonNull("conclusion") && count>0);
         var scalar=mapper.treeToValue(root,KbScannerResult.Finding.class);
         var input=mapping.apply(scalar);
         for (String key : List.of("fact","conclusion","evidenceChain")) {
@@ -171,9 +209,31 @@ public final class KbResultStream {
         if (output!=null) output.writeStartArray();
         int i=0;
         while (parser.nextToken()!=JsonToken.END_ARRAY) {
+            if (v3!=null && (field.equals("stepRefs") || field.equals("edgeRefs"))) {
+                boolean step=field.equals("stepRefs");
+                require(owner.equals("CHAIN") && parser.currentToken()==JsonToken.VALUE_STRING);
+                String original=parser.getText();
+                require(original.length()==66 && original.startsWith(step?"s:":"e:"));
+                String ref=v3.mapped(original);
+                hash.writeString(ref);
+                output.writeString(ref);
+                rows.member(step?"STEPS":"EDGES",i++,ref);
+                continue;
+            }
             JsonNode row=write(parser,field,hash);
+            if (v3!=null && "CHAIN".equals(owner)) {
+                if ("primaryPath".equals(field) || "impactStepIds".equals(field)) {
+                    rows.check(field,row,i);
+                    if (i==0 && "primaryPath".equals(field)) preview.add(row);
+                }
+                if ("breaks".equals(field)) {
+                    if (row.hasNonNull("fromStepId")) rows.check(field,row.get("fromStepId"),i);
+                    for (JsonNode id:row.path("candidateStepIds")) rows.check(field,id,i);
+                }
+            }
             if ("occurrences".equals(field)) {
                 require(row.isObject());
+                if (v3!=null) require(row.hasNonNull("id") && row.path("location").hasNonNull("file"));
                 if (preview.isEmpty() && row.hasNonNull("location")) preview.add(row);
             }
             rows.entity(KbEvidenceRows.section(field),field,owner,i++,row);
@@ -190,7 +250,63 @@ public final class KbResultStream {
         return node;
     }
 
-    private JsonNode unit(JsonParser parser,String field) throws IOException {
+    // 同一宏的聚合诊断可能引用几十万个证据。逐条净化后直写归档，
+    // 预览只在原有 2 KiB 范围内组装，超限放弃预览，不裁剪归档。
+    private void diagnostic(JsonParser p,ArrayNode preview) throws IOException {
+        boolean keep=++diagnostics<=10;
+        require(p.currentToken()==JsonToken.START_OBJECT);
+        ObjectNode small=mapper.createObjectNode();
+        int[] cost={64};
+        output.writeStartObject();
+        while (p.nextToken()!=JsonToken.END_OBJECT) {
+            String key=p.currentName();
+            output.writeFieldName(key);
+            var token=p.nextToken();
+            if (Set.of("refs","findingIds").contains(key)) {
+                require(token==JsonToken.START_ARRAY);
+                output.writeStartArray();
+                ArrayNode values=small.putArray(key);
+                while (p.nextToken()!=JsonToken.END_ARRAY) {
+                    JsonNode ref=node(p,key,new int[]{0},2);
+                    output.writeTree(ref);
+                    if (keep) {
+                        values.add(ref);
+                        keep=small.toString().length()<=2048;
+                    }
+                }
+                output.writeEndArray();
+            } else {
+                JsonNode value=node(p,key,cost,1);
+                output.writeTree(value);
+                if (keep) {
+                    small.set(key,value);
+                    keep=small.toString().length()<=2048;
+                }
+            }
+        }
+        output.writeEndObject();
+        if (keep && small.toString().length()<=2048) preview.add(small);
+    }
+
+    private void extension(JsonParser p,String field,int depth) throws IOException {
+        if (depth>100) throw new Limit(depth,100,"DEPTH");
+        if (p.currentToken()==JsonToken.START_ARRAY) {
+            output.writeStartArray();
+            while (p.nextToken()!=JsonToken.END_ARRAY) extension(p,field,depth+1);
+            output.writeEndArray();
+        } else if (p.currentToken()==JsonToken.START_OBJECT) {
+            output.writeStartObject();
+            while (p.nextToken()!=JsonToken.END_OBJECT) {
+                String key=p.currentName();
+                output.writeFieldName(key);
+                p.nextToken();
+                extension(p,key,depth+1);
+            }
+            output.writeEndObject();
+        } else output.writeTree(unit(p,field));
+    }
+
+    JsonNode unit(JsonParser parser,String field) throws IOException {
         return node(parser,field,new int[]{0},0);
     }
 
@@ -206,6 +322,7 @@ public final class KbResultStream {
                     p.nextToken();
                     object.set(key,node(p,key,cost,depth+1));
                 }
+                if (v3!=null) KbV3Import.location(object);
                 return object;
             }
             case START_ARRAY -> {

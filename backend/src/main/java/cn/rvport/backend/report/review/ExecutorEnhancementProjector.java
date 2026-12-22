@@ -16,14 +16,18 @@ import java.util.Map;
 public final class ExecutorEnhancementProjector {
     private ExecutorEnhancementProjector() {}
 
-    static ObjectNode skeleton(InputStream input, ObjectMapper mapper) throws IOException {
+    public static ObjectNode skeleton(InputStream input, ObjectMapper mapper) throws IOException {
         var root = mapper.createObjectNode();
         try (var parser = mapper.getFactory().createParser(input)) {
             if (parser.nextToken() != JsonToken.START_OBJECT) throw new IOException("KB_SCAN_RESULT_INVALID");
             while (parser.nextToken() != JsonToken.END_OBJECT) {
                 String field = parser.currentName();
                 parser.nextToken();
-                if ("findings".equals(field)) parser.skipChildren();
+                if (List.of("findings","steps","edges","files","extensions").contains(field)) parser.skipChildren();
+                else if ("diagnostics".equals(field)) {
+                    parser.skipChildren();
+                    root.putArray(field);
+                }
                 else root.set(field, mapper.readTree(parser));
             }
         }
@@ -55,6 +59,14 @@ public final class ExecutorEnhancementProjector {
         if (base instanceof ObjectNode object) root.setAll(object);
         else root.put("schemaVersion", "2.0");
         root.remove("findings");
+        if ("3.0".equals(root.path("schemaVersion").asText())) {
+            root.put("schemaVersion","2.0");
+            if (root.get("scan") instanceof ObjectNode scan) {
+                var copy=scan.deepCopy();
+                copy.remove("sourceManifestSha256");
+                root.set("scan",copy);
+            }
+        }
         var summary = root.path("summary") instanceof ObjectNode value ? value.deepCopy() : mapper.createObjectNode();
         summary.put("findings", count);
         summary.put("countUnit", "finding");
@@ -67,6 +79,8 @@ public final class ExecutorEnhancementProjector {
             KbEvidenceReader reader, Path target) throws IOException {
         var selected = selected(items);
         var root = header(base, mapper, selected.size());
+        cn.rvport.backend.kb.KbSkillWriter adapter=null;
+        java.util.UUID pinned=null;
         try (var output = mapper.getFactory().createGenerator(target.toFile(), com.fasterxml.jackson.core.JsonEncoding.UTF8)) {
             output.writeStartObject();
             for (var entry : root.properties()) output.writeObjectField(entry.getKey(), entry.getValue());
@@ -76,9 +90,16 @@ public final class ExecutorEnhancementProjector {
                 if (version == null) {
                     output.writeObject(evidence(item).get("finding"));
                 } else {
-                    var finding = reader.full(version, item.sourceRefId());
+                    var finding = reader.reconstruct(version, item.sourceRefId(),false);
                     if (!findingId(item).equals(finding.get("id"))) throw new IOException("REPORT_KB_FINDING_ID_MISMATCH");
-                    output.writeObject(finding);
+                    if ("3.0".equals(evidence(item).get("schemaVersion")) || base!=null && "3.0".equals(base.path("schemaVersion").asText())) {
+                        if (base==null || !"3.0".equals(base.path("schemaVersion").asText())) throw new IOException("REPORT_KB_VERSION_MISMATCH");
+                        if (!version.equals(pinned)) {
+                            pinned=version;
+                            adapter=new cn.rvport.backend.kb.KbSkillWriter(output,target.getParent().resolveSibling("source"),reader,version);
+                        }
+                        adapter.write(finding);
+                    } else output.writeObject(finding);
                 }
             }
             output.writeEndArray();
