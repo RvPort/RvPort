@@ -14,6 +14,7 @@ import { renderWithQueryClient } from '@/test/test-utils'
 
 import { assessmentReviewQueryKeys as keys } from '../../../assessmentReviewQueryKeys'
 import AssessmentWorkspace from './AssessmentWorkspace'
+import HistoricalAssessmentReport from './HistoricalAssessmentReport'
 
 const api = vi.hoisted(() => ({
   getModelStageAssignments: vi.fn(),
@@ -22,13 +23,15 @@ const api = vi.hoisted(() => ({
   getAssessmentInputPreview: vi.fn(),
   generateAssessment: vi.fn(),
   getProjectTask: vi.fn(),
+  getProjectTaskLogContent: vi.fn(),
+  getProjectTaskLogIncrements: vi.fn(),
   getProjectEvaluationReport: vi.fn(),
   getProjectEvaluationReports: vi.fn(),
   getAssessmentConfirmations: vi.fn()
 }))
 vi.mock('@/api/admin/models', () => ({ getModelStageAssignments: api.getModelStageAssignments }))
 vi.mock('@/api/project/assessment-review', () => api)
-vi.mock('@/api/project/build-validation', () => ({ getProjectTask: api.getProjectTask }))
+vi.mock('@/api/project/build-validation', () => api)
 vi.mock('@/api/project/assessment-report', () => ({
   getProjectEvaluationReport: api.getProjectEvaluationReport,
   getProjectEvaluationReports: api.getProjectEvaluationReports,
@@ -52,8 +55,27 @@ const props = {
   onFooterChange: vi.fn()
 }
 const render = () => renderWithQueryClient(<AssessmentWorkspace {...props} />)
+function increment(content: string) {
+  return {
+    latestEventId: 5,
+    hasMore: false,
+    logs: { stdout: { content }, merged: { content }, stderr: { content: '' } }
+  }
+}
+
+const trace = [
+  '[STDOUT] {"type":"turn_start"}',
+  '[STDOUT] {"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"检查候选项"}}',
+  '[STDOUT] {"type":"tool_execution_start","toolCallId":"t","toolName":"bash","args":{"command":"ls src"}}',
+  '[STDOUT] {"type":"tool_execution_end","toolCallId":"t","result":{"content":[{"type":"text","text":"example.c"}]}}',
+  '[STDOUT] {"type":"turn_end"}',
+  ''
+].join('\n')
+
 beforeEach(() => {
   vi.clearAllMocks()
+  api.getProjectTaskLogContent.mockResolvedValue({ logs: {} })
+  api.getProjectTaskLogIncrements.mockResolvedValue(increment(trace))
   api.getModelStageAssignments.mockResolvedValue([])
   window.localStorage.clear()
   api.getAssessmentReadiness.mockResolvedValue(createAssessmentReadiness())
@@ -92,6 +114,48 @@ beforeEach(() => {
 })
 
 describe('existing assessment workspace with server generation', () => {
+  it.each(['current', 'historical'])(
+    'renders migration and issue details with distinct keys for a %s report',
+    async (view) => {
+      const report = createEvaluationReport({
+        id: 'report-1',
+        projectId: 'p',
+        artifacts: [
+          {
+            id: 'migration',
+            artifactType: 'MIGRATION_REPORT_JSON',
+            contentType: 'application/json',
+            createdAt: '2026-12-01T00:00:00Z',
+            sha256: 'a'.repeat(64),
+            sizeBytes: 2,
+            summary: {}
+          }
+        ]
+      })
+      api.getProjectEvaluationReport.mockResolvedValue(report)
+      api.getAssessmentLatest.mockResolvedValue(
+        createAssessmentLatest({ currentReport: createAssessmentRun() })
+      )
+      const errors = vi.spyOn(console, 'error')
+      try {
+        if (view === 'current') {
+          render()
+        } else {
+          renderWithQueryClient(
+            <HistoricalAssessmentReport projectId="p" reportId={report.id} active />
+          )
+        }
+        expect(await screen.findByText('报告引用的迁移运行')).toBeVisible()
+        expect(screen.getByLabelText('报告问题浏览')).toHaveAttribute('data-report-id', report.id)
+        expect(errors.mock.calls.map(([message]) => message)).not.toContainEqual(
+          expect.stringContaining('two children with the same key')
+        )
+      } finally {
+        errors.mockRestore()
+      }
+    }
+  )
+
   it('ignores local generated flags and renders actual zero-candidate eligibility', async () => {
     window.localStorage.setItem('rvport:assessment-workspace-generated:p', 'true')
     render()
@@ -115,6 +179,7 @@ describe('existing assessment workspace with server generation', () => {
     expect(screen.queryByRole('radio')).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: '修改配置' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '生成评估报告' })).not.toBeInTheDocument()
+    expect(api.getProjectTaskLogIncrements).not.toHaveBeenCalled()
     expect(api.generateAssessment.mock.calls[0][1].mode).toBe('STANDARD')
     expect(props.onConfirmedChange).toHaveBeenCalledWith(false)
     expect(props.onReportVisibleChange).toHaveBeenLastCalledWith(false)
@@ -229,6 +294,16 @@ describe('existing assessment workspace with server generation', () => {
     )
     expect(await screen.findByText('正在生成评估报告')).toBeVisible()
     expect(screen.getByText('AI 增强报告')).toBeVisible()
+    const command = await screen.findByRole('button', { name: /执行命令.*ls src/ })
+    expect(screen.getByText('检查候选项')).toBeVisible()
+    expect(screen.queryByText('example.c')).not.toBeInTheDocument()
+    await userEvent.click(command)
+    expect(await screen.findByText('example.c')).toBeVisible()
+    expect(api.getProjectTaskLogIncrements).toHaveBeenCalledWith('new-baseline-task', {
+      afterEventId: 0,
+      limit: 500
+    })
+    expect(api.getProjectTaskLogContent).not.toHaveBeenCalled()
     expect(screen.getByRole('link', { name: '查看日志' })).toHaveAttribute(
       'href',
       '/projects/p/tasks/new-baseline-task/logs'
@@ -339,6 +414,14 @@ describe('existing assessment workspace with server generation', () => {
     render()
     expect(await screen.findByRole('heading', { name: '报告与问题清单' })).toBeInTheDocument()
     expect(await screen.findByText('模型服务不可用')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '生成日志' })).toHaveAttribute(
+      'href',
+      '/projects/p/tasks/task-1/logs'
+    )
+    expect(screen.getByRole('link', { name: '查看日志' })).toHaveAttribute(
+      'href',
+      '/projects/p/tasks/failed/logs'
+    )
     const download = await screen.findByRole('link', { name: '下载 JSON' })
     expect(download).toHaveAttribute('href', '/api/reports/report-1/download?format=JSON')
     expect(screen.getByLabelText('报告操作')).toContainElement(download)
@@ -535,14 +618,64 @@ describe('enhancement summary on generation panel', () => {
     expect(log).toHaveAttribute('href', '/projects/p/tasks/task-1/logs')
   })
 
-  it('omits enhancement line for standard runs', async () => {
-    api.getAssessmentLatest.mockResolvedValue(
-      createAssessmentLatest({
-        currentReport: createAssessmentRun({ mode: 'STANDARD', status: 'SUCCEEDED' })
+  it.each(['current', 'history'])(
+    'lazily replays partial %s AI execution records',
+    async (view) => {
+      const run = createAssessmentRun({ mode: 'AI_ENHANCED', taskId: 'ai-task' })
+      api.getAssessmentLatest.mockResolvedValue(createAssessmentLatest({ currentReport: run }))
+      api.getProjectTask.mockResolvedValue({
+        ...createReportTask(),
+        id: run.taskId,
+        status: 'SUCCEEDED'
       })
-    )
-    render()
-    await screen.findByText('普通报告已生成')
-    expect(screen.queryByText(/AI 建议 ·/)).not.toBeInTheDocument()
-  })
+      api.getProjectTaskLogIncrements.mockResolvedValue(
+        increment(trace + '[STDOUT] {"type":…[truncated 400 chars]')
+      )
+      if (view === 'current') render()
+      else {
+        api.getProjectEvaluationReport.mockResolvedValue(
+          createEvaluationReport({
+            id: 'old',
+            projectId: 'p',
+            useAiEnhancement: true,
+            taskId: run.taskId
+          })
+        )
+        renderWithQueryClient(<HistoricalAssessmentReport projectId="p" reportId="old" active />)
+      }
+      const toggle = await screen.findByRole('button', { name: '执行记录' })
+      expect(api.getProjectTaskLogContent).not.toHaveBeenCalled()
+      expect(api.getProjectTaskLogIncrements).not.toHaveBeenCalled()
+      await userEvent.click(toggle)
+      expect(await screen.findByText('检查候选项')).toBeVisible()
+      expect(screen.getByText(/部分执行记录不完整/)).toBeVisible()
+      expect(screen.getByText('任务已完成')).toBeVisible()
+      expect(screen.queryByText(/truncated/)).not.toBeInTheDocument()
+      expect(api.getProjectTaskLogContent.mock.calls[0][0]).toBe(run.taskId)
+      expect(api.getProjectTaskLogIncrements.mock.calls[0][0]).toBe(run.taskId)
+      await userEvent.click(toggle)
+      expect(screen.queryByText('检查候选项')).not.toBeInTheDocument()
+    }
+  )
+
+  it.each(['STANDARD', 'AI_ENHANCED'] as const)(
+    'uses only stages when %s required no AI review',
+    async (mode) => {
+      api.getAssessmentLatest.mockResolvedValue(
+        createAssessmentLatest({
+          currentReport: createAssessmentRun({
+            mode,
+            aiSummary: mode === 'STANDARD' ? {} : { execution: 'NOT_REQUIRED' }
+          })
+        })
+      )
+      render()
+      await screen.findByText(mode === 'STANDARD' ? '普通报告已生成' : 'AI 增强报告已生成')
+      await userEvent.click(screen.getByRole('button', { name: '执行记录' }))
+      expect(await screen.findByText(/暂无阶段进度记录/)).toBeVisible()
+      expect(api.getProjectTaskLogIncrements).not.toHaveBeenCalled()
+      expect(api.getProjectTaskLogContent).not.toHaveBeenCalled()
+      expect(screen.queryByText(/AI 建议 ·/)).not.toBeInTheDocument()
+    }
+  )
 })

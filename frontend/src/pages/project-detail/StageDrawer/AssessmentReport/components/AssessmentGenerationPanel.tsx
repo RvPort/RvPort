@@ -24,6 +24,7 @@ import { projectQueryKeys } from '../../../queryKeys'
 import PreviousAnalysis from '../../components/PreviousAnalysis'
 import StageExecution from '../../components/StageExecution'
 import StageStateNotice from '../../components/StageStateNotice'
+import TaskExecutionRecord from '../../components/TaskExecutionRecord'
 import {
   isReportAiResourceFailure,
   reportGenerationFailureText,
@@ -307,6 +308,7 @@ export default function AssessmentGenerationPanel({
         <StageExecution
           projectId={projectId}
           taskId={generationTaskId}
+          traceEnabled={active && submittedRun?.mode === 'AI_ENHANCED'}
           showLogAction={false}
           task={task}
           status={status}
@@ -337,6 +339,7 @@ export default function AssessmentGenerationPanel({
       <StageExecution
         projectId={projectId}
         taskId={generationTaskId}
+        traceEnabled={active && submittedRun?.mode === 'AI_ENHANCED'}
         showLogAction={false}
         task={failedTask}
         status={status}
@@ -505,9 +508,6 @@ export default function AssessmentGenerationPanel({
               {currentRun.enhancementSummary.counts.ADJUST}
             </span>
           ) : null}
-          {currentRun.taskId ? (
-            <TaskLogLink projectId={projectId} taskId={currentRun.taskId} label="生成日志" />
-          ) : null}
           {report ? (
             <>
               <Button
@@ -539,6 +539,20 @@ export default function AssessmentGenerationPanel({
       </header>
       {generationFeedback}
       {failureNotice}
+      {active && !changingReport && currentRun.taskId ? (
+        <TaskExecutionRecord
+          key={currentRun.taskId}
+          projectId={projectId}
+          taskId={currentRun.taskId}
+          task={task?.id === currentRun.taskId && task.status === 'SUCCEEDED' ? task : undefined}
+          status="SUCCEEDED"
+          finishedAt={report?.generatedAt}
+          traceEnabled={
+            currentRun.mode === 'AI_ENHANCED' && currentRun.aiSummary?.execution !== 'NOT_REQUIRED'
+          }
+          logLabel="生成日志"
+        />
+      ) : null}
       {generation.report.isPending ? (
         <ContentState kind="loading" description="正在读取固定报告" />
       ) : generation.report.isError ? (
@@ -550,7 +564,11 @@ export default function AssessmentGenerationPanel({
           {report.artifacts?.some(
             (artifact) => artifact.artifactType === 'MIGRATION_REPORT_JSON'
           ) && projectId ? (
-            <ReportMigrationSummary key={report.id} projectId={projectId} reportId={report.id} />
+            <ReportMigrationSummary
+              key={`migration-summary:${report.id}`}
+              projectId={projectId}
+              reportId={report.id}
+            />
           ) : null}
           <AssessmentReviewBrowser
             key={report.id}

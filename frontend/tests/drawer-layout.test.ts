@@ -88,7 +88,7 @@ describe('Drawer column layouts', () => {
 
   it('truncates action summaries to the available width on one line', () => {
     const { css } = compile(
-      'src/pages/project-detail/MigrationRun/components/MigrationTurns.module.scss'
+      'src/pages/project-detail/components/ExecutionTrace/MigrationTurns.module.scss'
     )
     const rule = css.match(/\.summary\s*\{([^}]+)\}/)?.[1]
     expect(rule).toContain('white-space: nowrap;')

@@ -2,6 +2,7 @@ import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { getProjectTask } from '@/api/project/build-validation'
 import { renderWithStrictQueryClient as renderWithQueryClient } from '@/test/strict-mode-utils'
 import type { ProjectDomainLatest } from '@/types/project'
 import type {
@@ -12,6 +13,10 @@ import type {
 import { projectQueryKeys } from '../../queryKeys'
 import { StagePresentationContext } from '../components/StagePresentationContext'
 import KnowledgeBase from '.'
+
+vi.mock('@/api/project/build-validation', () => ({
+  getProjectTask: vi.fn(async () => ({ startedAt: '2026-07-22T00:00:00Z', status: 'SUCCEEDED' }))
+}))
 
 const {
   getProjectKnowledgeBaseScans,
@@ -373,6 +378,23 @@ describe('Knowledge base stage drawer', () => {
     expect(screen.queryByText('扫描记录')).not.toBeInTheDocument()
   })
 
+  it('shows scan progress by task only when execution history is opened', async () => {
+    const { queryClient } = renderKnowledgeBase()
+    const toggle = await screen.findByRole('button', { name: '执行记录' })
+    expect(getProjectTask).not.toHaveBeenCalled()
+    queryClient.setQueryData(projectQueryKeys.taskActivity('project-1', 'task-1'), [
+      { id: 1, date: '2026-07-22T00:00:00Z', message: '正在导入扫描发现' }
+    ])
+    await userEvent.click(toggle)
+    expect(await screen.findByText('正在导入扫描发现')).toBeVisible()
+    expect(getProjectTask).toHaveBeenCalledWith('task-1')
+    expect(screen.getByText('任务已完成')).toBeVisible()
+    expect(screen.getByRole('link', { name: '查看完整日志' })).toHaveAttribute(
+      'href',
+      '/projects/project-1/tasks/task-1/logs'
+    )
+  })
+
   it('keeps a running scan in the execution state', async () => {
     renderKnowledgeBase({ ...scan, status: 'RUNNING' })
     expect(await screen.findByText('知识库扫描正在执行')).toBeInTheDocument()
@@ -381,7 +403,7 @@ describe('Knowledge base stage drawer', () => {
       'min(100vw, 1040px)'
     )
     expect(screen.getByRole('region', { name: '执行动态' })).toContainElement(
-      screen.getByRole('button', { name: '查看原始日志' })
+      screen.getByRole('link', { name: '查看原始日志' })
     )
     expect(
       screen
@@ -419,7 +441,7 @@ describe('Knowledge base stage drawer', () => {
 
     expect(await screen.findByText('知识库扫描执行失败')).toBeInTheDocument()
     expect(screen.getByText('KB Scanner 执行失败')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '查看原始日志' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '查看原始日志' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '查看历史记录' })).toHaveClass('ant-btn-link')
     expect(screen.getByRole('button', { name: '重新执行知识库扫描' })).toHaveClass(
       'ant-btn-primary'
@@ -535,10 +557,18 @@ describe('Knowledge base stage drawer', () => {
     })
     await waitFor(() => expect(getProjectKnowledgeBaseScans).toHaveBeenCalledTimes(2))
     expect(getProjectKnowledgeBaseScanLatest).toHaveBeenCalledTimes(1)
-
+    getProjectKnowledgeBaseScan.mockResolvedValueOnce({
+      ...scan,
+      id: 'scan-history-1',
+      taskId: 'old-task'
+    })
     await user.click(screen.getByRole('button', { name: '查看' }))
     expect(await screen.findByText('扫描记录概览')).toBeInTheDocument()
     expect(screen.getByText('只读记录')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '查看完整日志' })).toHaveAttribute(
+      'href',
+      '/projects/project-1/tasks/old-task/logs'
+    )
     expect(screen.queryByRole('button', { name: '重新扫描' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '生成 AI 建议' })).not.toBeInTheDocument()
     await user.click(await screen.findByRole('button', { name: 'src/simd.cpp' }))

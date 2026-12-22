@@ -75,7 +75,6 @@ export default function ManualRepair(props: StageDrawerProps) {
   )
   return (
     <StageSurface
-      executionLogs
       visible={visible}
       onClose={onClose}
       title={

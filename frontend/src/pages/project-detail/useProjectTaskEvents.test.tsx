@@ -702,7 +702,10 @@ describe('useProjectTaskEvents', () => {
       })
     )
 
-    await waitFor(() => expect(invalidateQueries).toHaveBeenCalledTimes(5))
+    await waitFor(() => expect(invalidateQueries).toHaveBeenCalledTimes(6))
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: projectQueryKeys.knowledgeBaseScan('scan-1')
+    })
     expect(invalidateQueries).toHaveBeenCalledWith({
       queryKey: ['assessment-review', 'project', 'project-1']
     })
@@ -1049,6 +1052,9 @@ describe('useProjectTaskEvents', () => {
     )
     expect(invalidateQueries).toHaveBeenCalledWith({
       queryKey: ['project-dependency-analyses', 'project-1']
+    })
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: projectQueryKeys.evaluationReport('report-1')
     })
     expect(invalidateQueries).toHaveBeenCalledWith({
       queryKey: ['project-evaluation-reports', 'project-1']
