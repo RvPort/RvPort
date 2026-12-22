@@ -2,12 +2,12 @@
 
 ## Purpose
 
-定义完整 staged pipeline 如何确定性投影为现有 schema 1.0、JSON/HTML/log 三个固定 artifact，以及默认 CLI 切换、差异门禁、Legacy 隔离和独立容器验收所必须遵守的兼容边界。
+定义完整 staged pipeline 如何选择并生成单一版本的扫描结果（默认 V2，显式支持 V1、V2、V3），固定 JSON、HTML 和日志三项制品的发布规则，并规定投影索引复用、按需构图、差异验证、Legacy 隔离和独立容器验收的兼容边界。
 
 ## Requirements
 
 ### Requirement: 正式 Projector 必须生成现有 schema 1.0 结果和三个 artifact
-版本选择器 SHALL 把同一次 staged scan 的 ScanContext、WorkspaceSnapshot、KnowledgeSnapshot、FrontendSnapshot、NormalizedSnapshot、AnalysisSnapshot、DetectionSnapshot、ClassificationSnapshot、AssessmentSnapshot 和 Diagnostic 直接交给所选版本的独立 Projector。ScanRequest/ScanContext SHALL 接受结果版本 `1.0` 或 `2.0`，未指定时 MUST 使用 `2.0`；v1 Projector SHALL 保持 `schemaVersion: "1.0"` 及既有顶层语义，v2 Projector SHALL 从内部 snapshots 直接生成 `kb-scanner-report-schema-v2`，MUST NOT 读取、解析或转换 v1 JSON。两种版本均 SHALL 使用现有 `scan-result.json`、`scan-report.html`、`scan.log` artifact 名称，同一次 scan MUST NOT 创建第二个主结果；v1 SHALL 作为显式兼容和回滚版本保留。
+版本选择器 SHALL 把同一次 staged scan 的 ScanContext、WorkspaceSnapshot、KnowledgeSnapshot、FrontendSnapshot、NormalizedSnapshot、AnalysisSnapshot、DetectionSnapshot、ClassificationSnapshot、AssessmentSnapshot 和 Diagnostic 直接交给所选版本的独立 Projector。ScanRequest/ScanContext SHALL 接受结果版本 `1.0`、`2.0` 或 `3.0`，未指定时 MUST 使用 `2.0`；v1 Projector SHALL 保持 `schemaVersion: "1.0"` 及既有顶层语义，v2 Projector SHALL 从内部 snapshots 直接生成 `kb-scanner-report-schema-v2`，MUST NOT 读取、解析或转换 v1 JSON。v3 Projector SHALL 直接从 staged snapshots 满足 kb-scanner-report-schema-v3，三个版本均 SHALL 使用现有 `scan-result.json`、`scan-report.html`、`scan.log` artifact 名称，同一次 scan MUST NOT 创建第二个主结果；v1 SHALL 作为显式兼容和回滚版本保留。
 
 #### Scenario: 默认扫描成功投影
 - **WHEN** 用户未显式选择结果版本，且完整 staged pipeline 对受支持项目完成静态扫描
@@ -44,8 +44,12 @@
 - **THEN** 调用方 SHALL 能显式选择 v1 并取得既有合同和 artifact
 - **AND** 回滚 MUST NOT 要求修改扫描知识、Evidence Graph、事实数据、检测策略或上游 snapshots
 
+#### Scenario: 显式 V3 与失败回退
+- **WHEN** 请求 3.0 或其投影、校验、发布任一步失败
+- **THEN** SHALL 只运行 V3 Projector，成功发布同名三制品，失败恢复上一完整集合并非零退出，不得中转或自动改用 V2。
+
 ### Requirement: v1/v2 版本选择和发布边界必须具有独立回归门禁
-版本值验证、默认选择、显式委托、固定 artifact 名称、单版本输出、渲染一致性、失败不回退和原子发布/回滚 SHALL 分别由隔离 unit tests 覆盖，并 SHALL 由 v1 consumer contract 与 v2 JSON Schema/component tests 共同验证。共享 artifact publisher MAY 被两个 Projector 复用，但 MUST NOT 合并或转换两个版本的 mapper、report model 或 renderer。
+版本值验证、默认选择、显式委托、固定 artifact 名称、单版本输出、渲染一致性、失败不回退和原子发布/回滚 SHALL 分别由隔离 unit tests 覆盖，并 SHALL 由 v1 consumer contract 与 v2 JSON Schema/component tests 共同验证。新增版本 SHALL 独立覆盖 V3 Schema 和引用验证。共享 artifact publisher MAY 被两个 Projector 复用，但 MUST NOT 合并或转换两个版本的 mapper、report model 或 renderer。
 
 #### Scenario: 版本选择器只负责委托
 - **WHEN** 单元测试分别请求默认、`1.0`、`2.0` 和不支持的版本
@@ -56,6 +60,40 @@
 - **WHEN** 独立容器对同一确定性 staged fixture 分别运行显式 v1 和显式 v2
 - **THEN** v1 artifact SHALL 继续通过现有 schema 1.0 consumer contract，v2 artifact SHALL 通过 schema 2.0 与 Finding 内引用完整性合同
 - **AND** 两次扫描都 SHALL 使用固定 artifact 名称且各自只发布一个版本
+
+#### Scenario: 新旧版本矩阵
+- **WHEN** 依次选择缺省、1.0、2.0、3.0 和未知值
+- **THEN** SHALL 分别只调用 V2、V1、V2、V3 和零个投影器；未知值在分析前拒绝。
+
+### Requirement: 报告端点复用与代次隔离
+V2 和 V3 SHALL 复用最终封存的实体、关系及证据索引，并以受统一预算约束的轻量缓存复用跨批端点。缓存及读写策略 MUST NOT 改变已有协议、分析结论、证据完整性或发布边界。
+
+#### Scenario: 多批次共享定义和覆盖
+- **WHEN** 同一宏定义被多批调用引用，后续快照又以相同 ID 覆盖实体、事实或位置
+- **THEN** 同一视图内 SHALL 仅批查缓存未命中项，按最终可见实体的直接证据、唯一事实引用和实际位置解析端点；旧视图的命中和未定位结果 MUST NOT 泄漏到新视图。
+
+#### Scenario: 轻量字段无法确定结果
+- **WHEN** 事实含多个证据、追加项遮盖原行、无位置、无封存索引或缓存受压
+- **THEN** SHALL 依既有解析语义取回必要正文或保留原始缺口。逐出后重读 SHALL 与冷缓存结果一致，不得把缺失信息变为已验证结论。
+
+#### Scenario: 物理读取和批写顺序改变
+- **WHEN** 关系按物理位置读取、分批写弧或采用内部整数编号
+- **THEN** SHALL 恢复原稳定关系 ID、段内顺序和路径顺序。正文损坏或代次无效 SHALL 按原规则失败，内部编号不得进入对外制品。
+
+### Requirement: 按需构图与全量构图等价
+Scanner SHALL 实现同版本全量和按需两条报告构图路径。按需路径 MUST 能从所有合法锚点取得完整候选邻接，并在既有遍历预算内保持逐发现结果一致。
+
+#### Scenario: 从中间证据或反向关系开始
+- **WHEN** 锚点为宏替换、包含位置或架构守卫，多个实体共享端点且调用者及编译配置不同
+- **THEN** SHALL 保留反向守卫、关系分段、宏作用域、分支选择和配置过滤。各查询独立应用深度、访问和路径限制，根、主路径、影响、incoming、断点、环路、诊断及未知状态均与全量路径一致。
+
+#### Scenario: 稀疏与密集输入的选路
+- **WHEN** 已测得低触达、高触达和超大扇出工作负载的完整性及成本
+- **THEN** 仅在语义等价、资源合规且有实测净收益的适用范围内 SHALL 启用按需路径。收益未证实或快照不支持时 SHALL 使用同协议全量路径，选路不得要求事先构建完整报告图。
+
+#### Scenario: 构图切换或不可恢复错误
+- **WHEN** 需要切换构图策略，或发生校验失败、损坏、取消、资源硬限制或发布错误
+- **THEN** 策略切换 SHALL 隔离并撤销未发布代次。不可恢复错误 SHALL 沿用原失败与回滚语义，禁止跳过损坏记录、混合两次输出或自动切换协议。
 
 ### Requirement: Classification 必须确定性投影为兼容 Finding
 Projection Policy SHALL 以版本化、code-owned 的 detector/observation/classification 映射产生现有 Finding 字段；每个发布 Finding SHALL 引用一个语义根因，确定性选择主 Evidence，并在 `trace` 中保留其他 Evidence、KnowledgeEntry、Relation 和 ProofPath 的稳定引用、状态、完整性与 producer。Projector MUST NOT 读取 Legacy YAML、Legacy DTO、源码或构建文件来补猜映射。

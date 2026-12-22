@@ -1,0 +1,1076 @@
+{
+  "schemaVersion": "1.0",
+  "tool": {
+    "name": "kb-scanner",
+    "version": "0.1.0"
+  },
+  "rulePack": {
+    "id": "riscv-porting-rules",
+    "version": "2026.06"
+  },
+  "project": {
+    "root": "/work/mini",
+    "scanMode": "source_context",
+    "targetArch": "riscv64",
+    "includeInactiveBranches": false,
+    "compileCommands": null,
+    "compileContexts": {}
+  },
+  "summary": {
+    "files": 2,
+    "findings": 5,
+    "issues": 5,
+    "hints": 0,
+    "blocking": 0,
+    "portabilityGaps": 0,
+    "inactiveOrGuarded": 0,
+    "referenceSources": 5,
+    "references": 0,
+    "high": 5,
+    "extensions": {
+      "org.rvport.kb-scanner.scan-scope": {
+        "version": "kb-exclusion-v1",
+        "effectiveRulesDigest": "bbefe9edc2fa7ace987f3fa6a0f1f0d77c5dd7d8d541c494f0fbc852d0930f2e",
+        "visitedDirectoryCount": 1,
+        "encounteredFileCount": 2,
+        "prunedDirectoryCount": 0,
+        "excludedFileCount": 0,
+        "authorizedFileCount": 2,
+        "excludedDescendantFileCount": null,
+        "denominatorKnown": false,
+        "analyzedFileCount": null,
+        "analysisCountKnown": false,
+        "limitation": "排除子树未遍历，子树文件数及实际解析文件数未知。",
+        "limitation_en": "Excluded subtrees were not traversed; descendant and parsed file counts are unknown.",
+        "reasonCodes": [],
+        "dependencyReadFileCount": null,
+        "prunedDirectoryExamples": [],
+        "discoveryComplete": true,
+        "directoryNameRuleCount": 2,
+        "relativePathRuleCount": 0,
+        "unobservedRuleCount": 2,
+        "prunedExamplesOmittedCount": 0
+      }
+    },
+    "readiness": {
+      "state": "provisional",
+      "confidence": "unknown",
+      "dimensions": {
+        "input_completeness": "unknown",
+        "target_reachability": "unknown",
+        "x86_dependency": "unknown",
+        "riscv_or_generic_alternative": "unknown",
+        "test_selection_coverage": "not_applicable",
+        "packaging_constraint": "not_applicable"
+      },
+      "blockingDimensions": [
+        "input_completeness",
+        "target_reachability",
+        "x86_dependency",
+        "riscv_or_generic_alternative"
+      ],
+      "completeness": {
+        "source": true,
+        "build": false,
+        "test": false,
+        "testNotApplicable": true,
+        "packaging": "not_applicable",
+        "classification": false,
+        "selectedX86Dependency": false,
+        "alternativeComplete": true
+      },
+      "staticScopeOnly": true,
+      "compiled": false,
+      "testsExecuted": false,
+      "trace": {
+        "assessmentId": "b7e7076a4daa99ff8765cc85fc5f6af63ea8d9c26874f8a3b5f266d101537b70",
+        "classificationIds": [
+          "2098c01234656db719447728394d46638a04f9e8c0d37950821b8e30faf94212",
+          "5427c59338250cafdc3f1c37e74f26b335cec162919468093db68c9f0edf1f30",
+          "a75623e9c3a91699092169173f1060409744b0ca1512fd53e29d883871331f1a",
+          "ea17450c1b7e45a61f26f24595773ee6c7c76b252c42e2d975f702a760fa0b07",
+          "f20351b14cef05713954023b89eaaf8ee5e37287a61cd79185d72e74f1bd7cfe"
+        ],
+        "observationIds": [
+          "764d3d8f820e5f5cb31c8fad850525df3670d8aacec92859ebb84e913e5f33ad",
+          "8aa2bfabadacb8dc1cbc98d80c0935593cf94f71b0fa385dde263332fd9a642b",
+          "bf7fddae9f68f89b94096cc3dcdead163560fa221301b12838a8be7003b79d12",
+          "cf0c736fc7839747b0972c24e3f94e0ce0ad11a3bf50b2201bc80fc81b526ec9",
+          "e5a238e7f168284126eb3ac99fec15bbec946a18cd77cc1507823efaf0ca8284"
+        ],
+        "evidenceIds": [
+          "153eb7097dfbcb31f4aafae51fecde64d1b00d58ca9a50c76c09dd9495d0cf75",
+          "6500604f0938493ba9975ecd69528b7be2af2f7e32b9462d3a612c45166cc1cf",
+          "ad33a0fab861b209f0272eac8fcd58f3d3b3cce1aa8f2295d3ff3d87f0ea04a1",
+          "ecdbb3307d578ce4b070b674e42ce75baefe9f6919f1a051387d0c68a088ff1d",
+          "f79cbd0a0026dbb2d79a247f6b84c6019f7f9d713c06d01f903a8e19c446e26b"
+        ],
+        "relationIds": [
+          "0cee1484f86d95383a2117d88a02f38d7699163ea0122eb3ae135621845e86fb",
+          "1defcdac1020bbb911e429ce5408dca00697cfd0ee5e6422b1dfeb0e356ca3a0",
+          "22ab40709db8a5ff3492940bb9d1da730a22ca0e57d98a3f5ffce3356e8d627a",
+          "3216c9b1e4a7ea2441ab380386cdfddf7bcd46a50e008941a33005cd8b65da1a",
+          "486d8e2f54d720f2cd8933932f9c4058933ab14618f240f3c1e74f15495b95bf",
+          "6101f5fe33d375a4ad52d8299add112cccedd49e3edb3a6e418cf5298f53bf9e",
+          "64d60d628947cf91e63e33f3bd61a2dc5c3913aca0b78e0318f7d88f32ff444d",
+          "6a860e5c251cdcc60338992a402fcd24d95fd9e238e9f97e1b5f5de73ca45d69",
+          "8afe9b80ce947f3bec76a7863baaaf9266183ddc88801e19e836cd57509f297d",
+          "fef00d0367650be1327c4151b3ae69b3de5cb20fd71e1b8858f82870579a3fbb"
+        ],
+        "proofPathIds": [
+          "0101174848a469cf851bac45b21a53973a8be87598c3cfcb1b4892ec9072e949",
+          "2aa162b468f56483d8d3ad0309c1cacf53e95b84f0ae4f1079bd8bd6a84f5408",
+          "30628b33f3c87b24ecb62e0c8cb885b30655718e5364881d3c5815e76eda2d6c",
+          "c650a09aabe8b90f95ebdcd2341a4c48808741467f1aa05d1bd0acba4a611481",
+          "e031302497055a9b6cbd5ee68e1353e61ef0ba19edfe813686910deb69cdd0a3",
+          "f5d5e13382b24d262acc3d76e6d24bdd6ec8719be7cbf24ccea274e01b0a11b8"
+        ]
+      }
+    }
+  },
+  "findings": [
+    {
+      "id": "5427c59338250cafdc3f1c37e74f26b335cec162919468093db68c9f0edf1f30",
+      "rule_id": "C_CPP.X86.VECTOR_TYPE",
+      "severity": "high",
+      "confidence": "high",
+      "title": "X86 Vector Type Reference",
+      "title_en": "X86 Vector Type Reference",
+      "file": "/work/mini/example.cpp",
+      "line": 2,
+      "column": 1,
+      "symbol": "__m256i",
+      "reason": "confirmed-local-x86-dependency-target-unproven",
+      "reason_en": "confirmed-local-x86-dependency-target-unproven",
+      "suggestion": "请根据证据链补充 RISC-V 或通用实现，并验证相关构建与测试路径。",
+      "suggestion_en": "Provide a RISC-V or portable implementation using the evidence trail, then validate its build and test path.",
+      "snippet": "__m256i",
+      "scan_mode": "source_context",
+      "finding_type": "issue",
+      "source_kind": "code",
+      "is_actionable": true,
+      "is_reference_source": true,
+      "is_blocking": false,
+      "arch_reachability": "unknown",
+      "branch_group_id": null,
+      "branch_role": null,
+      "compatible_sibling_branch": false,
+      "compatible_branch_kind": null,
+      "build_context": {},
+      "alternative_impl": {},
+      "condition_macros": [],
+      "trace": {
+        "classificationIds": [
+          "5427c59338250cafdc3f1c37e74f26b335cec162919468093db68c9f0edf1f30"
+        ],
+        "observationIds": [
+          "cf0c736fc7839747b0972c24e3f94e0ce0ad11a3bf50b2201bc80fc81b526ec9"
+        ],
+        "evidence": [
+          {
+            "id": "153eb7097dfbcb31f4aafae51fecde64d1b00d58ca9a50c76c09dd9495d0cf75",
+            "kind": "type_reference",
+            "value": "__m256i",
+            "producer": "tree-sitter-cpp@0.23.4",
+            "parseMode": "tree_sitter_baseline",
+            "confidence": "high",
+            "location": {
+              "file": "example.cpp",
+              "start": {
+                "line": 2,
+                "column": 1
+              },
+              "end": {
+                "line": 2,
+                "column": 8
+              }
+            }
+          }
+        ],
+        "knowledge": [
+          {
+            "id": "497f0f319df7801b67571302a73c0099744f947625006507d8b0385b3f3b723d",
+            "kind": "vectorTypes",
+            "value": "__m256i",
+            "sourceIds": [
+              "7f02d7f6c245f6c9d6e917d7f3ab0171107e0b8de4be9d6582a1e9675144b066",
+              "afe9519dd1c313d27abb7cc10e1d56f835de50f3987a1f4240949791481c7094",
+              "f75e3da70a8ba375faae9572485486ddd586d815326d317f4f28c40bf9df7cf0"
+            ],
+            "producers": [
+              "clang-x86-entries",
+              "collected-rust-x86-entries",
+              "gcc-x86-entries"
+            ]
+          }
+        ],
+        "relations": [],
+        "proofPaths": [],
+        "referenceClosure": {
+          "status": "complete",
+          "missingIds": [],
+          "conflictingIds": [],
+          "reasons": [],
+          "truncated": false
+        },
+        "primarySpan": {
+          "file": "example.cpp",
+          "start": {
+            "line": 2,
+            "column": 1
+          },
+          "end": {
+            "line": 2,
+            "column": 8
+          }
+        },
+        "occurrenceCount": 1,
+        "occurrences": [
+          {
+            "evidenceId": "153eb7097dfbcb31f4aafae51fecde64d1b00d58ca9a50c76c09dd9495d0cf75",
+            "value": "__m256i",
+            "span": {
+              "file": "example.cpp",
+              "start": {
+                "line": 2,
+                "column": 1
+              },
+              "end": {
+                "line": 2,
+                "column": 8
+              }
+            },
+            "configuration": "default",
+            "selectionStatus": "unknown",
+            "completeness": "complete"
+          }
+        ],
+        "policy": {
+          "id": "kb-scanner.compatible-projection",
+          "version": 1
+        }
+      },
+      "location": {
+        "file": "/work/mini/example.cpp",
+        "line": 2,
+        "column": 1
+      },
+      "context": {
+        "snippet": "__m256i"
+      }
+    },
+    {
+      "id": "a75623e9c3a91699092169173f1060409744b0ca1512fd53e29d883871331f1a",
+      "rule_id": "C_CPP.X86.VECTOR_TYPE",
+      "severity": "high",
+      "confidence": "high",
+      "title": "X86 Vector Type Reference",
+      "title_en": "X86 Vector Type Reference",
+      "file": "/work/mini/example.cpp",
+      "line": 2,
+      "column": 13,
+      "symbol": "__m256i",
+      "reason": "confirmed-local-x86-dependency-target-unproven",
+      "reason_en": "confirmed-local-x86-dependency-target-unproven",
+      "suggestion": "请根据证据链补充 RISC-V 或通用实现，并验证相关构建与测试路径。",
+      "suggestion_en": "Provide a RISC-V or portable implementation using the evidence trail, then validate its build and test path.",
+      "snippet": "__m256i",
+      "scan_mode": "source_context",
+      "finding_type": "issue",
+      "source_kind": "code",
+      "is_actionable": true,
+      "is_reference_source": true,
+      "is_blocking": false,
+      "arch_reachability": "unknown",
+      "branch_group_id": null,
+      "branch_role": null,
+      "compatible_sibling_branch": false,
+      "compatible_branch_kind": null,
+      "build_context": {},
+      "alternative_impl": {},
+      "condition_macros": [],
+      "trace": {
+        "classificationIds": [
+          "a75623e9c3a91699092169173f1060409744b0ca1512fd53e29d883871331f1a"
+        ],
+        "observationIds": [
+          "e5a238e7f168284126eb3ac99fec15bbec946a18cd77cc1507823efaf0ca8284"
+        ],
+        "evidence": [
+          {
+            "id": "ecdbb3307d578ce4b070b674e42ce75baefe9f6919f1a051387d0c68a088ff1d",
+            "kind": "type_reference",
+            "value": "__m256i",
+            "producer": "tree-sitter-cpp@0.23.4",
+            "parseMode": "tree_sitter_baseline",
+            "confidence": "high",
+            "location": {
+              "file": "example.cpp",
+              "start": {
+                "line": 2,
+                "column": 13
+              },
+              "end": {
+                "line": 2,
+                "column": 20
+              }
+            }
+          }
+        ],
+        "knowledge": [
+          {
+            "id": "497f0f319df7801b67571302a73c0099744f947625006507d8b0385b3f3b723d",
+            "kind": "vectorTypes",
+            "value": "__m256i",
+            "sourceIds": [
+              "7f02d7f6c245f6c9d6e917d7f3ab0171107e0b8de4be9d6582a1e9675144b066",
+              "afe9519dd1c313d27abb7cc10e1d56f835de50f3987a1f4240949791481c7094",
+              "f75e3da70a8ba375faae9572485486ddd586d815326d317f4f28c40bf9df7cf0"
+            ],
+            "producers": [
+              "clang-x86-entries",
+              "collected-rust-x86-entries",
+              "gcc-x86-entries"
+            ]
+          }
+        ],
+        "relations": [],
+        "proofPaths": [],
+        "referenceClosure": {
+          "status": "complete",
+          "missingIds": [],
+          "conflictingIds": [],
+          "reasons": [],
+          "truncated": false
+        },
+        "primarySpan": {
+          "file": "example.cpp",
+          "start": {
+            "line": 2,
+            "column": 13
+          },
+          "end": {
+            "line": 2,
+            "column": 20
+          }
+        },
+        "occurrenceCount": 1,
+        "occurrences": [
+          {
+            "evidenceId": "ecdbb3307d578ce4b070b674e42ce75baefe9f6919f1a051387d0c68a088ff1d",
+            "value": "__m256i",
+            "span": {
+              "file": "example.cpp",
+              "start": {
+                "line": 2,
+                "column": 13
+              },
+              "end": {
+                "line": 2,
+                "column": 20
+              }
+            },
+            "configuration": "default",
+            "selectionStatus": "unknown",
+            "completeness": "complete"
+          }
+        ],
+        "policy": {
+          "id": "kb-scanner.compatible-projection",
+          "version": 1
+        }
+      },
+      "location": {
+        "file": "/work/mini/example.cpp",
+        "line": 2,
+        "column": 13
+      },
+      "context": {
+        "snippet": "__m256i"
+      }
+    },
+    {
+      "id": "2098c01234656db719447728394d46638a04f9e8c0d37950821b8e30faf94212",
+      "rule_id": "C_CPP.X86.VECTOR_TYPE",
+      "severity": "high",
+      "confidence": "high",
+      "title": "X86 Vector Type Reference",
+      "title_en": "X86 Vector Type Reference",
+      "file": "/work/mini/example.cpp",
+      "line": 2,
+      "column": 23,
+      "symbol": "__m256i",
+      "reason": "confirmed-local-x86-dependency-target-unproven",
+      "reason_en": "confirmed-local-x86-dependency-target-unproven",
+      "suggestion": "请根据证据链补充 RISC-V 或通用实现，并验证相关构建与测试路径。",
+      "suggestion_en": "Provide a RISC-V or portable implementation using the evidence trail, then validate its build and test path.",
+      "snippet": "__m256i",
+      "scan_mode": "source_context",
+      "finding_type": "issue",
+      "source_kind": "code",
+      "is_actionable": true,
+      "is_reference_source": true,
+      "is_blocking": false,
+      "arch_reachability": "unknown",
+      "branch_group_id": null,
+      "branch_role": null,
+      "compatible_sibling_branch": false,
+      "compatible_branch_kind": null,
+      "build_context": {},
+      "alternative_impl": {},
+      "condition_macros": [],
+      "trace": {
+        "classificationIds": [
+          "2098c01234656db719447728394d46638a04f9e8c0d37950821b8e30faf94212"
+        ],
+        "observationIds": [
+          "bf7fddae9f68f89b94096cc3dcdead163560fa221301b12838a8be7003b79d12"
+        ],
+        "evidence": [
+          {
+            "id": "ad33a0fab861b209f0272eac8fcd58f3d3b3cce1aa8f2295d3ff3d87f0ea04a1",
+            "kind": "type_reference",
+            "value": "__m256i",
+            "producer": "tree-sitter-cpp@0.23.4",
+            "parseMode": "tree_sitter_baseline",
+            "confidence": "high",
+            "location": {
+              "file": "example.cpp",
+              "start": {
+                "line": 2,
+                "column": 23
+              },
+              "end": {
+                "line": 2,
+                "column": 30
+              }
+            }
+          }
+        ],
+        "knowledge": [
+          {
+            "id": "497f0f319df7801b67571302a73c0099744f947625006507d8b0385b3f3b723d",
+            "kind": "vectorTypes",
+            "value": "__m256i",
+            "sourceIds": [
+              "7f02d7f6c245f6c9d6e917d7f3ab0171107e0b8de4be9d6582a1e9675144b066",
+              "afe9519dd1c313d27abb7cc10e1d56f835de50f3987a1f4240949791481c7094",
+              "f75e3da70a8ba375faae9572485486ddd586d815326d317f4f28c40bf9df7cf0"
+            ],
+            "producers": [
+              "clang-x86-entries",
+              "collected-rust-x86-entries",
+              "gcc-x86-entries"
+            ]
+          }
+        ],
+        "relations": [],
+        "proofPaths": [],
+        "referenceClosure": {
+          "status": "complete",
+          "missingIds": [],
+          "conflictingIds": [],
+          "reasons": [],
+          "truncated": false
+        },
+        "primarySpan": {
+          "file": "example.cpp",
+          "start": {
+            "line": 2,
+            "column": 23
+          },
+          "end": {
+            "line": 2,
+            "column": 30
+          }
+        },
+        "occurrenceCount": 1,
+        "occurrences": [
+          {
+            "evidenceId": "ad33a0fab861b209f0272eac8fcd58f3d3b3cce1aa8f2295d3ff3d87f0ea04a1",
+            "value": "__m256i",
+            "span": {
+              "file": "example.cpp",
+              "start": {
+                "line": 2,
+                "column": 23
+              },
+              "end": {
+                "line": 2,
+                "column": 30
+              }
+            },
+            "configuration": "default",
+            "selectionStatus": "unknown",
+            "completeness": "complete"
+          }
+        ],
+        "policy": {
+          "id": "kb-scanner.compatible-projection",
+          "version": 1
+        }
+      },
+      "location": {
+        "file": "/work/mini/example.cpp",
+        "line": 2,
+        "column": 23
+      },
+      "context": {
+        "snippet": "__m256i"
+      }
+    },
+    {
+      "id": "ea17450c1b7e45a61f26f24595773ee6c7c76b252c42e2d975f702a760fa0b07",
+      "rule_id": "C_CPP.X86.HEADER",
+      "severity": "high",
+      "confidence": "high",
+      "title": "X86 Header Reference",
+      "title_en": "X86 Header Reference",
+      "file": "/work/mini/m.h",
+      "line": 1,
+      "column": 1,
+      "symbol": "immintrin.h",
+      "reason": "confirmed-local-x86-dependency-target-unproven",
+      "reason_en": "confirmed-local-x86-dependency-target-unproven",
+      "suggestion": "请根据证据链补充 RISC-V 或通用实现，并验证相关构建与测试路径。",
+      "suggestion_en": "Provide a RISC-V or portable implementation using the evidence trail, then validate its build and test path.",
+      "snippet": "immintrin.h",
+      "scan_mode": "source_context",
+      "finding_type": "issue",
+      "source_kind": "code",
+      "is_actionable": true,
+      "is_reference_source": true,
+      "is_blocking": false,
+      "arch_reachability": "unknown",
+      "branch_group_id": null,
+      "branch_role": null,
+      "compatible_sibling_branch": false,
+      "compatible_branch_kind": null,
+      "build_context": {},
+      "alternative_impl": {},
+      "condition_macros": [],
+      "trace": {
+        "classificationIds": [
+          "ea17450c1b7e45a61f26f24595773ee6c7c76b252c42e2d975f702a760fa0b07"
+        ],
+        "observationIds": [
+          "8aa2bfabadacb8dc1cbc98d80c0935593cf94f71b0fa385dde263332fd9a642b"
+        ],
+        "evidence": [
+          {
+            "id": "f79cbd0a0026dbb2d79a247f6b84c6019f7f9d713c06d01f903a8e19c446e26b",
+            "kind": "include",
+            "value": "immintrin.h",
+            "producer": "tree-sitter-cpp@0.23.4",
+            "parseMode": "tree_sitter_baseline",
+            "confidence": "high",
+            "location": {
+              "file": "m.h",
+              "start": {
+                "line": 1,
+                "column": 1
+              },
+              "end": {
+                "line": 2,
+                "column": 1
+              }
+            }
+          }
+        ],
+        "knowledge": [
+          {
+            "id": "a24d20b21942e6f6ef333716ff20cdb58422d0a1e2edc99374f70002c71554e8",
+            "kind": "headers",
+            "value": "immintrin.h",
+            "sourceIds": [
+              "7f02d7f6c245f6c9d6e917d7f3ab0171107e0b8de4be9d6582a1e9675144b066",
+              "f75e3da70a8ba375faae9572485486ddd586d815326d317f4f28c40bf9df7cf0"
+            ],
+            "producers": [
+              "clang-x86-entries",
+              "gcc-x86-entries"
+            ]
+          }
+        ],
+        "relations": [
+          {
+            "id": "fef00d0367650be1327c4151b3ae69b3de5cb20fd71e1b8858f82870579a3fbb",
+            "kind": "includes",
+            "source": "m.h",
+            "target": "immintrin.h",
+            "status": "unknown",
+            "confidence": "medium",
+            "evidenceIds": [
+              "f79cbd0a0026dbb2d79a247f6b84c6019f7f9d713c06d01f903a8e19c446e26b"
+            ]
+          }
+        ],
+        "proofPaths": [],
+        "referenceClosure": {
+          "status": "complete",
+          "missingIds": [],
+          "conflictingIds": [],
+          "reasons": [],
+          "truncated": false
+        },
+        "primarySpan": {
+          "file": "m.h",
+          "start": {
+            "line": 1,
+            "column": 1
+          },
+          "end": {
+            "line": 2,
+            "column": 1
+          }
+        },
+        "occurrenceCount": 1,
+        "occurrences": [
+          {
+            "evidenceId": "f79cbd0a0026dbb2d79a247f6b84c6019f7f9d713c06d01f903a8e19c446e26b",
+            "value": "immintrin.h",
+            "span": {
+              "file": "m.h",
+              "start": {
+                "line": 1,
+                "column": 1
+              },
+              "end": {
+                "line": 2,
+                "column": 1
+              }
+            },
+            "configuration": "default",
+            "selectionStatus": "unknown",
+            "completeness": "complete"
+          }
+        ],
+        "policy": {
+          "id": "kb-scanner.compatible-projection",
+          "version": 1
+        }
+      },
+      "location": {
+        "file": "/work/mini/m.h",
+        "line": 1,
+        "column": 1
+      },
+      "context": {
+        "snippet": "immintrin.h"
+      }
+    },
+    {
+      "id": "f20351b14cef05713954023b89eaaf8ee5e37287a61cd79185d72e74f1bd7cfe",
+      "rule_id": "C_CPP.X86.MACRO_EXPANDS_TO_INTRINSIC",
+      "severity": "high",
+      "confidence": "high",
+      "title": "X86 Intrinsic Reference",
+      "title_en": "X86 Intrinsic Reference",
+      "file": "/work/mini/m.h",
+      "line": 2,
+      "column": 18,
+      "symbol": "_mm256_add_epi32",
+      "reason": "confirmed-local-x86-dependency-target-unproven",
+      "reason_en": "confirmed-local-x86-dependency-target-unproven",
+      "suggestion": "请根据证据链补充 RISC-V 或通用实现，并验证相关构建与测试路径。",
+      "suggestion_en": "Provide a RISC-V or portable implementation using the evidence trail, then validate its build and test path.",
+      "snippet": "_mm256_add_epi32",
+      "scan_mode": "source_context",
+      "finding_type": "issue",
+      "source_kind": "code",
+      "is_actionable": true,
+      "is_reference_source": true,
+      "is_blocking": false,
+      "arch_reachability": "unknown",
+      "branch_group_id": null,
+      "branch_role": null,
+      "compatible_sibling_branch": false,
+      "compatible_branch_kind": null,
+      "build_context": {},
+      "alternative_impl": {},
+      "condition_macros": [],
+      "trace": {
+        "classificationIds": [
+          "f20351b14cef05713954023b89eaaf8ee5e37287a61cd79185d72e74f1bd7cfe"
+        ],
+        "observationIds": [
+          "764d3d8f820e5f5cb31c8fad850525df3670d8aacec92859ebb84e913e5f33ad"
+        ],
+        "evidence": [
+          {
+            "id": "1200189ced06c70d233d13f72c6d9fa641f13dd5958e1b0f9afa6f02796c6b9f",
+            "kind": "include",
+            "value": "m.h",
+            "producer": "tree-sitter-cpp@0.23.4",
+            "parseMode": "tree_sitter_baseline",
+            "confidence": "high",
+            "location": {
+              "file": "example.cpp",
+              "start": {
+                "line": 1,
+                "column": 1
+              },
+              "end": {
+                "line": 2,
+                "column": 1
+              }
+            }
+          },
+          {
+            "id": "6500604f0938493ba9975ecd69528b7be2af2f7e32b9462d3a612c45166cc1cf",
+            "kind": "macro_replacement_token",
+            "value": "_mm256_add_epi32",
+            "producer": "tree-sitter-cpp@0.23.4",
+            "parseMode": "tree_sitter_baseline",
+            "confidence": "high",
+            "location": {
+              "file": "m.h",
+              "start": {
+                "line": 2,
+                "column": 18
+              },
+              "end": {
+                "line": 2,
+                "column": 34
+              }
+            }
+          },
+          {
+            "id": "72b7faa0ff6b3b536cd2b9083185c7fd86bd5b90bd2ccffa2b3cafb31ceaedfc",
+            "kind": "macro_definition",
+            "value": "SUM",
+            "producer": "tree-sitter-cpp@0.23.4",
+            "parseMode": "tree_sitter_baseline",
+            "confidence": "high",
+            "location": {
+              "file": "m.h",
+              "start": {
+                "line": 2,
+                "column": 1
+              },
+              "end": {
+                "line": 3,
+                "column": 1
+              }
+            }
+          },
+          {
+            "id": "d6df111d24e49ae5235147ca0770b0a6fbcc3a0de90186377e9b86d0a79ad2fc",
+            "kind": "call_expression",
+            "value": "SUM",
+            "producer": "tree-sitter-cpp@0.23.4",
+            "parseMode": "tree_sitter_baseline",
+            "confidence": "high",
+            "location": {
+              "file": "example.cpp",
+              "start": {
+                "line": 2,
+                "column": 41
+              },
+              "end": {
+                "line": 2,
+                "column": 49
+              }
+            }
+          }
+        ],
+        "knowledge": [
+          {
+            "id": "d74339483f8f7d9bca0d5f244ee34002a330d56ccaeab378a17a26675b2a6e8e",
+            "kind": "intrinsics",
+            "value": "_mm256_add_epi32",
+            "sourceIds": [
+              "7f02d7f6c245f6c9d6e917d7f3ab0171107e0b8de4be9d6582a1e9675144b066",
+              "f75e3da70a8ba375faae9572485486ddd586d815326d317f4f28c40bf9df7cf0"
+            ],
+            "producers": [
+              "clang-x86-entries",
+              "gcc-x86-entries"
+            ]
+          }
+        ],
+        "relations": [
+          {
+            "id": "0cee1484f86d95383a2117d88a02f38d7699163ea0122eb3ae135621845e86fb",
+            "kind": "reachable_from",
+            "source": "m.h",
+            "target": "_mm256_add_epi32",
+            "status": "unknown",
+            "confidence": "medium",
+            "evidenceIds": [
+              "6500604f0938493ba9975ecd69528b7be2af2f7e32b9462d3a612c45166cc1cf",
+              "72b7faa0ff6b3b536cd2b9083185c7fd86bd5b90bd2ccffa2b3cafb31ceaedfc"
+            ]
+          },
+          {
+            "id": "12fa437332d0890b79777a25eb3f467d668fa2191c648316dc99cdce0ed8c5ce",
+            "kind": "invokes_macro",
+            "source": "SUM",
+            "target": "SUM",
+            "status": "complete",
+            "confidence": "high",
+            "evidenceIds": [
+              "d6df111d24e49ae5235147ca0770b0a6fbcc3a0de90186377e9b86d0a79ad2fc"
+            ]
+          },
+          {
+            "id": "1defcdac1020bbb911e429ce5408dca00697cfd0ee5e6422b1dfeb0e356ca3a0",
+            "kind": "reachable_from",
+            "source": "m.h",
+            "target": "_mm256_add_epi32",
+            "status": "unknown",
+            "confidence": "medium",
+            "evidenceIds": [
+              "6500604f0938493ba9975ecd69528b7be2af2f7e32b9462d3a612c45166cc1cf",
+              "72b7faa0ff6b3b536cd2b9083185c7fd86bd5b90bd2ccffa2b3cafb31ceaedfc"
+            ]
+          },
+          {
+            "id": "22ab40709db8a5ff3492940bb9d1da730a22ca0e57d98a3f5ffce3356e8d627a",
+            "kind": "calls",
+            "source": "SUM",
+            "target": "_mm256_add_epi32",
+            "status": "complete",
+            "confidence": "high",
+            "evidenceIds": [
+              "6500604f0938493ba9975ecd69528b7be2af2f7e32b9462d3a612c45166cc1cf"
+            ]
+          },
+          {
+            "id": "3216c9b1e4a7ea2441ab380386cdfddf7bcd46a50e008941a33005cd8b65da1a",
+            "kind": "reachable_from",
+            "source": "example.cpp",
+            "target": "_mm256_add_epi32",
+            "status": "unknown",
+            "confidence": "medium",
+            "evidenceIds": [
+              "1200189ced06c70d233d13f72c6d9fa641f13dd5958e1b0f9afa6f02796c6b9f",
+              "6500604f0938493ba9975ecd69528b7be2af2f7e32b9462d3a612c45166cc1cf",
+              "72b7faa0ff6b3b536cd2b9083185c7fd86bd5b90bd2ccffa2b3cafb31ceaedfc"
+            ]
+          },
+          {
+            "id": "486d8e2f54d720f2cd8933932f9c4058933ab14618f240f3c1e74f15495b95bf",
+            "kind": "reachable_from",
+            "source": "SUM",
+            "target": "_mm256_add_epi32",
+            "status": "unknown",
+            "confidence": "medium",
+            "evidenceIds": [
+              "6500604f0938493ba9975ecd69528b7be2af2f7e32b9462d3a612c45166cc1cf",
+              "d6df111d24e49ae5235147ca0770b0a6fbcc3a0de90186377e9b86d0a79ad2fc"
+            ]
+          },
+          {
+            "id": "6101f5fe33d375a4ad52d8299add112cccedd49e3edb3a6e418cf5298f53bf9e",
+            "kind": "reachable_from",
+            "source": "SUM",
+            "target": "_mm256_add_epi32",
+            "status": "unknown",
+            "confidence": "medium",
+            "evidenceIds": [
+              "6500604f0938493ba9975ecd69528b7be2af2f7e32b9462d3a612c45166cc1cf",
+              "d6df111d24e49ae5235147ca0770b0a6fbcc3a0de90186377e9b86d0a79ad2fc"
+            ]
+          },
+          {
+            "id": "64d60d628947cf91e63e33f3bd61a2dc5c3913aca0b78e0318f7d88f32ff444d",
+            "kind": "expands_to",
+            "source": "SUM",
+            "target": "_mm256_add_epi32",
+            "status": "complete",
+            "confidence": "high",
+            "evidenceIds": [
+              "6500604f0938493ba9975ecd69528b7be2af2f7e32b9462d3a612c45166cc1cf"
+            ]
+          },
+          {
+            "id": "6a860e5c251cdcc60338992a402fcd24d95fd9e238e9f97e1b5f5de73ca45d69",
+            "kind": "expands_to",
+            "source": "SUM",
+            "target": "_mm256_add_epi32",
+            "status": "complete",
+            "confidence": "high",
+            "evidenceIds": [
+              "6500604f0938493ba9975ecd69528b7be2af2f7e32b9462d3a612c45166cc1cf",
+              "72b7faa0ff6b3b536cd2b9083185c7fd86bd5b90bd2ccffa2b3cafb31ceaedfc"
+            ]
+          },
+          {
+            "id": "6dbe60dff4e24a6c4e51bac6c11949f0f0f621571b0c9b67763697beb809f0d5",
+            "kind": "defines",
+            "source": "m.h",
+            "target": "SUM",
+            "status": "complete",
+            "confidence": "high",
+            "evidenceIds": [
+              "72b7faa0ff6b3b536cd2b9083185c7fd86bd5b90bd2ccffa2b3cafb31ceaedfc"
+            ]
+          },
+          {
+            "id": "8afe9b80ce947f3bec76a7863baaaf9266183ddc88801e19e836cd57509f297d",
+            "kind": "reachable_from",
+            "source": "example.cpp",
+            "target": "_mm256_add_epi32",
+            "status": "unknown",
+            "confidence": "medium",
+            "evidenceIds": [
+              "1200189ced06c70d233d13f72c6d9fa641f13dd5958e1b0f9afa6f02796c6b9f",
+              "6500604f0938493ba9975ecd69528b7be2af2f7e32b9462d3a612c45166cc1cf",
+              "72b7faa0ff6b3b536cd2b9083185c7fd86bd5b90bd2ccffa2b3cafb31ceaedfc"
+            ]
+          },
+          {
+            "id": "c2912b52d3b6f243a27b68c2c0cc9f7be3815741f6261a74a05450a5a8991234",
+            "kind": "includes",
+            "source": "example.cpp",
+            "target": "m.h",
+            "status": "complete",
+            "confidence": "high",
+            "evidenceIds": [
+              "1200189ced06c70d233d13f72c6d9fa641f13dd5958e1b0f9afa6f02796c6b9f"
+            ]
+          }
+        ],
+        "proofPaths": [
+          {
+            "id": "0101174848a469cf851bac45b21a53973a8be87598c3cfcb1b4892ec9072e949",
+            "sourceId": "79ce663e649d381062745e5130215398ff88c04fe4b49c8d5aef284829890232",
+            "targetId": "378757950f15820ef45dc035adf55dca614f0a1e6c1c492f7d451dcc7c75afcb",
+            "relationIds": [
+              "c2912b52d3b6f243a27b68c2c0cc9f7be3815741f6261a74a05450a5a8991234",
+              "6dbe60dff4e24a6c4e51bac6c11949f0f0f621571b0c9b67763697beb809f0d5",
+              "22ab40709db8a5ff3492940bb9d1da730a22ca0e57d98a3f5ffce3356e8d627a"
+            ],
+            "status": "complete",
+            "reason": null,
+            "visited": 8,
+            "truncated": false
+          },
+          {
+            "id": "2aa162b468f56483d8d3ad0309c1cacf53e95b84f0ae4f1079bd8bd6a84f5408",
+            "sourceId": "e2d762b892b7249b968e4c9416d7804ebd7da2174b149fb24f43c90739da431a",
+            "targetId": "378757950f15820ef45dc035adf55dca614f0a1e6c1c492f7d451dcc7c75afcb",
+            "relationIds": [
+              "12fa437332d0890b79777a25eb3f467d668fa2191c648316dc99cdce0ed8c5ce",
+              "22ab40709db8a5ff3492940bb9d1da730a22ca0e57d98a3f5ffce3356e8d627a"
+            ],
+            "status": "complete",
+            "reason": null,
+            "visited": 4,
+            "truncated": false
+          },
+          {
+            "id": "30628b33f3c87b24ecb62e0c8cb885b30655718e5364881d3c5815e76eda2d6c",
+            "sourceId": "79ce663e649d381062745e5130215398ff88c04fe4b49c8d5aef284829890232",
+            "targetId": "378757950f15820ef45dc035adf55dca614f0a1e6c1c492f7d451dcc7c75afcb",
+            "relationIds": [
+              "c2912b52d3b6f243a27b68c2c0cc9f7be3815741f6261a74a05450a5a8991234",
+              "6dbe60dff4e24a6c4e51bac6c11949f0f0f621571b0c9b67763697beb809f0d5",
+              "64d60d628947cf91e63e33f3bd61a2dc5c3913aca0b78e0318f7d88f32ff444d"
+            ],
+            "status": "complete",
+            "reason": null,
+            "visited": 8,
+            "truncated": false
+          },
+          {
+            "id": "c650a09aabe8b90f95ebdcd2341a4c48808741467f1aa05d1bd0acba4a611481",
+            "sourceId": "e2d762b892b7249b968e4c9416d7804ebd7da2174b149fb24f43c90739da431a",
+            "targetId": "378757950f15820ef45dc035adf55dca614f0a1e6c1c492f7d451dcc7c75afcb",
+            "relationIds": [
+              "12fa437332d0890b79777a25eb3f467d668fa2191c648316dc99cdce0ed8c5ce",
+              "64d60d628947cf91e63e33f3bd61a2dc5c3913aca0b78e0318f7d88f32ff444d"
+            ],
+            "status": "complete",
+            "reason": null,
+            "visited": 4,
+            "truncated": false
+          },
+          {
+            "id": "e031302497055a9b6cbd5ee68e1353e61ef0ba19edfe813686910deb69cdd0a3",
+            "sourceId": "f2e28dc859dd9e45300674d933e7d90297f21c3754ba010c010c3847cd2159ac",
+            "targetId": "378757950f15820ef45dc035adf55dca614f0a1e6c1c492f7d451dcc7c75afcb",
+            "relationIds": [
+              "6dbe60dff4e24a6c4e51bac6c11949f0f0f621571b0c9b67763697beb809f0d5",
+              "64d60d628947cf91e63e33f3bd61a2dc5c3913aca0b78e0318f7d88f32ff444d"
+            ],
+            "status": "complete",
+            "reason": null,
+            "visited": 6,
+            "truncated": false
+          },
+          {
+            "id": "f5d5e13382b24d262acc3d76e6d24bdd6ec8719be7cbf24ccea274e01b0a11b8",
+            "sourceId": "f2e28dc859dd9e45300674d933e7d90297f21c3754ba010c010c3847cd2159ac",
+            "targetId": "378757950f15820ef45dc035adf55dca614f0a1e6c1c492f7d451dcc7c75afcb",
+            "relationIds": [
+              "6dbe60dff4e24a6c4e51bac6c11949f0f0f621571b0c9b67763697beb809f0d5",
+              "22ab40709db8a5ff3492940bb9d1da730a22ca0e57d98a3f5ffce3356e8d627a"
+            ],
+            "status": "complete",
+            "reason": null,
+            "visited": 6,
+            "truncated": false
+          }
+        ],
+        "referenceClosure": {
+          "status": "complete",
+          "missingIds": [],
+          "conflictingIds": [],
+          "reasons": [],
+          "truncated": false
+        },
+        "primarySpan": {
+          "file": "m.h",
+          "start": {
+            "line": 2,
+            "column": 18
+          },
+          "end": {
+            "line": 2,
+            "column": 34
+          }
+        },
+        "occurrenceCount": 1,
+        "occurrences": [
+          {
+            "evidenceId": "6500604f0938493ba9975ecd69528b7be2af2f7e32b9462d3a612c45166cc1cf",
+            "value": "_mm256_add_epi32",
+            "span": {
+              "file": "m.h",
+              "start": {
+                "line": 2,
+                "column": 18
+              },
+              "end": {
+                "line": 2,
+                "column": 34
+              }
+            },
+            "configuration": "default",
+            "selectionStatus": "unknown",
+            "completeness": "complete"
+          }
+        ],
+        "policy": {
+          "id": "kb-scanner.compatible-projection",
+          "version": 1
+        }
+      },
+      "location": {
+        "file": "/work/mini/m.h",
+        "line": 2,
+        "column": 18
+      },
+      "context": {
+        "snippet": "_mm256_add_epi32"
+      }
+    }
+  ],
+  "diagnostics": [
+    "Project migration state is provisional because static inputs are incomplete or conflicting",
+    "Some observations cannot be classified with complete static proof",
+    "Evidence Graph retained partial relation: unresolved-include"
+  ]
+}

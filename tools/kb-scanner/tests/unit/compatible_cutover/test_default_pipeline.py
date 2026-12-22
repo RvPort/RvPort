@@ -175,7 +175,7 @@ assert 'yaml' not in sys.modules
         from kb_scanner.core import ScanRequest
 
         with self.assertRaises(ValueError):
-            ScanRequest(".", ".", ".", schema_version="3.0")
+            ScanRequest(".", ".", ".", schema_version="4.0")
         with self.assertRaises(ValueError):
             ScanRequest(".", ".", ".", source_arch="sparc")
 

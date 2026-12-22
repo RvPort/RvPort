@@ -97,7 +97,11 @@ def discover(context: ScanContext, supported: Callable[[str], bool]) -> StageRes
     stats["relativePathRuleCount"] = len(policy.paths)
     stats["unobservedRuleCount"] = len(rules - observed)
     stats["prunedExamplesOmittedCount"] = stats["prunedDirectoryCount"] - len(pruned)
-    return StageResult(WorkspaceSnapshot(root, tuple(sorted(set(files))), stats),
+    manifest = None
+    if getattr(context, "schema_version", None) == "3.0":
+        from .source_manifest import SourceManifest
+        manifest = SourceManifest(root, files)
+    return StageResult(WorkspaceSnapshot(root, tuple(sorted(set(files))), stats, manifest),
                        CompletionStatus.PARTIAL if diagnostics else CompletionStatus.COMPLETE, tuple(diagnostics))
 
 

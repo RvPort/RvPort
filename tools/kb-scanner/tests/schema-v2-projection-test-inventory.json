@@ -9,6 +9,11 @@
   "container": "kb-scanner-test",
   "boundaries": "synthetic snapshots, fake readers/projectors/replacers, and temporary project/output roots only",
   "modules": {
+    "projection/v3/canonical.py": {"unit":"tests/unit/test_schema_v3.py"},
+    "projection/v3/location.py": {"unit":"tests/unit/test_schema_v3.py"},
+    "projection/v3/projector.py": {"unit":"tests/unit/test_schema_v3.py"},
+    "projection/v3/dictionary.py": {"unit":"tests/unit/test_schema_v3.py"},
+    "source_manifest.py": {"unit":"tests/unit/test_schema_v3.py"},
     "projection/v2/suggestions.py": {
       "unit": "tests/unit/schema_v2_projection/test_suggestions.py",
       "supportingUnits": [
@@ -19,6 +24,7 @@
       ]
     },
     "projection/versioned.py": {
+      "supportingUnits": ["tests/unit/test_schema_v3.py"],
       "unit": "tests/unit/schema_v2_projection/test_version_selector.py"
     },
     "projection/publisher.py": {

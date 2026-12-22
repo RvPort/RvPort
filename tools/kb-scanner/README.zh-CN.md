@@ -24,7 +24,7 @@ docker compose -f tools/kb-scanner/compose.test.yml run --rm kb-scanner-test
 python -m kb_scanner scan --input /input/project --rules rulesets/riscv-porting --output /tmp/scan --format json,html
 ```
 
-默认输出 schema 2.0，可显式传入 `--schema-version 1.0`。一次发布 `scan-result.json`、`scan-report.html`、`scan.log`；版本失败不静默回退。`--exclude` 按逗号分隔的目录名称排除，`--exclude-path` 按项目相对目录精确排除并可重复指定。
+默认输出 schema 2.0，可显式传入 `--schema-version 1.0`、`--schema-version 2.0` 或 `--schema-version 3.0`。3.0 适用于持有固定源码的读端，使用[文件清单与证据字典](schemas/scan-result-v3.md)。离线交付需要内嵌上下文时保留 2.0，切回 `--schema-version 2.0` 只影响新扫描。一次发布 `scan-result.json`、`scan-report.html`、`scan.log`；版本失败不静默回退。`--exclude` 按逗号分隔的目录名称排除，`--exclude-path` 按项目相对目录精确排除并可重复指定。
 
 ## 结果解释
 

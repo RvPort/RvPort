@@ -54,8 +54,8 @@ def main(argv: list[str] | None = None) -> int:
     scan.add_argument("--no-comment-hints", action="store_true", help="关闭注释中的架构线索扫描")
     scan.add_argument("--locale", default="zh-CN")
     scan.add_argument(
-        "--schema-version", choices=["1.0", "2.0"], default="2.0",
-        help="输出合同版本；默认 2.0，旧消费者可显式选择 1.0",
+        "--schema-version", choices=["1.0", "2.0", "3.0"], default="2.0",
+        help="输出合同版本；默认 2.0，可选 1.0 或位置引用版 3.0",
     )
 
     validate = subparsers.add_parser("validate-rules", help="校验规则包")

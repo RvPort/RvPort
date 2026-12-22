@@ -205,6 +205,37 @@ class Paths(unittest.TestCase):
         self.store.db.rollback()
         self.assertEqual(0,self.store.db.execute(f"SELECT count(*) FROM {table.table}").fetchone()[0])
 
+    def test_diagnostic_probe_counts_actual_filtered_and_published_relations(self):
+        from tests.performance.projection_probe import install
+        from kb_scanner.projection.v2 import source_chain as sc
+        from kb_scanner.projection.v3.projector import SchemaV3ReportProjector
+        from .support import context, graph_with_source
+        import json
+        path = self.store.path/"audit.json"
+        with install(path):
+            self.assertEqual(2,len(list(self.snap.entities)))
+            edges = Layer(self.snap.relations)
+            edges["9"*64] = Relation("9"*64,"defines","a"*64,"a"*64,(self.a.id,))
+            edges.seal()
+            self.snap.relations = edges
+            list(sc.indexed_relations(self.snap, {"calls"}))
+            for strategy in ("full", "demand"):
+                index = self.index(strategy)
+                index.query(self.a.id)
+                index.query(self.b.id)
+                self.store.budget.pressure = True
+                self.assertEqual(3,len(list(index.stored.adjacent("e:"+self.a.id,False,self.a.id,None))))
+                self.store.budget.pressure = False
+            args = graph_with_source(self.store.path)
+            result = SchemaV3ReportProjector().project(context(self.store.path,version="3.0"),*args[1:])
+            self.assertTrue(path.exists(),result.diagnostics)
+            data = json.loads(path.read_text())
+            self.assertEqual(3,data["reach"]["T"])
+            self.assertGreater(data["reach"]["visits"],3)
+            self.assertTrue(data["timing"]["firstFinding"]["ns"])
+            self.assertIn("read_bytes",data["timing"]["init"])
+            self.assertGreater(data["count"]["SELECT"],0)
+
     def test_changed_view_rejects_even_cached_adjacency(self):
         index = self.index("demand")
         index.query(self.b.id)

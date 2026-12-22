@@ -73,8 +73,8 @@ class ScanRequest:
         object.__setattr__(self, "formats", tuple(self.formats))
         if self.context_infer not in {"auto", "off"}:
             raise ValueError("context_infer must be auto or off")
-        if self.schema_version not in {"1.0", "2.0"}:
-            raise ValueError("schema_version must be 1.0 or 2.0")
+        if self.schema_version not in {"1.0", "2.0", "3.0"}:
+            raise ValueError("schema_version must be 1.0, 2.0 or 3.0")
         if self.source_arch not in {"x86", "arm64"}:
             raise ValueError("source_arch must be x86 or arm64")
 
@@ -127,7 +127,7 @@ class ScanContext:
             object.__setattr__(self, "compile_commands_path", self.compile_commands_path.resolve())
         if not all((self.target_arch, self.rule_pack_id, self.rule_pack_version, self.knowledge_id, self.scanner_name, self.scanner_version, self.knowledge_manifest_name)):
             raise ValueError("scan context identity fields must not be empty")
-        if self.schema_version not in {"1.0", "2.0"}:
-            raise ValueError("schema_version must be 1.0 or 2.0")
+        if self.schema_version not in {"1.0", "2.0", "3.0"}:
+            raise ValueError("schema_version must be 1.0, 2.0 or 3.0")
         if self.source_arch not in {"x86", "arm64"}:
             raise ValueError("source_arch must be x86 or arm64")

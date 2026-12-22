@@ -860,7 +860,7 @@ class EvidenceGraphAnalyzer:
             _validate_snapshot(facts)
             demand = None if self._demand_selector is None else self._demand_selector(facts, knowledge)
             if (isinstance(facts.evidence, Records) and demand is not None and type(self._indexer) is GraphEntityIndexer
-                    and context.schema_version == "2.0" and context.source_arch == "x86"):
+                    and context.schema_version in {"2.0", "3.0"} and context.source_arch == "x86"):
                 index = self._indexer.index(context, facts, knowledge, required_calls=demand)
             else:
                 index = self._indexer.index(context, facts, knowledge)

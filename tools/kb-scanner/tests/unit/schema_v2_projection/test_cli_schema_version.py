@@ -22,4 +22,4 @@ class CliSchemaVersionTests(unittest.TestCase):
 
     def test_request_rejects_unsupported_version_before_pipeline(self):
         with self.assertRaises(ValueError):
-            ScanRequest("in", "rules", "out", schema_version="3.0")
+            ScanRequest("in", "rules", "out", schema_version="4.0")

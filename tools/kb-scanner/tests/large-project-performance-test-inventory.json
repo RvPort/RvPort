@@ -3,6 +3,13 @@
   "container": "kb-scanner-test",
   "coverageThresholds": {"linePercent": 90, "branchPercent": 90.0},
   "modules": {
+    "kb_scanner/source_manifest.py": ["tests.unit.test_schema_v3"],
+    "kb_scanner/discovery.py": ["tests.unit.test_schema_v3"],
+    "kb_scanner/projection/versioned.py": ["tests.unit.test_schema_v3"],
+    "kb_scanner/projection/v3/location.py": ["tests.unit.test_schema_v3"],
+    "kb_scanner/projection/v3/dictionary.py": ["tests.unit.test_schema_v3"],
+    "kb_scanner/projection/v3/projector.py": ["tests.unit.test_schema_v3"],
+    "kb_scanner/projection/v3/canonical.py": ["tests.unit.test_schema_v3"],
     "kb_scanner/analyzers/architecture_guards.py": ["tests.unit.evidence_graph.test_architecture_guards", "tests.unit.test_graph_catalog"],
     "kb_scanner/graph/catalog.py": ["tests.unit.test_graph_catalog"],
     "kb_scanner/analyzers/architecture_family/absence.py": ["tests.unit.test_architecture_family_absence"],
