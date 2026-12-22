@@ -11,15 +11,3 @@
 .formColumn:not(.formFooter) {
   container: stage-form / inline-size;
 }
-
-.logOrigin:not([hidden]) {
-  display: contents;
-}
-
-.logDetail {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  flex-direction: column;
-}

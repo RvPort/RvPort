@@ -43,9 +43,9 @@ it('preserves narration order and groups only consecutive actions', () => {
   } satisfies TaskActivityUpdate
   const finish = { id: 4, date, message: '正在分析源码' }
   expect(groupTaskActivity([start, { ...start, id: 2, progress: 25 }, file, finish])).toEqual([
-    { kind: 'narration', id: 1, text: '正在分析源码' },
+    { kind: 'narration', date, id: 1, text: '正在分析源码' },
     { kind: 'actions', id: 3, entries: [file] },
-    { kind: 'narration', id: 4, text: '正在分析源码' }
+    { kind: 'narration', date, id: 4, text: '正在分析源码' }
   ])
 })
 

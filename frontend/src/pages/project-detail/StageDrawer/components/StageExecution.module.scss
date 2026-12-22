@@ -106,8 +106,27 @@
   min-width: 0;
 }
 
+.note {
+  margin: 8px 0;
+  color: var(--ant-color-text-secondary);
+  @include type.helper-text;
+}
+
+.narration,
+.outcome {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding-inline-start: 16px;
+  border-inline-start: 1px solid var(--ant-color-border-secondary);
+}
+
+.outcome {
+  margin-block-start: 10px;
+}
+
 .narration {
-  max-inline-size: 66ch;
   margin: 0;
   color: var(--ant-color-text);
   @include type.body-text;
@@ -303,7 +322,6 @@ button.entryLabel,
   summary::-webkit-details-marker {
     display: none;
   }
-
 }
 
 .shellBlock {
@@ -442,4 +460,26 @@ button.entryLabel,
   .statusIcon :global(svg) {
     animation: none;
   }
+}
+
+.record {
+  min-width: 0;
+  margin-block: 8px;
+}
+
+.recordHeader {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+
+  a {
+    @include type.helper-text;
+  }
+}
+
+.recordBody {
+  max-height: min(50dvh, 560px);
+  padding-inline: 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }

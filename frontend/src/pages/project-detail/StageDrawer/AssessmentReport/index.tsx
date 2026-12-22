@@ -56,7 +56,6 @@ export default function Report({
     )
   return (
     <StageSurface
-      executionLogs
       visible={visible}
       size={drawerWidth}
       title={title}

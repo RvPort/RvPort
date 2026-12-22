@@ -14,7 +14,7 @@ import { isMarkdownFile } from '@/components/LogCodeBlock/markdownFile'
 
 import { ShellBlock } from '../../StageDrawer/components/ExecutionHistory'
 import { summarizeTaskActivity } from '../../taskActivity'
-import type { MigrationAction, MigrationTool, MigrationTurn } from '../migrationActivity'
+import type { MigrationAction, MigrationTool, MigrationTurn } from './migrationActivity'
 
 import executionStyles from '../../StageDrawer/components/StageExecution.module.scss'
 import styles from './MigrationTurns.module.scss'
@@ -23,16 +23,33 @@ const MarkdownFileView = lazy(() => import('@/components/LogCodeBlock/MarkdownFi
 
 function ReadOutput({ tool }: { tool: MigrationTool }) {
   if (!tool.output || tool.failed) {
-    return <pre className={executionStyles.shellBlock} aria-label="工具输出">{tool.output || (tool.done ? '无输出' : '暂无输出')}</pre>
+    return (
+      <pre className={executionStyles.shellBlock} aria-label="工具输出">
+        {tool.output || (tool.done ? '无输出' : '暂无输出')}
+      </pre>
+    )
   }
   if (isMarkdownFile(tool.target)) {
     return (
-      <Suspense fallback={<pre className={executionStyles.shellBlock} aria-label="工具输出">{tool.output}</pre>}>
+      <Suspense
+        fallback={
+          <pre className={executionStyles.shellBlock} aria-label="工具输出">
+            {tool.output}
+          </pre>
+        }
+      >
         <MarkdownFileView file={tool.target} text={tool.output} />
       </Suspense>
     )
   }
-  return <LogCodeBlock className={executionStyles.shellBlock} label="工具输出" file={tool.target} text={tool.output} />
+  return (
+    <LogCodeBlock
+      className={executionStyles.shellBlock}
+      label="工具输出"
+      file={tool.target}
+      text={tool.output}
+    />
+  )
 }
 
 function ToolResult({ tool }: { tool: MigrationTool }) {
@@ -115,7 +132,11 @@ function ActionRow({ action, active }: { action: MigrationAction; active: boolea
         <Icon className={styles.kindIcon} aria-hidden />
         <span className={styles.actionText}>
           <span>{label}</span>
-          {summary && <span className={styles.summary} title={summary}>{summary}</span>}
+          {summary && (
+            <span className={styles.summary} title={summary}>
+              {summary}
+            </span>
+          )}
         </span>
         <span className={styles.rowEnd}>
           {status && <small data-failed={tool?.failed}>{status}</small>}
@@ -130,7 +151,11 @@ function ActionRow({ action, active }: { action: MigrationAction; active: boolea
       </button>
       <div id={id} hidden={!open} className={styles.detail}>
         {open &&
-          (action.kind === 'message' ? <pre className={executionStyles.shellBlock}>{action.text}</pre> : <ToolResult tool={action} />)}
+          (action.kind === 'message' ? (
+            <pre className={executionStyles.shellBlock}>{action.text}</pre>
+          ) : (
+            <ToolResult tool={action} />
+          ))}
       </div>
     </div>
   )
@@ -167,14 +192,24 @@ function Turn({ turn, active }: { turn: MigrationTurn; active: boolean }) {
   const failures = turn.actions.filter((action) => action.kind === 'tool' && action.failed).length
   return (
     <section className={styles.turn}>
-      <button className={executionStyles.historyToggle} type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+      <button
+        className={executionStyles.historyToggle}
+        type="button"
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen(!open)}
+      >
         <RightOutlined className={executionStyles.chevron} aria-hidden />
         <strong className={styles.turnTitle} data-active={active || undefined} title={title}>
           {title}
         </strong>
         {failures > 0 && <small data-failed="true">{failures} 项工具失败</small>}
       </button>
-      <div id={id} hidden={!open} className={`${executionStyles.historyBody} ${executionStyles.timeline}`}>
+      <div
+        id={id}
+        hidden={!open}
+        className={`${executionStyles.historyBody} ${executionStyles.timeline}`}
+      >
         {turn.actions.map((action) => (
           <ActionRow key={action.id} action={action} active={active} />
         ))}

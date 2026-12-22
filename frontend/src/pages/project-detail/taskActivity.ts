@@ -15,7 +15,7 @@ export interface TaskActivityUpdate {
 export type ExecutionEntry = Omit<TaskActivityUpdate, 'id'> & { id: number | string }
 
 type TaskActivityBlock =
-  | { kind: 'narration'; id: ExecutionEntry['id']; text: string }
+  | { kind: 'narration'; id: ExecutionEntry['id']; text: string; date: string }
   | {
       kind: 'fileOperation'
       id: ExecutionEntry['id']
@@ -70,7 +70,7 @@ export function groupTaskActivity(updates: ExecutionEntry[]) {
 
     const text = detail?.kind === 'narration' ? detail.text.trim() : summarizeTaskActivity(message)
     if (text && (previous?.kind !== 'narration' || previous.text !== text)) {
-      blocks.push({ kind: 'narration', id, text })
+      blocks.push({ kind: 'narration', id, text, date: update.date })
     }
   }
   return blocks

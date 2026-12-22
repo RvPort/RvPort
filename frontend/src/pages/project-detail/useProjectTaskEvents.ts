@@ -177,6 +177,9 @@ function stageQueryKeys(
       ]
     case 'kb-scan':
       return [
+        ...(terminal && taskEvent.resource?.type === 'kb_scan_run' && taskEvent.resource.id
+          ? [projectQueryKeys.knowledgeBaseScan(taskEvent.resource.id)]
+          : []),
         assessmentReviewQueryKeys.project(projectId),
         projectQueryKeys.knowledgeBaseScans(projectId),
         projectQueryKeys.readiness(projectId, 'report'),
@@ -195,6 +198,9 @@ function stageQueryKeys(
       return [
         ...(taskEvent.resource?.type === 'report'
           ? [
+              ...(terminal && taskEvent.resource.id
+                ? [projectQueryKeys.evaluationReport(taskEvent.resource.id)]
+                : []),
               projectQueryKeys.evaluationReports(projectId),
               assessmentReviewQueryKeys.project(projectId)
             ]

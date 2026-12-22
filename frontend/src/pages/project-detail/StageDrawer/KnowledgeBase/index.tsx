@@ -136,7 +136,6 @@ export default function Kb({
 
   return (
     <StageSurface
-      executionLogs
       size={drawerWidth}
       onHistory={view.type === 'results' ? showHistory : undefined}
       afterOpenChange={(open) => {

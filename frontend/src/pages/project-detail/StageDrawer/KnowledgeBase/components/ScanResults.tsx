@@ -13,6 +13,7 @@ import { formatDateTime } from '@/utils/display'
 import { projectViewPath } from '../../../projectView'
 import { projectQueryKeys } from '../../../queryKeys'
 import { knowledgeBaseSeverityOptions } from '../../components/FindingDetail/tags'
+import TaskExecutionRecord from '../../components/TaskExecutionRecord'
 import { getExecutionStatusText } from '../../utils'
 import { getKnowledgeBaseOverview, getKnowledgeBaseScanInput } from '../presentation'
 import type { FindingFilters } from '../types'
@@ -73,6 +74,14 @@ export function ScanResults({
             ) : null}
           </Flex>
         </Flex>
+        <TaskExecutionRecord
+          key={scan.taskId}
+          projectId={projectId}
+          taskId={scan.taskId}
+          status={scan.status}
+          startedAt={scan.startedAt}
+          finishedAt={scan.finishedAt}
+        />
         <div className={styles.scanOverview}>
           <div className={styles.scanRunSummary}>
             <div className={styles.scanRunMetaItem}>

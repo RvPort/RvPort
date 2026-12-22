@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 
-import { summarizeTaskActivity } from '../taskActivity'
+import { summarizeTaskActivity } from '../../taskActivity'
 import { createMigrationActivityReader } from './migrationActivity'
 
 const migrationActivity = (log: string) =>

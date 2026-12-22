@@ -11,16 +11,14 @@ import type { ProjectTask, ProjectTaskStatus } from '@/types/project/task'
 import { getTaskStatusPresentation } from '@/utils/display'
 
 import ActivityJumpButton from '../../components/ActivityJumpButton'
+import MigrationTurns from '../../components/ExecutionTrace/MigrationTurns'
+import TraceFeedback from '../../components/ExecutionTrace/TraceFeedback'
+import { useExecutionTrace } from '../../components/ExecutionTrace/useExecutionTrace'
 import TaskLogLink from '../../components/TaskLogLink'
 import { ExecutionTime } from '../../StageDrawer/components/ExecutionHistory'
 import StageExecution from '../../StageDrawer/components/StageExecution'
-import { useTaskLogStream } from '../../StageDrawer/hooks/useTaskLogStream'
-import { isTerminalTaskLogStatus } from '../../StageDrawer/utils/taskLogStream'
 import { useActivityFollow } from '../../useActivityFollow'
-import { createMigrationActivityReader } from '../migrationActivity'
-import { readMigrationTaskSnapshot } from '../migrationSnapshot'
 import { isActiveMigration } from '../runs'
-import MigrationTurns from './MigrationTurns'
 import RunOutcome from './RunOutcome'
 
 import styles from '../index.module.scss'
@@ -172,12 +170,9 @@ function ExecutionActivity({
 }) {
   const title = name + '执行记录'
   const active = isActiveMigration(status)
-  const logStatus = task?.status ?? status
-  const stream = useTaskLogStream({
-    enabled: Boolean(run.taskId && enabled),
-    terminal: isTerminalTaskLogStatus(logStatus),
-    createReader: createMigrationActivityReader,
-    readTerminalSnapshot: readMigrationTaskSnapshot,
+  const stream = useExecutionTrace({
+    enabled,
+    status: task?.status ?? status,
     taskId: run.taskId ?? undefined,
     onCompleted: onRefresh
   })
@@ -225,24 +220,7 @@ function ExecutionActivity({
               <MigrationTurns key={run.taskId} turns={stream.transcript.turns} active={active} />
             ) : null}
           </StageExecution>
-          {!active && !stream.error && !stream.transcript?.turns.length && run.taskId ? (
-            <p role="status" className={styles.connection}>
-              {stream.isFetching || !stream.transcript
-                ? '正在读取执行记录…'
-                : '暂无可展示的执行过程，请查看日志。'}
-            </p>
-          ) : null}
-          {stream.error ? (
-            <Alert
-              type="warning"
-              title="执行日志读取失败"
-              action={
-                <Button size="small" onClick={stream.retry}>
-                  重试
-                </Button>
-              }
-            />
-          ) : null}
+          {run.taskId ? <TraceFeedback stream={stream} active={active} /> : null}
           {run.taskId ? (
             <TaskLogLink
               projectId={run.projectId}
