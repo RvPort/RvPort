@@ -14,7 +14,8 @@ FORMAL_PACKAGE = ROOT / "kb_scanner" / "frontends"
 # 原归档不随开源仓库交付；旧摘要见 1f2746d。已证明旧字节仅有 CRLF 差异，当前冻结 Git LF 字节。
 LEGACY_FILE_HASHES = {
     "compile_commands.py": "2bcc6adea3b7514e1e4e18f573c87a9d1d4aa6a85acb73375ddf8798a4569401",
-    "cpp_frontend.py": "116715e4a556a0dfe7102d930034b1e5ddd7f5bf8c1d0641994dcfd0cdd696ae",
+    # fix-kb-scan-exclusion-scope：仅发现入口改为共用剪枝器，解析实现未改；旧摘要见 56bae5b。
+    "cpp_frontend.py": "d4a4da9aa19ecb683ba59c9a5b164d151d4e0b5980918685694f00efd6222e72",
     "models.py": "7cd95199530d5d7cacbcaf5175e95482bb2173f0a70a378b64dc75a792b680cd",
     "rules.py": "1088f05168fedc53b6aa224967069c9cb221f2a30aa89e77e38924b04d78b24a",
     "report.py": "34d26b43ac373d73ffce8f43dbea00a49cb9887a1896c57ff593b15d0003a5bd"

@@ -16,14 +16,16 @@ class SpanLookup:
     用于查询时提前终止回溯。
     """
 
-    def __init__(self, values):
-        """values：任意可迭代的 Evidence；无 location 的条目被跳过。"""
+    def __init__(self, values, *, file_branches=False):
+        """默认按主体和路径索引证据。文件守卫沿用原来的按路径匹配与输入次序。"""
+        self.file_branches = file_branches
         groups = defaultdict(list)
         for ordinal, item in enumerate(values):
-            if item.location is None:
+            evidence = item.evidence if file_branches else item
+            if evidence.location is None:
                 continue
-            span = item.location
-            groups[item.subject_id, span.start.path].append((
+            span = evidence.location
+            groups[None if file_branches else evidence.subject_id, span.start.path].append((
                 (span.start.line, span.start.column or 1),
                 (span.end.line, span.end.column or 1), ordinal, item))
         self.groups = {}
@@ -47,7 +49,8 @@ class SpanLookup:
         if item.location is None:
             return ()
         span = item.location
-        rows, starts, ends = self.groups.get((item.subject_id, span.start.path), ((), (), ()))
+        rows, starts, ends = self.groups.get((None if self.file_branches else item.subject_id,
+                                              span.start.path), ((), (), ()))
         end = span.end.line, span.end.column or 1
         position = bisect_right(starts, (span.start.line, span.start.column or 1)) - 1
         result = []

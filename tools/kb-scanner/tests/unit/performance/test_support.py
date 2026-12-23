@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 from kb_scanner.core import StageResult, CompletionStatus
 from tests.performance.observation import counts, observe, ObservedStage
 from tests.performance.support import (
-    ARTIFACTS, accept_run, digest, run_process, runtime_metadata, verify_inputs, verify_report, verify_limits,
+    ARTIFACTS, accept_run, diagnostic_cpu, digest, run_process, runtime_metadata, verify_inputs, verify_report, verify_limits,
 )
 
 
@@ -47,6 +47,28 @@ class ObservationTests(unittest.TestCase):
 
 
 class PerformanceSupportTests(unittest.TestCase):
+    def test_diagnostic_declaration_does_not_override_acceptance(self):
+        unexpected = Mock(side_effect=AssertionError)
+        with patch.dict("os.environ", RVPORT_KB_SCANNER_TEST_CPUS=" 1.5 "):
+            self.assertEqual({"cpu": 1.5, "cpuSource": "environment"}, diagnostic_cpu(unexpected))
+            with self.assertRaises(FileNotFoundError):
+                verify_limits(Mock(side_effect=FileNotFoundError))
+        for value in ("0", "-1", "NaN", "inf", "invalid"):
+            with patch.dict("os.environ", RVPORT_KB_SCANNER_TEST_CPUS=value), self.assertRaises(ValueError):
+                diagnostic_cpu(unexpected)
+
+    @patch.dict("os.environ", RVPORT_KB_SCANNER_TEST_CPUS="")
+    def test_diagnostic_quota_fallback(self):
+        self.assertEqual({"cpu": 0.5, "cpuSource": "cgroup-v2"}, diagnostic_cpu(lambda _: "50000 100000"))
+        legacy = Mock(side_effect=[FileNotFoundError, "250000", "100000"])
+        self.assertEqual({"cpu": 2.5, "cpuSource": "cgroup-v1"}, diagnostic_cpu(legacy))
+        for value in ("max 100000", "-1 100000"):
+            self.assertEqual({"cpu": None, "cpuSource": "unlimited"}, diagnostic_cpu(lambda _: value))
+        for value in ("bad", "bad 1", "1 0", "0 1"):
+            self.assertEqual("unknown", diagnostic_cpu(lambda _: value)["cpuSource"])
+        for error in (PermissionError, FileNotFoundError):
+            self.assertEqual({"cpu": None, "cpuSource": "unknown"}, diagnostic_cpu(Mock(side_effect=error)))
+
     def test_input_digest_sets_bytes_and_escape(self):
         root = Path("/fixture")
         manifest = {"a.c": hashlib.sha256(b"ok").hexdigest()}

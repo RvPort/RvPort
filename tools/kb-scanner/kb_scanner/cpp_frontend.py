@@ -79,31 +79,17 @@ RPM_RELEVANT_MACRO_RE = re.compile(
 
 
 def discover_cpp_files(root: Path, excludes: list[str], exclude_paths: list[str] | None = None) -> list[Path]:
-    excluded_parts = {part for item in excludes for part in Path(item).parts if part}
-    excluded_roots = _resolve_exclude_paths(root, exclude_paths or [])
-    if root.is_file():
-        is_cpp = root.suffix.lower() in CPP_SUFFIXES
-        is_asm = root.suffix in ASM_SUFFIXES
-        is_build = root.name in BUILD_FILE_NAMES or root.suffix.lower() in BUILD_FILE_SUFFIXES
-        is_rpm_spec = root.suffix.lower() in RPM_SPEC_SUFFIXES
-        if (is_cpp or is_asm or is_build or is_rpm_spec) and not _is_excluded(root, excluded_parts, excluded_roots):
-            return [root]
+    from types import SimpleNamespace
+    from .discovery import discover
+    def supported(relative):
+        path = Path(relative)
+        return (path.suffix.lower() in CPP_SUFFIXES or path.suffix in ASM_SUFFIXES
+                or path.name in BUILD_FILE_NAMES or path.suffix.lower() in BUILD_FILE_SUFFIXES
+                or path.suffix.lower() in RPM_SPEC_SUFFIXES)
+    result = discover(SimpleNamespace(input_root=root, excludes=excludes, exclude_paths=exclude_paths or ()), supported)
+    if result.value is None:
         return []
-
-    result: list[Path] = []
-    for path in root.rglob("*"):
-        if not path.is_file():
-            continue
-        is_cpp = path.suffix.lower() in CPP_SUFFIXES
-        is_asm = path.suffix in ASM_SUFFIXES
-        is_build = path.name in BUILD_FILE_NAMES or path.suffix.lower() in BUILD_FILE_SUFFIXES
-        is_rpm_spec = path.suffix.lower() in RPM_SPEC_SUFFIXES
-        if not is_cpp and not is_asm and not is_build and not is_rpm_spec:
-            continue
-        if _is_excluded(path, excluded_parts, excluded_roots):
-            continue
-        result.append(path)
-    return sorted(result)
+    return [result.value.root / relative for relative in result.value.files]
 
 
 def parse_project(
@@ -196,24 +182,6 @@ def _resolve_project_include(
         if str(resolved) in by_path:
             return resolved
     return None
-
-
-def _resolve_exclude_paths(root: Path, exclude_paths: list[str]) -> list[Path]:
-    project_root = root.parent if root.is_file() else root
-    resolved: list[Path] = []
-    for raw_path in exclude_paths:
-        candidate = Path(raw_path)
-        if not candidate.is_absolute():
-            candidate = project_root / candidate
-        resolved.append(candidate.resolve())
-    return resolved
-
-
-def _is_excluded(path: Path, excluded_parts: set[str], excluded_roots: list[Path]) -> bool:
-    if any(part in excluded_parts for part in path.parts):
-        return True
-    resolved = path.resolve()
-    return any(resolved == root or root in resolved.parents for root in excluded_roots)
 
 
 def parse_file(path: Path, scan_mode: str) -> FileFacts:

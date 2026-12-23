@@ -4,7 +4,8 @@ import re
 
 from pydantic import BaseModel
 
-from .models import SchemaV2Report
+from .models import SchemaV2Report, Source
+from .memo import ProjectionMemo, source_weight
 
 
 _EXTENSION = re.compile(r"^org\.rvport\.kb-scanner\.[a-z0-9]+(?:[.-][a-z0-9]+)*$")
@@ -19,11 +20,21 @@ class V2ValidationError(ValueError):
 
 
 class V2ReferentialIntegrityValidator:
+    def __init__(self):
+        self._validated = ProjectionMemo()
+
     def validate(self, report: SchemaV2Report) -> None:
         self._unique((item.id for item in report.findings), "result.finding-id-unique")
         if tuple(report.findings) != tuple(sorted(report.findings, key=lambda item: item.id)):
             self._fail("result.stable-order", "findings")
-        for finding in report.findings:
+        self.validate_findings(report.findings)
+        expected_diagnostics = sorted(report.diagnostics, key=lambda item: (item.severity, item.code, item.stage, item.id))
+        if list(report.diagnostics) != expected_diagnostics:
+            self._fail("result.stable-order", "diagnostics")
+        self._extensions(report)
+
+    def validate_findings(self, findings):
+        for finding in findings:
             occurrence_ids = self._unique((item.id for item in finding.occurrences), "finding.occurrence-id-unique")
             if finding.primaryOccurrenceId not in occurrence_ids:
                 self._fail("finding.primary-occurrence-resolves", finding.primaryOccurrenceId)
@@ -34,12 +45,11 @@ class V2ReferentialIntegrityValidator:
             self._source(finding.fact.primaryLocation)
             for occurrence in finding.occurrences:
                 self._source(occurrence.location)
-        expected_diagnostics = sorted(report.diagnostics, key=lambda item: (item.severity, item.code, item.stage, item.id))
-        if list(report.diagnostics) != expected_diagnostics:
-            self._fail("result.stable-order", "diagnostics")
-        self._extensions(report)
 
     def _extensions(self, value, seen=None) -> None:
+        # 固定 Source 树仅含冻结的位置、行文本及高亮，无扩展字段。
+        if type(value) is Source:
+            return
         # 仅本次遍历共享对象；不同报告/再次校验必须重新检查可变扩展内容。
         if seen is None:
             seen = set()
@@ -104,6 +114,8 @@ class V2ReferentialIntegrityValidator:
                 self._source(step.source)
 
     def _source(self, source) -> None:
+        if self._validated.get(id(source)) is source:
+            return
         if source.file.startswith(("/", "\\")) or "\\" in source.file or ".." in source.file.split("/"):
             self._fail("source.path-project-relative", source.file)
         lines = [item.line for item in source.context.lines]
@@ -119,6 +131,8 @@ class V2ReferentialIntegrityValidator:
                 self._fail("source.highlight-resolves", source.file)
         if source.context.status == "complete" and (not lines or not source.context.highlights):
             self._fail("source.complete-context-has-highlight", source.file)
+        if type(source) is Source:
+            self._validated.put(id(source), source, source_weight(source))
 
     @staticmethod
     def _unique(values, rule: str) -> set[str]:

@@ -114,7 +114,8 @@
     "projection/v2/source_chain.py": {
       "unit": "tests/unit/test_source_chain_query.py",
       "supportingUnits": [
-        "tests/unit/test_function_multiversion_pipeline.py"
+        "tests/unit/test_function_multiversion_pipeline.py",
+        "tests/unit/schema_v2_projection/test_projection_cache.py"
       ],
       "higherLayers": [
         "tests/test_branch_selection_component.py"

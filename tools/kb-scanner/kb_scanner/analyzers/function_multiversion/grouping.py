@@ -5,6 +5,7 @@ functionOwnerEvidenceIds 归到唯一属主（否则作为孤儿组）-> 按 (�
 内部性, 配置) 分桶 -> 只有带属性的桶才建组 -> 补语义提示（function_semantics）。
 任何证据缺失只影响状态（退为 unknown），不推断"无实现"。
 """
+from ...spool import record_index, kind_in_id_order, of_kind
 from collections import defaultdict
 from dataclasses import dataclass
 
@@ -52,15 +53,13 @@ def discover(snapshot, budget, profiles=None):
     包含机制、版本列表、default 缺口判定与 reasonCodes。
     """
     profiles = profiles or {}
-    evidence = {item.id: item for item in snapshot.evidence}
-    functions = sorted((f for f in snapshot.facts if f.kind == "function_declaration"), key=lambda f: f.id)
+    evidence = record_index(snapshot.evidence)
+    functions = list(kind_in_id_order(snapshot.facts, "function_declaration"))
     # 证据ID -> 声明事实ID 的属主表（只看预算内的前 budget.declarations 条声明）。
     owners = {eid: f.id for f in functions[:budget.declarations] for eid in f.evidence_ids}
     attrs = defaultdict(list)
     orphans = []
-    for fact in snapshot.facts:
-        if fact.kind != "declaration_attribute":
-            continue
+    for fact in of_kind(snapshot.facts, "declaration_attribute"):
         # 解码属性字符串；机制未知且证据不带函数清单标记的属性直接忽略。
         decoded = decode(fact.canonical_value, budget.attribute_chars, budget.attribute_options)
         if decoded["mechanism"] == "unknown" and not any("functionInventory" in evidence[eid].metadata for eid in fact.evidence_ids):
@@ -120,9 +119,7 @@ def _semantic_hints(groups, snapshot, evidence, limit):
     unknown 并记 multiversion-semantic-binding-ambiguous；超预算同样退化为 unknown。
     """
     index = defaultdict(list)
-    for fact in sorted(snapshot.facts, key=lambda f: f.id):
-        if fact.kind != "function_semantics":
-            continue
+    for fact in kind_in_id_order(snapshot.facts, "function_semantics"):
         for eid in fact.evidence_ids:
             item = evidence[eid]
             if item.location is not None:

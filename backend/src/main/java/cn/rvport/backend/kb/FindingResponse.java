@@ -31,8 +31,72 @@ public record FindingResponse(
         UUID latestReportId,
         OffsetDateTime createdAt
 ) {
+    @com.fasterxml.jackson.annotation.JsonProperty("schemaVersion")
+    public String schemaVersion() { return String.valueOf(evidence.getOrDefault("schemaVersion","2.0")); }
+
+    @com.fasterxml.jackson.annotation.JsonProperty("contextMode")
+    public String contextMode() { return "3.0".equals(schemaVersion()) ? "onDemand" : "embedded"; }
+
     static FindingResponse from(FindingView view) {
         return from(view, null);
+    }
+
+    @com.fasterxml.jackson.annotation.JsonProperty("occurrenceCount")
+    public long occurrenceCount() {
+        return evidence.get("occurrenceCount") instanceof Number n ? n.longValue() : occurrences.size();
+    }
+
+    @com.fasterxml.jackson.annotation.JsonProperty("primaryOccurrenceId")
+    public Object primaryOccurrenceId() { return evidence.get("primaryOccurrenceId"); }
+
+    @com.fasterxml.jackson.annotation.JsonProperty("truncatedFields")
+    public Object truncatedFields() { return evidence.getOrDefault("truncatedFields", List.of()); }
+
+    static FindingResponse summary(FindingView v,NodeReportInclusionState state) {
+        var fields=new java.util.ArrayList<String>();
+        var ev=new java.util.LinkedHashMap<String,Object>();
+        v.evidence().forEach((key,value)->{
+            if (value instanceof Number || value instanceof Boolean) ev.put(key,value);
+            if (value instanceof String text) ev.put(key,clip(key,text,fields));
+        });
+        var oldFact=fact(v.evidence());
+        var fact=new java.util.LinkedHashMap<String,Object>();
+        var conclusion=new java.util.LinkedHashMap<String,Object>();
+        if (ev.get("factKind")!=null || oldFact.get("kind")!=null)
+            fact.put("kind",ev.getOrDefault("factKind",oldFact.get("kind")));
+        if (ev.get("matchedText")!=null) fact.put("matchedText",ev.get("matchedText"));
+        conclusion.put("severity",v.severity());
+        for (String key:List.of("confidence","findingType","actionable","blocking","archReachability","conclusionStatus"))
+            if (ev.containsKey(key)) conclusion.put(key.equals("conclusionStatus")?"status":key,ev.get(key));
+        if (finding(v.evidence()).get("occurrences") instanceof List<?> entries) ev.putIfAbsent("occurrenceCount",entries.size());
+        ev.put("truncatedFields",fields);
+        return new FindingResponse(v.id(),v.projectId(),v.scanRunId(),v.sourceRevisionId(),clip("ruleId",v.ruleId(),fields),
+                clip("category",v.category(),fields),v.severity(),clip("title",v.title(),fields),
+                clip("description",v.description(),fields),clip("filePath",v.filePath(),fields),v.lineStart(),v.lineEnd(),
+                clip("symbol",v.symbol(),fields),fact,conclusion,List.of(),Map.of(),ev,clip("suggestion",v.suggestion(),fields),
+                v.status(),false,null,v.createdAt()).withInclusion(state);
+    }
+
+    private static String clip(String key,String text,List<String> fields) {
+        if (text==null || text.length()<=384) return text;
+        fields.add(key);
+        return text.substring(0,Character.isHighSurrogate(text.charAt(383))?383:384);
+    }
+
+    static FindingResponse detailSummary(FindingView v,NodeReportInclusionState state) {
+        var preview=summary(v,state);
+        var fact=new java.util.LinkedHashMap<>(preview.fact());
+        var location=fact(v.evidence()).get("primaryLocation");
+        if (location instanceof Map<?,?>) fact.put("primaryLocation",location);
+        var chain=new java.util.LinkedHashMap<String,Object>();
+        evidenceChain(v.evidence()).forEach((k,value)->{
+            if (value instanceof String text) chain.put(k,clip(k,text,new java.util.ArrayList<>()));
+            else if(value instanceof Boolean || value instanceof Number) chain.put(k,value);
+        });
+        return new FindingResponse(preview.id,preview.projectId,preview.scanRunId,preview.sourceRevisionId,preview.ruleId,
+                preview.category,preview.severity,preview.title,preview.description,preview.filePath,preview.lineStart,
+                preview.lineEnd,preview.symbol,fact,preview.conclusion,List.of(),chain,preview.evidence,preview.suggestion,
+                preview.status,preview.includedInLatestReport,preview.latestReportId,preview.createdAt);
     }
 
     static FindingResponse from(FindingView view, NodeReportInclusionState inclusion) {
@@ -114,10 +178,8 @@ public record FindingResponse(
         if (!(occurrences instanceof List<?> list)) {
             return List.of();
         }
-        return list.stream()
-                .filter(Map.class::isInstance)
-                .map(item -> (Map<String, Object>) item)
-                .toList();
+        if (evidence.containsKey("storageVersion")) return (List<Map<String,Object>>)list;
+        return list.stream().filter(Map.class::isInstance).map(item -> (Map<String,Object>)item).toList();
     }
 
     @SuppressWarnings("unchecked")

@@ -35,6 +35,7 @@ class WorkerInstanceRepositoryTests {
             WorkerInstanceView view = repository.upsertHeartbeat("worker-1", "host", 42, "v1", 4, 2, 2);
             assertThat(view).isNull();
             assertThat(database.lastExecution().normalizedSql()).contains("on conflict", "do update", "last_heartbeat_at");
+            assertThat(database.lastExecution().sql()).contains("resultStorage","worker_instances.metadata");
             database.verifyComplete();
         }
     }

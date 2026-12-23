@@ -6,6 +6,17 @@ import java.util.*;
 import org.junit.jupiter.api.Test;
 
 class ReviewSnapshotFactoryTests {
+    @Test void legacyDigestRequiresTheIdenticalImmutableInput() {
+        UUID ref=UUID.randomUUID();
+        var old=Map.<String,Object>of("fixedKbHash","kb","sourceRefId",ref,"sourceContentHash","fixed");
+        var raw=Map.<String,Object>of("sourceType","KB_FINDING","evidence",Map.of("evidenceSha256","kb"));
+        assertThat(ReviewSnapshotFactory.sameFrozenFinding(old,raw,ref,"fixed")).isTrue();
+        assertThat(ReviewSnapshotFactory.sameFrozenFinding(old,raw,ref,"other")).isFalse();
+        assertThat(ReviewSnapshotFactory.sameFrozenFinding(old,raw,UUID.randomUUID(),"fixed")).isFalse();
+        assertThat(ReviewSnapshotFactory.sameFrozenFinding(old,Map.of("sourceType","KB_FINDING"),ref,"fixed")).isFalse();
+        assertThat(ReviewSnapshotFactory.sameFrozenFinding(Map.of(),raw,ref,"fixed")).isFalse();
+        assertThat(ReviewSnapshotFactory.sameFrozenFinding(old,Map.of(),ref,"fixed")).isFalse();
+    }
     @Test void previouslyKeptScannerItemCannotReenterAnEmptyCandidateSelection() {
         var row=fact("KB_FINDING");
         var oldItem=items(List.of(row),null,List.of()).getFirst();
@@ -198,4 +209,27 @@ class ReviewSnapshotFactoryTests {
             if("MANUAL".equals(i.origin())) assertThat(i.exclusionReasonEn()).isNull();
         });
     }
+
+    @Test void previousRowsAreIndexedOnceWithoutLosingAmbiguity() {
+        var candidates=new ArrayList<Map<String,Object>>();
+        for(int n=0;n<100;n++) {
+            var row=fact("KB_FINDING");
+            row.put("fingerprint","signature-"+n);
+            candidates.add(row);
+        }
+        var previous=new ArrayList<>(items(candidates,null,List.of()).stream().map(this::old).toList());
+        previous.add(previous.getFirst());
+        Collections.reverse(previous);
+        var accesses=new java.util.concurrent.atomic.AtomicInteger();
+        var counted=new AbstractList<Map<String,Object>>() {
+            public int size() { return previous.size(); }
+            public Map<String,Object> get(int n) { accesses.incrementAndGet();return previous.get(n); }
+        };
+        var next=items(candidates,base(source),counted);
+        assertThat(next.getFirst().inheritance()).containsEntry("reasonCode","MATCH_AMBIGUOUS");
+        assertThat(next.subList(1,100)).allSatisfy(item->
+                assertThat(item.inheritance()).containsEntry("inherited",true));
+        assertThat(accesses.get()).isLessThanOrEqualTo(previous.size()*2);
+    }
+
 }

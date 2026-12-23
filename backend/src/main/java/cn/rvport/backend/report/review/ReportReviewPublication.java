@@ -47,9 +47,11 @@ public class ReportReviewPublication {
         reviews.rebuildProjection(report,manifest);
         for(var item:manifest.items()) {
             if(!item.origin().equals("SCANNER")) continue;
-            Map<String,Object> snapshot=new LinkedHashMap<>(item.originalSnapshot());
+            boolean reference=ReportSnapshotStore.reference(item.originalSnapshot())!=null;
+            Map<String,Object> snapshot=reference?new LinkedHashMap<>():new LinkedHashMap<>(item.originalSnapshot());
             snapshot.put("id",item.id()); snapshot.put("issueTitle",item.title()); snapshot.put("sourceType",item.sourceType());
-            snapshot.put("sourceRefId",item.sourceRefId()); snapshot.put("sourceDetail",item.originalSnapshot());
+            snapshot.put("sourceRefId",item.sourceRefId());
+            if(!reference) snapshot.put("sourceDetail",item.originalSnapshot());
             snapshot.put("stableFingerprint",item.identityHash()); snapshot.put("semanticDigest",item.evidenceHash());
             snapshot.put("identityPath",item.relativePath()); snapshot.put("detectedLevel",item.originalSnapshot().get("riskLevel"));
             String module=item.relativePath()==null?"UNLOCATED":item.relativePath().contains("/")

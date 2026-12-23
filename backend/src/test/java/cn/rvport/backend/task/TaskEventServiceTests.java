@@ -48,6 +48,42 @@ class TaskEventServiceTests {
     }
 
     @Test
+    void publishesProgressAfterCommit() {
+        var task=cn.rvport.backend.testfixture.TestDataFixtures.task();
+        var event=contextEvent();
+        when(taskEventRepository.appendProgress(task,"Running")).thenReturn(event);
+        TransactionSynchronizationManager.initSynchronization();
+        new TaskEventService(taskEventRepository,taskSseBroker,taskSseEventBroadcaster).appendProgress(task,"Running");
+        org.mockito.Mockito.verifyNoInteractions(taskSseBroker);
+        TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+        verify(taskSseBroker).publish(event);
+    }
+
+    @Test
+    void reconnectBeyondTwentyRetainsSamePercentUpdatesAndLegacyProgress() {
+        var service = new TaskEventService(taskEventRepository, taskSseBroker, taskSseEventBroadcaster);
+        var project = UUID.randomUUID();
+        var task = UUID.randomUUID();
+        var events = java.util.stream.LongStream.rangeClosed(101, 130)
+                .mapToObj(id -> new TaskEventView(id, "evt_" + id, project, task, "KB_SCAN", "task.progress",
+                        TaskStatus.RUNNING, 40, "已处理 " + id, null, null, "kb-scan",
+                        TaskEventResource.of("kb_scan_run", task), List.of(), OffsetDateTime.now(), null, "Processed " + id))
+                .toList();
+        when(taskEventRepository.latestId(project)).thenReturn(130L);
+        when(taskEventRepository.listAfter(project, 100, 500)).thenReturn(events);
+        org.assertj.core.api.Assertions.assertThat(service.latestEventId(project)).isEqualTo(130L);
+        org.assertj.core.api.Assertions.assertThat(service.listAfter(project, 100, 500))
+                .hasSize(30).containsExactlyElementsOf(events);
+        org.mockito.Mockito.verifyNoInteractions(taskSseBroker, taskSseEventBroadcaster);
+        var legacy = events.getFirst().withSource(null, null);
+        when(taskEventRepository.append(project, task, TaskEventType.PROGRESS, TaskStatus.RUNNING,
+                40, legacy.message(), null, null)).thenReturn(legacy);
+        service.append(project, task, TaskEventType.PROGRESS, TaskStatus.RUNNING, 40, legacy.message());
+        verify(taskSseBroker).publish(legacy);
+        verify(taskSseEventBroadcaster).publishTaskEvent(legacy);
+    }
+
+    @Test
     void publishesImmediatelyWhenNoTransactionIsActive() {
         TaskEventService service = new TaskEventService(taskEventRepository, taskSseBroker, taskSseEventBroadcaster);
         TaskEventView event = contextEvent();

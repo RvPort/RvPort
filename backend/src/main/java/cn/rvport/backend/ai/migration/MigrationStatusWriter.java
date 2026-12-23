@@ -12,7 +12,7 @@ import org.springframework.stereotype.Service;
  * <p>迁移终态落库时按条目 id（scannerFindingId ↔ 报告条目）向报告复核工作台条目
  * 追加迁移状态字段：{@code original_snapshot} JSONB 上合并
  * {@code migrationState}/{@code migrationRunId}——复核结论（reviewState 等）不动，
- * 表结构零变更（D4）。
+ * 由可写视图把变更投影到 report_item_migration_state，保留原始证据。
  *
  * <p>状态映射（已决事项 1）：DONE→MIGRATED、PENDING→MIGRATION_PENDING、
  * NO_WORK_NEEDED→MIGRATION_NO_WORK（独立状态，与 MIGRATED 一同退出风险计数但展示区分）、
@@ -82,7 +82,7 @@ public class MigrationStatusWriter {
                 state.put("migrationInputSourceRevisionId",payload.path("inputSourceRevisionId").asText());
                 state.put("migrationResultCommit",publication.path("commit").asText());
                 dsl.execute("""
-                        update report_review_items i set original_snapshot=i.original_snapshot || ?::jsonb
+                        update report_review_items_current i set original_snapshot=i.original_snapshot || ?::jsonb
                         where i.report_id=? and (i.original_snapshot->'evidence'->>'scannerFindingId'=? or i.id::text=?)
                           and not exists(select 1 from ai_migration_runs newer join ai_migration_runs current_run on current_run.id=?
                             where newer.id::text=i.original_snapshot->>'migrationRunId'
@@ -129,7 +129,7 @@ public class MigrationStatusWriter {
                     and r.summary->>'failureProjectionState' is distinct from 'APPLIED')
                 """,runId).get(0,Boolean.class)))return;
         int changed=dsl.execute("""
-                update report_review_items i set original_snapshot=(i.original_snapshot
+                update report_review_items_current i set original_snapshot=(i.original_snapshot
                     - 'migrationPublicationOperationId' - 'migrationResultCommit' - 'migrationInputSourceRevisionId') || jsonb_build_object(
                     'migrationState','MIGRATION_FAILED','migrationRunId',?::text,'migrationResultVersion',0)
                 from ai_migration_runs current_run where current_run.id=? and i.report_id=current_run.report_id
@@ -155,7 +155,7 @@ public class MigrationStatusWriter {
         int updated = 0;
         for (StatusEntry entry : entries) {
             updated += dsl.execute("""
-                    update report_review_items
+                    update report_review_items_current
                     set original_snapshot = original_snapshot || ?::jsonb
                     where report_id=? and (
                         original_snapshot->'evidence'->>'scannerFindingId'=?
@@ -185,7 +185,7 @@ public class MigrationStatusWriter {
         int updated = 0;
         for (String itemId : itemIds) {
             updated += dsl.execute("""
-                    update report_review_items
+                    update report_review_items_current
                     set original_snapshot = original_snapshot || ?::jsonb
                     where report_id=? and (original_snapshot->'evidence'->>'scannerFindingId'=? or id::text=?)
                     """, jsonb(Map.of("migrationState", "NOT_MIGRATED")),

@@ -6,6 +6,7 @@ proofs.materialize 物化为实体/关系/非执行用途证明与审计摘要�
 candidate_usage_catalog 目录实体。用途结果只有 complete/unknown：截断或未知
 不构成排除依据。
 """
+from ...graph import catalog as graph_catalog
 from dataclasses import replace
 from ...core import AnalysisSnapshot, Entity, StageResult, stable_id, normalize_project_path
 from ...frontends.cpp.compilation_database import compilation_context_id
@@ -57,11 +58,12 @@ class CandidateUsageAnalyzer:
             if root.subject_id in configured and root.configuration not in configured[root.subject_id]
             else root for root in roots)
         session = UsageSession(facts, roots, self.scan_budget, self.query_budget)
-        scope_facts = {fact.id: fact for fact in facts.facts if fact.kind == "usage_scope"}
+        # 解析只为命中的作用域生成引用。物化按相同 ID 读回，避免重建全量字典。
+        scope_facts = session.facts
         conflicts = ExecutionConflictIndex(facts, knowledge, roots)
         # 合并事实实体与 base 实体；新增关系/证明只写入 base 集合之上。
-        entities = {entity.id: entity for entity in (*facts.entities, *base.entities)}
-        relations = {relation.id: relation for relation in base.relations}
+        entities = graph_catalog.fork(base.entities, facts.entities)
+        relations = graph_catalog.fork(base.relations)
         proofs = {proof.id: proof for proof in base.proof_paths}
         entries = []
         # 逐根流水线：解析 -> 冲突标注 -> 物化；根按排序保证处理顺序确定。
@@ -80,5 +82,5 @@ class CandidateUsageAnalyzer:
             "visits": session.visits, "cacheHits": session.cache_hits})
         entities[catalog.id] = catalog
         # unknown 是用途结果，不将项目静态解析状态伪装为 failed 或迁移 ready。
-        return StageResult(AnalysisSnapshot(tuple(sorted(relations.values(), key=lambda value: value.id)),
-            tuple(sorted(entities.values(), key=lambda value: value.id)), tuple(sorted(proofs.values(), key=lambda value: value.id))))
+        return StageResult(AnalysisSnapshot(graph_catalog.freeze(relations),
+            graph_catalog.freeze(entities), tuple(sorted(proofs.values(), key=lambda value: value.id))))

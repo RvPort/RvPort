@@ -113,6 +113,11 @@ public class DefaultTaskExecutionContext implements TaskExecutionContext {
 
     @Override
     public void progress(int progress, String message) {
+        progress(progress, message, null);
+    }
+
+    @Override
+    public void progress(int progress, String message, String messageEn) {
         throwIfCancellationRequested();
         if (progress < 0 || progress > 100) {
             throw new TaskExecutionException(TaskErrorCode.PROGRESS_INVALID, "任务进度值非法", null);
@@ -121,7 +126,9 @@ public class DefaultTaskExecutionContext implements TaskExecutionContext {
         TaskView updated = taskRepository.updateProgress(task.id(), progress, message);
         if (updated != null) {
             task = updated;
-            taskEventService.append(
+            if (messageEn != null) {
+                taskEventService.appendProgress(updated, messageEn);
+            } else taskEventService.append(
                     updated.projectId(),
                     updated.id(),
                     TaskEventType.PROGRESS,

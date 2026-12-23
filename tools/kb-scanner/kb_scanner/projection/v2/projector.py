@@ -15,6 +15,10 @@ from ...core.candidate_contract import CandidateAdmissionError, validate_candida
 from .families import FamilyProjection
 from .multiversion import MultiversionProjection
 from .candidate_usage import CandidateUsageProjection
+from ...intermediate import CURRENT
+from ...working_set import ResourceFailure
+from .pages import FindingPages
+from .renderers import log_chunks
 
 
 class SchemaV2ReportProjector:
@@ -28,9 +32,14 @@ class SchemaV2ReportProjector:
             index = SnapshotIndex.build(knowledge, frontend, facts, analysis, detections, classifications, assessments)
             chain = EvidenceChainBuilder(index, knowledge, source_context, architecture_family=context.source_arch)
             usage = CandidateUsageProjection(index, source_context)
-            findings = V2FindingMapper(index, chain, source_context, usage, architecture_family=context.source_arch).map(classifications)
-            for finding in findings:
-                finding.conclusion.require_bilingual_suggestions()
+            mapper = V2FindingMapper(index, chain, source_context, usage, architecture_family=context.source_arch)
+            store = CURRENT.get()
+            if store is None:
+                findings = mapper.map(classifications)
+                for finding in findings:
+                    finding.conclusion.require_bilingual_suggestions()
+            else:
+                findings = FindingPages(store, mapper.iter_findings(classifications, store=store))
             projected_diagnostics = V2DiagnosticProjector(source_context).project(tuple(diagnostics))
             input_complete = not any(item.affects_exit_code for item in diagnostics)
             summary = V2SummaryReducer(architecture_family=context.source_arch).reduce(workspace, findings, assessments, input_complete=input_complete)
@@ -38,18 +47,26 @@ class SchemaV2ReportProjector:
             report = SchemaV2Report(
                 scan=Scan(id=stable_view_id("scan", context.knowledge_id, workspace.files, context.target_arch), tool=Tool(version=context.scanner_version), scope=Scope(domain=_domain(context), targetArchitecture=context.target_arch), knowledgeSources=sources),
                 project=Project(id=stable_view_id("project", context.input_root.name), name=context.input_root.name or "project", filesAnalyzed=len(workspace.files), status=summary.status, reasonCodes=summary.reasonCodes),
-                summary=summary, findings=findings, diagnostics=projected_diagnostics,
+                summary=summary, findings=findings if store is None else (), diagnostics=projected_diagnostics,
                 extensions={**(FamilyProjection(analysis.entities).report() or {}),
                     **MultiversionProjection(analysis.entities, detections.observations, source_context).report(),
                     **usage.report()} or None,
             )
             V2ReferentialIntegrityValidator().validate(report)
+            if store is not None:
+                return StageResult(self._publisher.publish(context.output_dir, {
+                    "scan-result.json": render_json_chunks(report, findings),
+                    "scan-report.html": render_html_chunks(report, findings),
+                    "scan.log": log_chunks(report, findings),
+                }))
             rendered = {
                 "scan-result.json": render_json(report) if len(findings) < 256 else render_json_chunks(report),
                 "scan-report.html": render_html(report) if len(findings) < 256 else render_html_chunks(report),
                 "scan.log": render_log(report),
             }
             return StageResult(self._publisher.publish(context.output_dir, rendered))
+        except (MemoryError, ResourceFailure):
+            raise
         except Exception as exc:  # noqa: BLE001 - projection is the artifact boundary
             diagnostic = Diagnostic(
                 "projection.invalid-candidate-admission" if isinstance(exc, CandidateAdmissionError) else "projection.v2-failed", "projector", DiagnosticSeverity.ERROR,

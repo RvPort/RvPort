@@ -235,14 +235,12 @@ public class ReviewWorkspaceService {
         if(manifest.sourceMetadata()!=null) document.putAll(manifest.sourceMetadata());
         document.put("displayEvidence",manifest.displayEvidence()==null?ReasonDescriptionResolver.snapshot(manifest.items(),manifest.selection()):manifest.displayEvidence());
         document.put("displayEvidenceOrigin",manifest.displayEvidence()==null?"READ_TIME":"SNAPSHOT");
-        UUID json=store(draft,id,"JSON","application/json",renderer.json(document));
-        UUID html=store(draft,id,"HTML","text/html",renderer.html(document).getBytes(StandardCharsets.UTF_8));
+        var summary=Map.of("confirmationId",id,"draftVersion",draft.version());
+        UUID json=renderer.storeDocument(artifacts,draft.projectId(),null,draft.reportId(),"FIX_LIST_"+id+"_JSON",
+                "application/json","json",summary,document,null).id();
+        UUID html=renderer.storeDocument(artifacts,draft.projectId(),null,draft.reportId(),"FIX_LIST_"+id+"_HTML",
+                "text/html","html",summary,document,null).id();
         repository.linkDocuments(draft.reportId(),id,html,json);
-    }
-    private UUID store(ReviewWorkspaceRepository.Draft draft,UUID id,String type,String mime,byte[] content) {
-        return artifacts.store(new cn.rvport.backend.artifact.StoredArtifactCreateCommand(draft.projectId(),null,
-                cn.rvport.backend.artifact.StoredArtifactOwnerType.MIGRATION_REPORT,draft.reportId(),"FIX_LIST_"+id+"_"+type,mime,content,
-                Map.of("confirmationId",id,"draftVersion",draft.version()),type.toLowerCase(java.util.Locale.ROOT))).id();
     }
     @Transactional(readOnly=true)
     public cn.rvport.backend.report.ReportService.DownloadableReport download(UUID report,UUID confirmation,String format,UUID actor,boolean admin) {

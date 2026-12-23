@@ -26,6 +26,9 @@ from .tree_sitter_adapter import TreeSitterCppAdapter
 from .vocabulary import entity_sort_key, evidence_sort_key, make_source_file_entity
 from .workspace import language_candidates_for_path
 from .usage_inventory import cap_records
+from ...failure_diagnostics import observe
+from ...intermediate import CURRENT
+from ...spool import Records, put
 
 # 累计源文本字节预算：与其他语言前端的 MAX_TOTAL_BYTES（64MB）对齐。
 MAX_TOTAL_SOURCE_BYTES = 64 * 1024 * 1024
@@ -63,6 +66,14 @@ class CppFrontend:
         上下文做富化（锚定基线函数名位置）；最后校验引用完整性并按
         确定顺序输出。任一文件 FAILED 即整体失败。
         """
+        store = CURRENT.get()
+        if store is None:
+            return self._collect(context, workspace, usage_selector, None, None)
+        with store.write() as generation:
+            result = self._collect(context, workspace, usage_selector, store, generation)
+        return result
+
+    def _collect(self, context, workspace, usage_selector, store, generation):
         entities_by_path = {
             relative_path: make_source_file_entity(
                 relative_path,
@@ -72,21 +83,39 @@ class CppFrontend:
             for relative_path in workspace.files
         }
         evidence_by_id = {}
+        entity_ids = {item.id for item in entities_by_path.values()}
+        invalid = set()
+        function_targets = {}
+
+        def save(record):
+            if record.subject_id not in entity_ids:
+                invalid.add(record.id)
+            else:
+                invalid.discard(record.id)
+            if store is None:
+                evidence_by_id[record.id] = record
+            else:
+                put(store, generation, record)
         diagnostics: tuple[Diagnostic, ...] = ()
         overall_status = CompletionStatus.COMPLETE
         usage_remaining = self._usage_record_limit
         test_remaining = 100000
         total_source_bytes = 0
 
-        for relative_path in workspace.files:
-            # 累计源文本预算（64MB，与其他语言前端对齐）：超出后跳过剩余文件
-            # 并降级 PARTIAL——防大仓库全量读入。
+        from ...progress import advance
+        for file_index, relative_path in enumerate(workspace.files):
+            observe("frontend", relative_path, file_index, len(workspace.files))
+            # 正式流水线越过累计阈值即提交续批。仅无存储适配器沿用旧限制。
             source_path = (workspace.root / relative_path)
             try:
                 file_size = source_path.stat().st_size
             except OSError:
                 file_size = 0
-            if total_source_bytes + file_size > MAX_TOTAL_SOURCE_BYTES:
+            if store is not None:
+                if total_source_bytes + file_size > MAX_TOTAL_SOURCE_BYTES:
+                    store.flush()
+                    total_source_bytes = 0
+            elif total_source_bytes + file_size > MAX_TOTAL_SOURCE_BYTES:
                 diagnostics = merge_diagnostics(diagnostics, (Diagnostic(
                     code="tree-sitter.total-bytes-budget",
                     stage="frontend",
@@ -97,14 +126,17 @@ class CppFrontend:
                 overall_status = CompletionStatus.PARTIAL
                 break
             total_source_bytes += file_size
-            result = self._tree_sitter.analyze_file(
-                context,
-                workspace.root,
-                relative_path,
-                entities_by_path[relative_path],
-                **({"usage_selector": usage_selector} if usage_selector is not None else {}),
-                **({"test_record_limit": test_remaining} if test_remaining < 10000 else {}),
-            )
+            from contextlib import nullcontext
+            window = min(file_size, 4 * 1024 * 1024)
+            with store.budget.reserve(window,"parse") if store is not None else nullcontext():
+                result = self._tree_sitter.analyze_file(
+                    context,
+                    workspace.root,
+                    relative_path,
+                    entities_by_path[relative_path],
+                    **({"usage_selector": usage_selector} if usage_selector is not None else {}),
+                    **({"test_record_limit": test_remaining} if test_remaining < 10000 else {}),
+                )
             diagnostics = merge_diagnostics(diagnostics, result.diagnostics)
             if result.status is CompletionStatus.FAILED or result.value is None:
                 return StageResult(value=None, status=CompletionStatus.FAILED, diagnostics=diagnostics)
@@ -113,15 +145,15 @@ class CppFrontend:
             for item in result.value:
                 item, usage_remaining = cap_records(item, usage_remaining)
                 item, test_remaining = cap_test_records(item, test_remaining)
-                evidence_by_id[item.id] = item
+                save(item)
+                if self._clang is not None and context.compile_contexts and item.kind == "function_declaration" and item.location is not None:
+                    location = item.location.start
+                    function_targets.setdefault(location.path, set()).add((location.line, location.column))
+            advance("files")
+            del result
 
         if self._clang is not None:
             # 汇总基线函数声明的 (path, line, column) 锚点，富化时只对精确命中的位置补语义。
-            function_targets = {}
-            for item in evidence_by_id.values():
-                if item.kind == "function_declaration" and item.location is not None:
-                    location = item.location.start
-                    function_targets.setdefault(location.path, set()).add((location.line, location.column))
             for unit in context.compile_contexts:
                 relative_path = _unit_relative_path(unit.path, workspace.root)
                 if relative_path is None or relative_path not in entities_by_path:
@@ -133,11 +165,10 @@ class CppFrontend:
                     overall_status = CompletionStatus.PARTIAL
                 if result.value is not None:
                     for item in result.value:
-                        evidence_by_id[item.id] = item
+                        save(item)
+                del result
 
-        entity_ids = {item.id for item in entities_by_path.values()}
         # 完整性校验：Evidence 不得引用本快照之外的实体，违者为致命错误。
-        invalid = [item for item in evidence_by_id.values() if item.subject_id not in entity_ids]
         if invalid:
             diagnostic = Diagnostic(
                 code="frontend.invalid-subject-reference",
@@ -156,7 +187,7 @@ class CppFrontend:
 
         snapshot = FrontendSnapshot(
             entities=tuple(sorted(entities_by_path.values(), key=entity_sort_key)),
-            evidence=tuple(sorted(evidence_by_id.values(), key=evidence_sort_key)),
+            evidence=Records(store, generation) if store is not None else tuple(sorted(evidence_by_id.values(), key=evidence_sort_key)),
         )
         return StageResult(value=snapshot, status=overall_status, diagnostics=diagnostics)
 

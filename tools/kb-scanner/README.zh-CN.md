@@ -8,6 +8,8 @@
 
 ## Docker 运行
 
+扫描进程沿用 `KB_SCANNER_MEMORY_LIMIT_MIB`，默认 2048 MiB。设为 0 时保留系统已有地址空间限制，内部仍按最多 2048 MiB 管理。请给 `TMPDIR` 指定可写的独立磁盘目录。预算、清理、失败诊断和验收限制见[大项目内存与临时存储](docs/memory-bounded.md)。
+
 从仓库根目录执行：
 
 ```powershell
@@ -22,7 +24,7 @@ docker compose -f tools/kb-scanner/compose.test.yml run --rm kb-scanner-test
 python -m kb_scanner scan --input /input/project --rules rulesets/riscv-porting --output /tmp/scan --format json,html
 ```
 
-默认输出 schema 2.0，可显式传入 `--schema-version 1.0`。一次发布 `scan-result.json`、`scan-report.html`、`scan.log`；版本失败不静默回退。`--exclude` 按逗号分隔的目录名称排除，`--exclude-path` 按项目相对目录精确排除并可重复指定。
+默认输出 schema 2.0，可显式传入 `--schema-version 1.0`、`--schema-version 2.0` 或 `--schema-version 3.0`。3.0 适用于持有固定源码的读端，使用[文件清单与证据字典](schemas/scan-result-v3.md)。离线交付需要内嵌上下文时保留 2.0，切回 `--schema-version 2.0` 只影响新扫描。一次发布 `scan-result.json`、`scan-report.html`、`scan.log`；版本失败不静默回退。`--exclude` 按逗号分隔的目录名称排除，`--exclude-path` 按项目相对目录精确排除并可重复指定。
 
 ## 结果解释
 

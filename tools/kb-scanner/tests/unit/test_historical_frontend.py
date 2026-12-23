@@ -1,5 +1,6 @@
 """Isolated coverage of retained legacy helpers, not a legacy pipeline scan."""
 import json
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -70,12 +71,15 @@ class HistoricalFrontendTests(unittest.TestCase):
         self.assertEqual("X", frontend._first_macro("defined(X)"))
 
     def test_discovery_and_project_delegate_boundaries(self):
-        root = Path("/p")
-        paths = [root / p for p in ("a.c", "b.hpp", "c.S", "Makefile", "a.spec", "skip/a.c", "readme.txt", "folder")]
-        with patch.object(Path, "rglob", return_value=paths), patch.object(Path, "is_file", lambda p: p != root and p.name != "folder"):
-            selected = frontend.discover_cpp_files(root, ["skip"], ["/p/b.hpp"])
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            paths = [root / p for p in ("a.c", "b.hpp", "c.S", "Makefile", "a.spec", "skip/a.c", "readme.txt", "folder")]
+            for path in paths[:-1]:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("")
+            paths[-1].mkdir()
+            selected = frontend.discover_cpp_files(root, ["skip"], ["b.hpp"])
             self.assertEqual(sorted(paths[:1] + paths[2:5]), selected)
-        with patch.object(Path, "is_file", return_value=True):
             self.assertEqual([paths[0]], frontend.discover_cpp_files(paths[0], []))
             self.assertEqual([], frontend.discover_cpp_files(paths[6], []))
             self.assertEqual([], frontend.discover_cpp_files(paths[0], [], ["a.c"]))

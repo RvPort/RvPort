@@ -49,8 +49,8 @@ public class ReportReviewRuntimeService {
             context.progress(65,"生成固定报告制品 / Rendering immutable report artifacts");
             var summary=renderer.summary(manifest);
             var document=renderer.document(report.id(),manifest,reviewed);
-            var json=store(report,ReportDownloadFormat.JSON,renderer.json(document),summary,context);
-            var html=store(report,ReportDownloadFormat.HTML,renderer.html(document).getBytes(StandardCharsets.UTF_8),summary,context);
+            var json=store(report,ReportDownloadFormat.JSON,document,summary,context);
+            var html=store(report,ReportDownloadFormat.HTML,document,summary,context);
             context.throwIfCancellationRequested();
             var published=context.publish(()->publication.publish(report.id(),manifest,reviewed,summary,renderer.overallRisk(manifest),publicationNonce));
             completed=true;
@@ -103,9 +103,9 @@ public class ReportReviewRuntimeService {
             throw new IllegalStateException(code,ex);
         }
     }
-    private StoredArtifactView store(ReportView report,ReportDownloadFormat format,byte[] bytes,Map<String,Object> summary,TaskExecutionContext context) {
-        return artifacts.store(new StoredArtifactCreateCommand(report.projectId(),report.taskId(),StoredArtifactOwnerType.MIGRATION_REPORT,
-                report.id(),format.artifactType(),format.contentType(),bytes,summary,format.extension()),context);
+    private StoredArtifactView store(ReportView report,ReportDownloadFormat format,Map<String,Object> document,Map<String,Object> summary,TaskExecutionContext context) {
+        return renderer.storeDocument(artifacts,report.projectId(),report.taskId(),report.id(),format.artifactType(),
+                format.contentType(),format.extension(),summary,document,context);
     }
     private String safeCode(String value) {
         return value!=null && value.matches("(?:REPORT|SOURCE)_[A-Z_]+")?value:"REPORT_GENERATION_FAILED";

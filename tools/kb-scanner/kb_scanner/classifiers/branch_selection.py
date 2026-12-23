@@ -1,10 +1,11 @@
 """校验引用级排除证明；不把某个配置的 inactive 推广到所有配置。"""
 
 
+from ..graph import catalog as graph_catalog
 class BranchExclusionIndex:
     def __init__(self, analysis):
-        entities = {e.id: e for e in analysis.entities}
-        relations = {r.id: r for r in analysis.relations}
+        entities = graph_catalog.lookup(analysis.entities)
+        relations = graph_catalog.lookup(analysis.relations)
         closed = set()
         for proof in analysis.proof_paths:
             if proof.status != 'complete' or proof.truncated or not proof.relation_ids:
@@ -30,7 +31,7 @@ class BranchExclusionIndex:
         candidates = {}
         self.reachable = set()
         self.uncertain = set()
-        for edge in analysis.relations:
+        for edge in graph_catalog.marked(analysis.relations, "branchSelection"):
             data = edge.metadata.get('branchSelection', {})
             if not data.get('terminal'):
                 continue

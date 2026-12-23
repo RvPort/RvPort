@@ -1,29 +1,34 @@
 """复用局部 Detector 的确认事实，合并同根因属性候选而非删除扫描事实。"""
+from ..graph import catalog as graph_catalog
 from dataclasses import replace
 from collections import defaultdict
 
 from ..core import DetectionSnapshot, Observation, StageResult, stable_id
 from ..analyzers.function_multiversion.analysis import CATALOG_KIND
 from ..classifiers.risk import confirmed_dependency
+from ..spool import record_index
 
 
 class FunctionMultiversionDetector:
     def detect(self, context, facts, analysis, knowledge, base):
-        groups = [g for entity in analysis.entities if entity.kind == CATALOG_KIND for g in entity.properties["groups"]]
+        groups = [g for entity in graph_catalog.only(analysis.entities, CATALOG_KIND) for g in entity.properties["groups"]]
         if not groups:
             return StageResult(base)
         guards = defaultdict(list)
-        entities = {e.id: e for e in analysis.entities}
+        entities = graph_catalog.lookup(analysis.entities)
         branch_roles = defaultdict(set)
-        for relation in analysis.relations:
+        indexed = record_index(facts.facts)
+        evidence_by_fact = {fid: indexed[fid].evidence_ids for group in groups for fid in group["attributeFactIds"]}
+        requested = {eid for ids in evidence_by_fact.values() for eid in ids}
+        for relation in graph_catalog.only(analysis.relations,"guarded_by"):
             if relation.kind == "guarded_by" and relation.status == "complete" and relation.source_id in entities:
                 branch_roles[relation.target_id].add(entities[relation.source_id].properties.get("role", "unknown"))
-        for relation in analysis.relations:
+        for relation in graph_catalog.only(analysis.relations,"guarded_by"):
             if relation.kind == "guarded_by" and relation.status == "complete" and relation.source_id in entities and relation.target_id in entities:
                 role = "x86" if branch_roles[relation.target_id] - {"unknown"} == {"x86"} else "unknown"
                 for eid in relation.evidence_ids:
-                    guards[eid].append((relation, role))
-        evidence_by_fact = {f.id: f.evidence_ids for f in facts.facts}
+                    if eid in requested:
+                        guards[eid].append((relation, role))
         by_fact = {}
         for group in groups:
             for fid in (*group["attributeFactIds"], *(d["factId"] for d in group["dependencies"])):

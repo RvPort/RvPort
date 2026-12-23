@@ -102,44 +102,104 @@ class NetworkXGraphStore:
         if source_id not in self._entities or target_id not in self._entities:
             return PathSearchResult(status="unknown", reason="missing-endpoint")
 
-        queue = deque([(source_id, tuple(), frozenset({source_id}))])
-        paths: list[tuple[str, ...]] = []
+        def steps(current):
+            for relation in getattr(self, "iter_outgoing", self.outgoing)(current):
+                yield relation.target_id, relation.id
+
+        return NetworkXGraphStore._walk(source_id, (target_id,), steps,
+                                        max_depth, max_visited, max_paths)[target_id]
+
+    @staticmethod
+    def _walk(source_id, targets, steps, max_depth, max_visited, max_paths, *, discover_limit=0):
+        """单目标或全部无出边的终点可共用 FIFO。每个终点独立冻结停止时的状态。"""
+        # 短路径只复制节点引用。较深的搜索仍用集合，避免长链逐边线性查找。
+        short = max_depth <= 8
+        queue = deque([(source_id, 0, None, (source_id,) if short else frozenset((source_id,)))])
+        # 只登记产生子节点的路径前缀。同一节点经不同边到达，仍有独立的父索引。
+        parents = [0]
+        incoming = [None]
+        remaining = max_visited - 1
+        paths = {} if discover_limit else {key: [] for key in targets}
+        endpoints = targets if discover_limit else paths
+        results = {}
         visited = 0
         reasons: set[str] = set()
         truncated = False
+        omitted = False
         while queue:
             if visited >= max_visited:
                 truncated = True
                 reasons.add("max-visited")
                 break
-            current, relation_ids, seen = queue.popleft()
+            current, parent, edge, seen = queue.popleft()
             visited += 1
-            if current == target_id:
-                paths.append(relation_ids)
-                if len(paths) >= max_paths:
-                    if queue:
-                        truncated = True
-                        reasons.add("max-paths")
-                    break
+            if current in endpoints:
+                if current in results:
+                    continue
+                # 按需模式只在首次实际到达叶子时登记。超批次则放弃试算，按原计划重放。
+                if current not in paths:
+                    if len(paths) >= discover_limit:
+                        return None
+                    paths[current] = []
+                # 仅在收录时恢复路径，索引 0 是根。
+                relation_ids = [] if edge is None else [edge]
+                while parent:
+                    relation_ids.append(incoming[parent])
+                    parent = parents[parent]
+                paths[current].append(tuple(reversed(relation_ids)))
+                if len(paths[current]) >= max_paths:
+                    more = bool(queue) or omitted
+                    results[current] = NetworkXGraphStore._result(
+                        paths[current], reasons | {"max-paths"} if more else reasons,
+                        visited, truncated or more)
+                    if len(results) == len(endpoints):
+                        return results
                 continue
-            outgoing = self.outgoing(current)
-            if len(relation_ids) >= max_depth:
-                if outgoing:
+            if seen is None:
+                if "max-depth" not in reasons and next(iter(steps(current)), None) is not None:
                     truncated = True
                     reasons.add("max-depth")
                 continue
-            for relation in outgoing:
-                if relation.target_id in seen:
+            # 入队额度不会恢复。只有省略非环边和检测到环两个事实均已确定，
+            # 才能跳过其余出边。队尾仍按原顺序处理终点和深度限制。
+            if omitted and "cycle" in reasons:
+                continue
+            # 每次扩展加入一个未访问过的节点，节点数等于当前深度加一。
+            last = len(seen) == max_depth
+            prefix = None
+            for target, relation_id in steps(current):
+                if target in seen:
                     reasons.add("cycle")
+                    if omitted:
+                        break
                     continue
-                queue.append(
-                    (
-                        relation.target_id,
-                        (*relation_ids, relation.id),
-                        seen | {relation.target_id},
-                    )
-                )
+                if not remaining:
+                    omitted = True
+                    if "cycle" in reasons:
+                        break
+                    continue
+                remaining -= 1
+                next_seen = None
+                if not last:
+                    next_seen = seen + (target,) if short else seen | {target}
+                if prefix is None:
+                    prefix = 0
+                    if edge is not None:
+                        prefix = len(parents)
+                        parents.append(parent)
+                        incoming.append(edge)
+                queue.append((target, prefix, relation_id, next_seen))
 
+        if omitted and not truncated:
+            truncated = True
+            reasons.add("max-visited")
+        for key, found in paths.items():
+            if key not in results:
+                results[key] = NetworkXGraphStore._result(found, reasons, visited, truncated)
+        return results
+
+    @staticmethod
+    def _result(paths, reasons, visited, truncated):
         ordered = tuple(sorted(set(paths)))
         if ordered:
             status = "partial" if truncated or "cycle" in reasons else "complete"

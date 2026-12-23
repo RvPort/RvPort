@@ -8,7 +8,9 @@ import sys
 from kb_scanner.adapters.cli import StagedContextFactory
 from kb_scanner.core import ScanRequest
 from kb_scanner.frontends.build import ProjectWorkspaceCollector
-from tests.performance.support import accept_run, run_process, runtime_metadata, verify_inputs, verify_report, verify_limits
+from tests.performance.support import (
+    accept_run, diagnostic_cpu, run_process, runtime_metadata, verify_inputs, verify_report, verify_limits,
+)
 
 
 def main():
@@ -32,7 +34,7 @@ def main():
         manifest = {**base_manifest, **manifest}
     runtime = runtime_metadata(version, lambda p: p.read_bytes(), args.image_id, args.revision,
                                tuple(sorted(Path("kb_scanner").rglob("*.py"))))
-    runtime["limits"] = verify_limits(lambda p: p.read_text())
+    runtime["limits"] = diagnostic_cpu() if args.profile else verify_limits(lambda p: p.read_text())
     context = StagedContextFactory().build(ScanRequest(str(source), "rulesets/riscv-porting", str(output / "preflight")))
     if context.value is None or context.value.compile_commands_path is not None:
         raise ValueError("fixture/context missing or unexpected compilation database")

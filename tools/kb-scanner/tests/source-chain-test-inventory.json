@@ -14,6 +14,20 @@
     "third-party": "Installed container dependencies, outside scanner-owned source roots"
   },
   "modules": {
+    "kb_scanner/graph/catalog.py": [
+      "tests.unit.test_graph_catalog"
+    ],
+    "kb_scanner/spool.py": [
+      "tests.unit.test_graph_catalog",
+      "tests.unit.test_memory_bounded"
+    ],
+    "kb_scanner/intermediate.py": [
+      "tests.unit.test_memory_bounded",
+      "tests.unit.test_graph_catalog"
+    ],
+    "kb_scanner/analyzers/proof.py": [
+      "tests.unit.evidence_graph.test_proof"
+    ],
     "scripts/measure_evidence_graph_qualification.py": [
       "tests.unit.test_retained_measurements"
     ],
@@ -39,9 +53,11 @@
       "tests.unit.cmake.test_test_registration"
     ],
     "kb_scanner/analyzers/macro_state.py": [
+      "tests.unit.test_graph_catalog",
       "tests.unit.test_macro_state"
     ],
     "kb_scanner/analyzers/macro_session.py": [
+      "tests.unit.test_memory_bounded",
       "tests.unit.test_macro_session",
       "tests.unit.test_build_macro_binding",
       "tests.unit.test_branch_selection",
@@ -49,6 +65,7 @@
       "tests.unit.test_known_headers"
     ],
     "kb_scanner/analyzers/macro_effects.py": [
+      "tests.unit.test_memory_bounded",
       "tests.unit.test_macro_effects"
     ],
     "kb_scanner/projection/v2/evidence_kinds.py": [
@@ -96,6 +113,7 @@
       "tests.unit.test_span_lookup"
     ],
     "kb_scanner/analyzers/candidate_usage/conflicts.py": [
+      "tests.unit.test_graph_catalog",
       "tests.unit.test_usage_conflicts"
     ],
     "kb_scanner/projection/v2/candidate_usage.py": [
@@ -106,6 +124,7 @@
       "tests.unit.test_usage_proof_validation"
     ],
     "kb_scanner/analyzers/candidate_usage/analysis.py": [
+      "tests.unit.test_graph_catalog",
       "tests.unit.test_usage_analysis"
     ],
     "kb_scanner/classifiers/usage_proof.py": [
@@ -115,6 +134,7 @@
       "tests.unit.test_usage_proofs"
     ],
     "kb_scanner/analyzers/candidate_usage/session.py": [
+      "tests.unit.test_graph_catalog",
       "tests.unit.test_usage_session"
     ],
     "kb_scanner/analyzers/candidate_usage/index.py": [
@@ -191,6 +211,7 @@
       "tests.unit.test_function_multiversion_pipeline"
     ],
     "kb_scanner/pipeline/composite.py": [
+      "tests.unit.test_memory_bounded",
       "tests.unit.test_function_multiversion_pipeline",
       "tests.unit.test_architecture_family",
       "tests.unit.build_selection.test_composite",
@@ -259,7 +280,8 @@
     ],
     "kb_scanner/frontends/build/adapters.py": [
       "tests.unit.build_selection.test_adapters",
-      "tests.unit.autoconf.test_project"
+      "tests.unit.autoconf.test_project",
+      "tests.unit.test_exclusion_scope"
     ],
     "kb_scanner/frontends/build/vocabulary.py": [
       "tests.unit.build_selection.test_vocabulary_safety"
@@ -286,11 +308,13 @@
     "kb_scanner/frontends/build/frontend.py": [
       "tests.unit.test_make_effect_frontend",
       "tests.unit.autoconf.test_project",
-      "tests.unit.build_selection.test_workspace_frontend"
+      "tests.unit.build_selection.test_workspace_frontend",
+      "tests.unit.test_exclusion_scope"
     ],
     "kb_scanner/frontends/build/workspace.py": [
       "tests.unit.autoconf.test_project",
-      "tests.unit.build_selection.test_workspace_frontend"
+      "tests.unit.build_selection.test_workspace_frontend",
+      "tests.unit.test_exclusion_scope"
     ],
     "kb_scanner/analyzers/autoconf_selection.py": [
       "tests.unit.autoconf.test_graph"
@@ -334,6 +358,7 @@
       "tests.unit.test_build_selection_boundaries"
     ],
     "kb_scanner/analyzers/evidence_graph.py": [
+      "tests.unit.test_graph_catalog",
       "tests.unit.evidence_graph",
       "tests.unit.test_language_edge_coverage",
       "tests.unit.test_source_chain_relations"
@@ -342,6 +367,11 @@
       "tests.unit.schema_v2_projection",
       "tests.unit.test_source_chain_query"
     ],
+    "kb_scanner/projection/v2/pages.py": ["tests.unit.schema_v2_projection.test_projection_cache", "tests.unit.test_memory_bounded"],
+    "kb_scanner/projection/v2/memo.py": ["tests.unit.schema_v2_projection.test_projection_cache"],
+    "kb_scanner/projection/v2/bindings.py": ["tests.unit.schema_v2_projection.test_projection_paths"],
+    "kb_scanner/projection/v2/demand.py": ["tests.unit.schema_v2_projection.test_projection_paths"],
+    "kb_scanner/projection/v2/endpoints.py": ["tests.unit.schema_v2_projection.test_projection_cache"],
     "kb_scanner/projection/v2/source_chain.py": [
       "tests.unit.test_function_multiversion_pipeline",
       "tests.unit.test_source_chain_query"
@@ -447,6 +477,7 @@
       "tests.unit.test_branch_selection_scale"
     ],
     "kb_scanner/analyzers/architecture_constraints.py": [
+      "tests.unit.test_graph_catalog",
       "tests.unit.test_architecture_constraints"
     ],
     "kb_scanner/projection/candidates.py": [
@@ -460,6 +491,36 @@
     ],
     "kb_scanner/analyzers/test_selection.py": [
       "tests.unit.classification_assessment.test_test_analysis"
+    ],
+    "kb_scanner/exclusion.py": [
+      "tests.unit.test_exclusion_scope"
+    ],
+    "kb_scanner/discovery.py": [
+      "tests.unit.test_exclusion_scope"
+    ],
+    "kb_scanner/frontends/cpp/workspace.py": [
+      "tests.unit.test_exclusion_scope"
+    ],
+    "kb_scanner/adapters/cli.py": [
+      "tests.unit.test_exclusion_scope"
+    ],
+    "kb_scanner/frontends/cpp/compilation_database.py": [
+      "tests.unit.test_exclusion_scope"
+    ],
+    "kb_scanner/projection/mapper.py": [
+      "tests.unit.test_exclusion_scope"
+    ],
+    "kb_scanner/projection/v2/summary.py": [
+      "tests.unit.test_exclusion_scope"
+    ],
+    "kb_scanner/core/results.py": [
+      "tests.unit.test_exclusion_scope"
+    ],
+    "kb_scanner/cpp_frontend.py": [
+      "tests.unit.test_exclusion_scope"
+    ],
+    "tools/test_exclusion_scale.py": [
+      "tests.unit.test_exclusion_scale"
     ]
   },
   "boundaryPolicy": "Native C/C++, Make, retained Bash adapters, RPM shell and Autoconf syntax parsing use fakes in isolated unit runs. Real grammar and CLI scans run separately as components; no project command is executed.",

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from ..graph import catalog
 
 from ..core import (
     AnalysisSnapshot,
@@ -28,33 +29,34 @@ class MigrationAssessor:
         invalid = _validate_references(classifications, analysis)
         if invalid is not None:
             return invalid
-        scope = next((item for item in analysis.entities if item.kind == "assessment_scope"), None)
+        scope = next(iter(catalog.only(analysis.entities,"assessment_scope")), None)
         scope_properties = {} if scope is None else scope.properties
         impacts = {item.impact for item in classifications.classifications}
         kinds = {item.kind for item in classifications.observations}
         roles = {
             str(item.metadata.get("role"))
-            for item in analysis.relations
+            for item in catalog.with_status(analysis.relations, "selected")
             if item.status == "selected" and item.metadata.get("role") not in {None, "", "unknown"}
         }
         selected_alternative = bool(roles & {"riscv", "generic", "portable", "scalar", "fallback"})
         architecture_independent = scope_properties.get("architectureIndependent") is True
-        source_complete = scope_properties.get("sourceComplete") is True or any(item.kind == "source_file" for item in analysis.entities)
+        source_complete = scope_properties.get("sourceComplete") is True or any(catalog.only(analysis.entities,"source_file"))
         build_complete = scope_properties.get("buildComplete") is True or any(
-            item.kind in {"selects", "uses_source", "depends_on", "adds_argument", "requires", "excludes"} and item.status != "unknown"
-            and 'branchSelection' not in item.metadata
-            for item in analysis.relations
+            item.status != "unknown" and 'branchSelection' not in item.metadata
+            for item in catalog.kinds(analysis.relations, "selects", "uses_source", "depends_on",
+                                      "adds_argument", "requires", "excludes")
         )
-        has_test_assets = any(item.kind in {"test_target", "test_candidate", "test_suite", "test_source"} for item in analysis.entities)
+        has_test_assets = any(any(catalog.only(analysis.entities,kind)) for kind in
+                              ("test_target", "test_candidate", "test_suite", "test_source"))
         test_not_applicable = scope_properties.get("testNotApplicable") is True or not has_test_assets
         test_complete = scope_properties.get("testComplete") is True or (
-            any(item.kind == "test_target" for item in analysis.entities)
-            and not any(item.kind == "test_candidate" for item in analysis.entities)
-            and not any(item.kind == "selects_test" and item.status == "unknown" for item in analysis.relations)
+            any(catalog.only(analysis.entities,"test_target"))
+            and not any(catalog.only(analysis.entities,"test_candidate"))
+            and not any(item.status == "unknown" for item in catalog.only(analysis.relations,"selects_test"))
         )
-        packaging_present = any(item.kind == "package_section" for item in analysis.entities)
+        packaging_present = any(catalog.only(analysis.entities,"package_section"))
         packaging_complete = scope_properties.get("packagingComplete") is True or (
-            packaging_present and not any(item.kind == "excludes" and item.status == "unknown" for item in analysis.relations)
+            packaging_present and not any(item.status == "unknown" for item in catalog.only(analysis.relations,"excludes"))
         )
         classification_complete = "unknown" not in impacts and all(
             item.metadata.get("completeness", "complete") == "complete" for item in classifications.classifications)
@@ -221,7 +223,7 @@ def _project_state(
 
 def _configuration_conflict(analysis: AnalysisSnapshot) -> bool:
     states: dict[tuple[str, str], set[str]] = {}
-    for relation in analysis.relations:
+    for relation in catalog.with_status(analysis.relations, "selected","inactive","not_selected"):
         configuration = str(relation.metadata.get("configuration", "default"))
         key = (relation.target_id, configuration)
         states.setdefault(key, set()).add(relation.status)
@@ -237,12 +239,12 @@ def _validate_references(
     analysis: AnalysisSnapshot,
 ) -> StageResult[AssessmentSnapshot] | None:
     observation_ids = {item.id for item in classifications.observations}
-    relation_ids = {item.id for item in analysis.relations}
+    relation_ids = catalog.lookup(analysis.relations)
     proof_ids = {item.id for item in analysis.proof_paths}
     for item in classifications.classifications:
         if not set(item.observation_ids).issubset(observation_ids):
             return _failed("assessor.invalid-observation-reference", "Classification references an unknown Observation")
-        if not set(item.relation_ids).issubset(relation_ids):
+        if any(key not in relation_ids for key in item.relation_ids):
             return _failed("assessor.invalid-relation-reference", "Classification references an unknown Relation")
         if not set(item.proof_path_ids).issubset(proof_ids):
             return _failed("assessor.invalid-proof-reference", "Classification references an unknown ProofPath")

@@ -1,6 +1,16 @@
 import unittest
+from kb_scanner.analyzers.macro_state import MacroState, evaluate, join, join_states
 
-from kb_scanner.analyzers.macro_state import MacroState, evaluate, join
+
+class SparseJoinTests(unittest.TestCase):
+    def test_missing_function_like_and_unmodified_values(self):
+        fn = MacroState(True, '1', 'fn', function_like=True)
+        self.assertIs(fn, join_states([fn, fn]))
+        self.assertIsNone(join_states([fn, None]).defined)
+        value = join_states([fn, MacroState(True, '1', 'plain')])
+        self.assertEqual(('fn', 'plain'), value.evidence_ids)
+        self.assertTrue(value.defined)
+        self.assertIsNone(value.value)
 
 
 class MacroStateTests(unittest.TestCase):

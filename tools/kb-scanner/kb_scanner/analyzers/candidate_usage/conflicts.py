@@ -5,8 +5,11 @@ ExecutionConflictIndex 复用 Detector 的匹配入口，把"已被确认的本�
 annotate() 检查用途闭包的记录跨度是否与这些依赖区间重叠——重叠即冲突，
 用途结论退为 unknown（存在真实执行依赖，非执行结论不成立）。
 """
+from ...spool import Records, record_index
 from bisect import bisect_left
 from collections import defaultdict
+from types import SimpleNamespace
+from functools import lru_cache
 from dataclasses import replace
 
 from ...classifiers.risk import DEPENDENCIES
@@ -31,29 +34,40 @@ class ExecutionConflictIndex:
         self.locations = defaultdict(list)
         self.cache = {}
         demanded = {(root.subject_id, root.configuration) for root in roots}
-        evidence = {item.id: item for item in facts.evidence}
+        evidence = record_index(facts.evidence)
         # 依赖类观察定义：排除 compiler_argument（编译参数不算源内依赖）。
         definitions = defaultdict(list)
         for definition in DEFAULT_DEFINITIONS.values():
             if definition.observation_kind in DEPENDENCIES and definition.input_kind != "compiler_argument":
                 definitions[definition.input_kind].append(definition)
-        relevant = []
-        for fact in facts.facts:
+        records = facts.facts
+        indexes = {}
+
+        @lru_cache(maxsize=2048)
+        def confirmed(kind, token):
+            if kind not in indexes:
+                kinds = {name for rule in definitions[kind] for name in rule.knowledge_kinds}
+                indexes[kind] = KnowledgeIndex(replace(knowledge, entries=tuple(
+                    entry for entry in knowledge.entries if entry.fact_kind in kinds)))
+            index = indexes[kind]
+            head = SimpleNamespace(kind=kind, canonical_value=token)
+            return any((match := match_fact(rule, head, index)) is not None
+                       and match.status == "confirmed_local" for rule in definitions.get(kind, ()))
+
+        def needed(key, kind, token, ref):
+            return kind in definitions and (token is None or confirmed(kind, token))
+
+        inputs = (item for subject in sorted({key[0] for key in demanded})
+                  for item in records.subset(subject=subject, predicate=needed)
+                  ) if isinstance(records, Records) else records
+        for fact in inputs:
             # 只保留：属于依赖定义的事实 + 落在被需求的 (主体, 配置) + context 一致。
             configuration = fact.metadata.get("compilationContextId") or fact.metadata.get("configuration", "default")
             if (fact.kind not in definitions or (fact.subject_id, configuration) not in demanded
                     or fact.context_ids and fact.context_ids != (configuration,)):
                 continue
-            relevant.append((fact, configuration))
-        kinds = {kind for fact, _ in relevant for definition in definitions[fact.kind]
-                 for kind in definition.knowledge_kinds}
-        # 知识索引裁剪到相关 fact_kind，减小匹配范围；无相关事实则不建索引。
-        index = KnowledgeIndex(replace(knowledge, entries=tuple(entry for entry in knowledge.entries
-            if entry.fact_kind in kinds))) if relevant else None
-        for fact, configuration in relevant:
             # 只有 confirmed_local 的事实才算已确认依赖；candidate 状态不算。
-            if not any((match := match_fact(definition, fact, index)) is not None
-                       and match.status == "confirmed_local" for definition in definitions.get(fact.kind, ())):
+            if not confirmed(fact.kind, fact.canonical_value):
                 continue
             for identifier in fact.evidence_ids:
                 # 证据必须在同一主体上且带列号，否则无法做精确区间比较。

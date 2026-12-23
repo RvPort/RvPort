@@ -125,8 +125,7 @@ class SourceContextTests(unittest.TestCase):
             self.assertEqual(2, source.span.end.line)
 
     def test_reader_and_split_cache_are_scan_local_and_failures_cached(self):
-        value = Mock()
-        value.splitlines.return_value = ["abcde"] * 100
+        value = Mock(wraps="abcde\n" * 100)
         reader = Mock(return_value=value)
         projector = SourceContextProjector(Path("/p"), reader=reader)
         projector.project(self.span())
@@ -134,6 +133,7 @@ class SourceContextTests(unittest.TestCase):
         projector.project(self.span())
         reader.assert_called_once()
         value.splitlines.assert_called_once()
+        value.encode.assert_called_once_with("utf-8")
         SourceContextProjector(Path("/p"), reader=reader).project(self.span())
         self.assertEqual(2, reader.call_count)
         for error in (OSError(), UnicodeError()):

@@ -87,6 +87,16 @@ public class S3ObjectStorageService implements ObjectStorageService {
     }
 
     @Override
+    public java.io.InputStream open(String bucket, String objectKey) {
+        ensureEnabled();
+        try {
+            return s3Client.getObject(GetObjectRequest.builder().bucket(bucket).key(objectKey).build());
+        } catch (RuntimeException ex) {
+            throw storageError("对象存储读取失败", ex);
+        }
+    }
+
+    @Override
     public ObjectStorageObject get(String bucket, String objectKey) {
         ensureEnabled();
         try {

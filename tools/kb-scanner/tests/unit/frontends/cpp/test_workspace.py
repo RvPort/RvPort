@@ -49,33 +49,23 @@ class WorkspaceTests(unittest.TestCase):
             source.write_text("", encoding="utf-8")
             single = CppWorkspaceCollector().collect(make_context(source))
             self.assertEqual(single.value.files, ("main.c",))
-            with patch("kb_scanner.frontends.cpp.workspace.Path.rglob", side_effect=OSError("denied")):
+            with patch("kb_scanner.discovery.os.scandir", side_effect=OSError("denied")):
                 failed = CppWorkspaceCollector().collect(make_context(root))
             self.assertEqual(failed.status, CompletionStatus.FAILED)
             self.assertEqual(failed.diagnostics[0].code, "workspace.discovery-failed")
             self.assertNotIn(raw, failed.diagnostics[0].message)
 
     def test_unreadable_candidate_is_partial_and_other_valid_files_are_retained(self) -> None:
-        class UnreadableCandidate:
-            name = "broken.c"
-
-            @staticmethod
-            def is_file(): return True
-
-            @staticmethod
-            def as_posix(): return "0-broken.c"
-
-            @staticmethod
-            def relative_to(_source): return Path("broken.c")
-
-            @staticmethod
-            def resolve(): raise OSError("metadata denied")
-
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
-            valid = root / "valid.c"
-            valid.write_text("", encoding="utf-8")
-            with patch("kb_scanner.frontends.cpp.workspace.Path.rglob", return_value=[UnreadableCandidate(), valid]):
+            (root / "valid.c").write_text("", encoding="utf-8")
+            (root / "broken.c").write_text("", encoding="utf-8")
+            original = Path.resolve
+            def resolve(path, *args, **kwargs):
+                if path.name == "broken.c":
+                    raise OSError("metadata denied")
+                return original(path, *args, **kwargs)
+            with patch.object(Path, "resolve", resolve):
                 result = CppWorkspaceCollector().collect(make_context(root))
             self.assertEqual(result.status, CompletionStatus.PARTIAL)
             self.assertEqual(result.value.files, ("valid.c",))

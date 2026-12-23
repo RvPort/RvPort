@@ -2,7 +2,15 @@ name: rvport-kb-scanner-test
 
 services:
   kb-scanner-test:
-    image: rvport-kb-scanner-test:local
+    image: ${RVPORT_KB_SCANNER_TEST_IMAGE:-rvport-kb-scanner-test:local}
+    cpus: ${RVPORT_KB_SCANNER_TEST_CPUS:-2}
+    mem_limit: ${RVPORT_KB_SCANNER_TEST_MEMORY:-4g}
+    memswap_limit: ${RVPORT_KB_SCANNER_TEST_MEMORY:-4g}
+    environment:
+      TMPDIR: /scratch
+      RVPORT_KB_SCANNER_TEST_CPUS: ${RVPORT_KB_SCANNER_TEST_CPUS:-}
+    volumes:
+      - scratch:/scratch
     build:
       context: ../..
       dockerfile: tools/kb-scanner/Dockerfile.test
@@ -16,3 +24,6 @@ services:
     security_opt:
       - no-new-privileges:true
     restart: "no"
+
+volumes:
+  scratch:

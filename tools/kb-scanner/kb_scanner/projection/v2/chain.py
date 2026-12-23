@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from ...graph import catalog as graph_catalog
+
 from collections.abc import Iterable
 
 from ...core import Classification, KnowledgeSnapshot
@@ -7,6 +9,7 @@ from ...core.metadata import to_json_compatible
 from .context import SourceContextProjector
 from .index import SnapshotIndex
 from .source_chain import Query, SourceChainIndex, primary_path
+from .memo import ProjectionMemo, source_weight
 from .models import Break, ChainBudget, Edge, EvidenceChain, KnowledgeProjection, Step, TypedRef, stable_view_id
 from .evidence_kinds import intrinsic_symbols, is_intrinsic, proven_macro_terminals
 from .macro_effects import MacroEffectsProjection
@@ -26,6 +29,7 @@ _STEP_KIND = {
 class EvidenceChainBuilder:
     def __init__(self, index: SnapshotIndex, knowledge: KnowledgeSnapshot, source_context: SourceContextProjector, *, max_depth: int = 16, max_visited: int = 256, max_paths: int = 32, architecture_family: str = "x86") -> None:
         self._index = index
+        self._steps = ProjectionMemo()
         self._source_index = SourceChainIndex(index)
         self._knowledge = knowledge
         self._source_context = source_context
@@ -33,10 +37,16 @@ class EvidenceChainBuilder:
         self._max_visited = max_visited
         self._max_paths = max_paths
         self._intrinsic_symbols = intrinsic_symbols(index.knowledge.values(), architecture_family)
-        self._macro_terminals = proven_macro_terminals(index.relations.values())
-        self._macro_effects = MacroEffectsProjection(index.relations.values())
-        self._branches = BranchSelectionProjection(index.relations.values())
+        self._macro_terminals = proven_macro_terminals(graph_catalog.marked(index.relations.values(), "macroEffect"))
+        self._macro_effects = MacroEffectsProjection(graph_catalog.marked(index.relations.values(), "macroEffect"))
+        self._branches = BranchSelectionProjection(graph_catalog.marked(index.relations.values(), "branchSelection"))
         self._step_cache, self._edge_cache, self._incoming_cache = {}, {}, {}
+
+    def release_batch(self):
+        # incoming 使用步骤对象地址作为键，须在释放步骤之前同步清空。
+        self._incoming_cache.clear()
+        self._edge_cache.clear()
+        self._step_cache.clear()
 
     def build(self, classification: Classification, *, anchor_id: str | None = None, occurrence_ids: tuple[str, ...] = ()) -> EvidenceChain:
         missing = []
@@ -198,6 +208,11 @@ class EvidenceChainBuilder:
     def _evidence_step(self, item) -> Step:
         if item.id in self._step_cache:
             return self._step_cache[item.id]
+        source = self._source_context.project(item.location)
+        previous = self._steps.get(item.id)
+        if previous is not None:
+            self._step_cache[item.id] = previous
+            return previous
         kind = "intrinsic_call" if is_intrinsic(item, self._intrinsic_symbols) else _STEP_KIND.get(item.kind, "source_evidence")
         if item.id in self._macro_terminals and item.value in self._intrinsic_symbols:
             kind = 'intrinsic_call'
@@ -218,11 +233,14 @@ class EvidenceChainBuilder:
             title=f"{kind.replace('_', ' ').title()}: {_value(item.value)}", status=status,
             reason=f"Observed by {item.producer}.", reasonCodes=reasons,
             symbol=_value(item.value), configuration=metadata.get("configuration") or metadata.get("compilationContextId"),
-            selectionStatus=selection, source=self._source_context.project(item.location),
+            selectionStatus=selection, source=source,
             provenance=(TypedRef(kind="evidence", id=item.id, producer=item.producer),),
             extensions=enum_extension,
         )
         self._step_cache[item.id] = step
+        if step.extensions is None:
+            size = sum(len(value or "") for value in (item.id, item.producer, step.title, step.symbol, step.configuration))
+            self._steps.put(item.id, step, source_weight(source) + 4096 + 4 * size)
         return step
 
     def _knowledge_steps(self, ids: Iterable[str], missing: list[str]) -> list[Step]:

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from ..graph import catalog as graph_catalog
 import re
 
+from ..spool import record_index
 from ..core import (
     AnalysisSnapshot,
     CompletionStatus,
@@ -34,18 +36,17 @@ class BuildSelectionDetector:
         analysis: AnalysisSnapshot,
         knowledge: KnowledgeSnapshot,
     ) -> StageResult[DetectionSnapshot]:
-        evidence_ids = {item.id for item in facts.evidence}
-        evidence_by_id = {item.id: item for item in facts.evidence}
-        entity_ids = {item.id for item in analysis.entities}
+        evidence_by_id = record_index(facts.evidence)
+        entity_ids = graph_catalog.lookup(analysis.entities)
         observations: dict[str, Observation] = {}
         flag_knowledge = {
             entry.canonical_value.lower(): entry
             for entry in knowledge.entries
             if entry.architecture_family.lower() == context.source_arch and entry.fact_kind == "compilerFlags"
         }
-        for relation in analysis.relations:
-            if relation.source_id not in entity_ids or relation.target_id not in entity_ids or not set(relation.evidence_ids).issubset(evidence_ids):
-                return _failed("build-detector.invalid-relation-reference", "Build relation references unknown Entity or Evidence")
+        if not graph_catalog.valid_edges(analysis.relations, entity_ids, facts.evidence):
+            return _failed("build-detector.invalid-relation-reference", "Build relation references unknown Entity or Evidence")
+        for relation in graph_catalog.marked(analysis.relations, "issue", "itemKind", "autoconf"):
             issue = relation.metadata.get("issue")
             item_kind = relation.metadata.get("itemKind")
             value = str(relation.metadata.get("value", ""))

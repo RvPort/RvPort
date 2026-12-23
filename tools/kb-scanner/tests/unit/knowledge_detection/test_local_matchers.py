@@ -131,3 +131,16 @@ class LocalMatcherTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class CompiledTokenTests(unittest.TestCase):
+    def test_literal_boundary_unicode_and_bounded_compilation(self):
+        from kb_scanner.detectors.matchers import _contains_token, _pattern
+        _pattern.cache_clear()
+        for _ in range(2):
+            self.assertTrue(_contains_token("[x.+]", "x.+"))
+        self.assertEqual(_pattern.cache_info().misses, 1)
+        self.assertFalse(_contains_token("_x.+", "x.+"))
+        self.assertFalse(_contains_token("not x1", "X", case_insensitive=True))
+        self.assertTrue(_contains_token("K", "k", case_insensitive=True))
+        self.assertTrue(_contains_token(" " + "s"*129, "s"*129))
+        self.assertFalse(_contains_token("x", "y", case_insensitive=True))

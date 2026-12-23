@@ -1,7 +1,7 @@
 """证明路径解析器：在关系图上做有界的 source -> target 可达性搜索。
 
 ProofPathResolver 是 analyzer 阶段证据图分析的收尾一步：对每个 (source, target)
-组合调用 GraphStore.search_paths 做带预算的图搜索，把找到的关系链包装成
+组合做带预算的图搜索，无出边的目标可共享遍历。把找到的关系链包装成
 ProofPath（稳定ID = stable_id("proof_path", ...)）。可选的 plan_queries 钩子
 用于先裁剪不相关的 target 组合，required_evidence_ids 用于按需过滤。
 """
@@ -62,7 +62,8 @@ class ProofPathResolver:
         if required_evidence_ids == frozenset():
             # 需求为空集：显式表示"没有必需证据"，无需任何搜索。
             return ()
-        by_id = {item.id: item for item in relations}
+        from ..graph.catalog import lookup
+        by_id = lookup(relations)
         proofs: dict[str, ProofPath] = {}
         # 可选的存储端查询计划钩子：预先裁剪每个 source 需要尝试的 target 集合。
         planner = getattr(self._store, "plan_queries", None)
@@ -70,18 +71,25 @@ class ProofPathResolver:
             source_ids, target_ids, max_depth=self._budgets.max_depth,
             required_evidence_ids=required_evidence_ids,
         )
-        targets = tuple(sorted(set(target_ids)))
-        for source_id in sorted(set(source_ids)):
-            for target_id in targets if plan is None else plan.get(source_id, ()):
-                result = self._store.search_paths(
-                    source_id,
-                    target_id,
-                    max_depth=self._budgets.max_depth,
-                    max_visited=self._budgets.max_visited,
-                    max_paths=self._budgets.max_paths,
-                )
+        targets = tuple(sorted(set(target_ids))) if plan is None else ()
+        sources = plan.sources() if hasattr(plan, "sources") else sorted(set(source_ids))
+        search_many = getattr(plan, "search_many", None)
+        limits = dict(max_depth=self._budgets.max_depth, max_visited=self._budgets.max_visited,
+                      max_paths=self._budgets.max_paths)
+        def batches():
+            if hasattr(type(plan), "proof_batches"):
+                yield from plan.proof_batches(sources, **limits)
+                return
+            for source_id in sources:
+                selected = targets if plan is None else plan.get(source_id, ())
+                results = (search_many(source_id, selected, **limits) if search_many is not None else
+                           ((key, self._store.search_paths(source_id, key, **limits)) for key in selected))
+                yield source_id, results
+
+        for source_id, results in batches():
+            for target_id, result in results:
                 for relation_ids in result.paths:
-                    path_relations = tuple(by_id[item] for item in relation_ids if item in by_id)
+                    path_relations = tuple(edge for item in relation_ids if (edge := by_id.get(item)) is not None)
                     # 按需过滤：路径必须至少携带一个必需证据，否则丢弃。
                     if required_evidence_ids is not None and not any(
                         evidence_id in required_evidence_ids

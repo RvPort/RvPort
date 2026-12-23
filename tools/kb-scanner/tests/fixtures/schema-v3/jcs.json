@@ -1,0 +1,41 @@
+[
+  {
+    "kind": "step",
+    "value": {
+      "id": "一",
+      "😀": "ok",
+      "": [
+        -0.0,
+        1e-06,
+        1e-07,
+        1.5,
+        1.2e+21
+      ]
+    },
+    "jcs": "{\"id\":\"一\",\"😀\":\"ok\",\"\":[0,0.000001,1e-7,1.5,1.2e+21]}",
+    "ref": "s:cdefd9486f0130a650ae2e0b5d3bc20f78354c7010e8acebbf15cf81072335f1"
+  },
+  {
+    "kind": "edge",
+    "value": {
+      "id": "一",
+      "fromStepId": "a",
+      "toStepId": "b"
+    },
+    "jcs": "{\"fromStepId\":\"a\",\"id\":\"一\",\"toStepId\":\"b\"}",
+    "ref": "e:86ffb71d522b4beeb242d3ed4931ae63162e9c535aa30d1866a29bfc58499b5d"
+  },
+  {
+    "kind": "step",
+    "value": {
+      "id": "一",
+      "incoming": [
+        {
+          "from": "a"
+        }
+      ]
+    },
+    "jcs": "{\"id\":\"一\",\"incoming\":[{\"from\":\"a\"}]}",
+    "ref": "s:07f6dde98cb2f3cd18f275b3c9f64ac9713aad14eb59ef1ee4171e839f57e025"
+  }
+]

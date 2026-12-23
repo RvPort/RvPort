@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ..graph import catalog as graph_catalog
 import json
 import re
 from collections.abc import Mapping
@@ -43,10 +44,10 @@ class CompatibilityMapper:
     ) -> dict[str, Any]:
         del detections
         evidence = {item.id: item for item in (*frontend.evidence, *facts.evidence)}
-        entities = {item.id: item for item in (*frontend.entities, *facts.entities, *analysis.entities)}
+        entities = graph_catalog.fork(analysis.entities, (*frontend.entities, *facts.entities))
         entries = {item.id: item for item in knowledge.entries}
         sources = {item.id: item for item in knowledge.sources}
-        relations = {item.id: item for item in analysis.relations}
+        relations = graph_catalog.lookup(analysis.relations)
         proofs = {item.id: item for item in analysis.proof_paths}
         observations = {item.id: item for item in classifications.observations}
         findings: list[dict[str, Any]] = []
@@ -163,8 +164,13 @@ class CompatibilityMapper:
             findings.append(finding)
         findings.sort(key=lambda item: (item["file"], item["line"], item["column"] or 0, item["rule_id"], item["id"]))
         summary = _summary(findings, len(workspace.files))
+        if workspace.scan_scope is not None:
+            from ..exclusion import SCOPE_EXTENSION
+            summary["extensions"] = {SCOPE_EXTENSION: workspace.scan_scope}
         readiness = _readiness(assessments)
         if readiness is not None:
+            if workspace.scan_scope is not None and not workspace.files:
+                readiness["state"] = "unknown"
             summary["readiness"] = readiness
         payload = dict(zip(TOP_LEVEL_FIELDS, (
             "1.0",

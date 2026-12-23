@@ -60,6 +60,8 @@ class CompatibleReportProjector:
                 for name, content in rendered.items()
             )
             return StageResult(artifacts)
+        except MemoryError:
+            raise
         except Exception as exc:  # noqa: BLE001 - projection is the artifact boundary
             return StageResult(
                 None,

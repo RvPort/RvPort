@@ -110,6 +110,36 @@ class KbScanServiceTests {
     private Path tempDir;
 
     @Test
+    void invalidExclusionAndScopeFailBeforeTaskAndRunWrites() throws Exception {
+        UUID project=UUID.randomUUID(),source=UUID.randomUUID(),actor=UUID.randomUUID();
+        when(sourceRepository.findActive(project)).thenReturn(Optional.of(sourceRevision(project,source,tempDir)));
+        Path rules=Files.createDirectories(tempDir.resolve("rules"));
+        Files.writeString(rules.resolve("fixture.json"),"{}");
+        var properties=new RvPortProperties(null,new RvPortProperties.KbScan(null,null,rules.toString(),
+                null,null,null,"c,cpp","x86","riscv64",null,null),null);
+        var service=service(properties);
+        for(String path:List.of("../bad","/drivers","C:/drivers","drivers/../src","drivers//src","drivers\nsecret")) {
+            assertThatThrownBy(()->service.create(project,new KbScanRequest(null,null,null,null,null,List.of(path)),
+                    actor,false,new MockHttpServletRequest())).isInstanceOfSatisfying(ApiException.class,ex->{
+                assertThat(ex.status()).isEqualTo(HttpStatus.BAD_REQUEST);
+                assertThat(ex.code()).isEqualTo("KB_SCAN_OPTIONS_INVALID");
+                assertThat(ex.details().get("messageEn")).isNotNull();
+                assertThat(ex.getMessage()).doesNotContain(path);
+            });
+        }
+        for(var request:List.of(new KbScanRequest(null,null,"unknown",null,null,null),
+                new KbScanRequest(null,null,null,null,new KbScanScope("PATHS",List.of()),null))) {
+            assertThatThrownBy(()->service.create(project,request,actor,false,new MockHttpServletRequest()))
+                    .isInstanceOfSatisfying(ApiException.class,ex->assertThat(ex.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+        }
+        org.mockito.Mockito.verifyNoInteractions(taskService,kbScanRepository,auditLogService);
+        org.mockito.Mockito.verify(sourcePlans,org.mockito.Mockito.never()).createKb(any(),any());
+        // 基线确认继续使用原解析器及其既有 SOURCE_REQUEST_INVALID 映射。
+        assertThatThrownBy(()->service.resolveOptions(new KbScanRequest(null,null,null,null,null,List.of("../bad"))))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("ANALYSIS_PATH_INVALID");
+    }
+
+    @Test
     void createsSourceScanWithoutSuccessfulBuildAndPinsRulesAndLanguageIdentity() throws Exception {
         UUID project = UUID.randomUUID();
         UUID source = UUID.randomUUID();
@@ -200,6 +230,7 @@ class KbScanServiceTests {
         ArgumentCaptor<TaskCreateCommand> commandCaptor = ArgumentCaptor.forClass(TaskCreateCommand.class);
         verify(taskService).create(commandCaptor.capture());
         assertThat(commandCaptor.getValue().type()).isEqualTo(RvPortTaskTypes.KB_SCAN);
+        assertThat(commandCaptor.getValue().timeoutSeconds()).isEqualTo(1800);
         assertThat(commandCaptor.getValue().inputSnapshot().get("sourceRevisionId")).isEqualTo(sourceRevisionId);
         assertThat(((KbExecutionContext) commandCaptor.getValue().inputSnapshot().get("executionContext")).sourceOnly()).isTrue();
         assertThat(commandCaptor.getValue().inputSnapshot().toString()).doesNotContain(source.toString());
@@ -222,6 +253,9 @@ class KbScanServiceTests {
                 .create(projectId, null, actorId, false, new MockHttpServletRequest());
 
         assertThat(response.id()).isEqualTo(taskId);
+        var command = ArgumentCaptor.forClass(TaskCreateCommand.class);
+        verify(taskService).create(command.capture());
+        assertThat(command.getValue().timeoutSeconds()).isEqualTo(10_800);
         ArgumentCaptor<KbScanInput> input = ArgumentCaptor.forClass(KbScanInput.class);
         verify(kbScanRepository).createRun(input.capture(), eq(taskId));
         assertThat(input.getValue().language()).isEqualTo("c,cpp");
@@ -429,8 +463,10 @@ class KbScanServiceTests {
         FindingResponse item = page.items().getFirst();
         assertThat(item.fact()).containsEntry("kind", "code");
         assertThat(item.conclusion()).containsEntry("severity", "high");
-        assertThat(item.occurrences()).hasSize(1);
-        assertThat(item.evidenceChain()).containsEntry("status", "complete");
+        assertThat(item.occurrences()).isEmpty();
+        assertThat(item.occurrenceCount()).isOne();
+        assertThat(item.evidence()).doesNotContainKey("finding");
+        assertThat(item.evidenceChain()).isEmpty();
         verify(projectAccessService).requireProjectAccess(projectId, actorId, false);
         verify(kbScanRepository).countFindings(scanId, request);
         verify(kbScanRepository).listFindingViews(scanId, request);
@@ -452,6 +488,49 @@ class KbScanServiceTests {
                 .extracting("status")
                 .isEqualTo(HttpStatus.BAD_REQUEST);
         verify(projectAccessService).requireProjectAccess(projectId, actorId, false);
+    }
+
+    @Test
+    void validatesBoundariesBeforeQueryingEvidenceAndSupportsSummary() {
+        UUID id=UUID.randomUUID();
+        var v=finding(id,id,id,id,"src/main.c",1,1);
+        when(kbScanRepository.findFinding(id)).thenReturn(Optional.of(v));
+        var reader=new KbEvidenceReader(null,new com.fasterxml.jackson.databind.ObjectMapper());
+        when(kbScanRepository.evidenceReader()).thenReturn(reader);
+        var api=service();
+        assertThat(api.finding(id,id,false,"SUMMARY").occurrences()).isEmpty();
+        assertThatThrownBy(()->api.finding(id,id,false,"bad")).isInstanceOf(ApiException.class);
+        assertThat(api.evidence(id,id,false,"OCCURRENCES",null,null,1,200).total()).isOne();
+        assertThat(api.evidence(id,id,false,"OCCURRENCES","FINDING","occurrence-1",1,1).total()).isOne();
+        for (var args:List.of(new String[]{"other",null,null},new String[]{"STEPS","STEP",null},
+                new String[]{"STEPS",null,"id"},new String[]{"STEPS","","a"},new String[]{"STEPS","STEP"," "})) {
+            assertThatThrownBy(()->api.evidence(id,id,false,args[0],args[1],args[2],1,20))
+                    .isInstanceOfSatisfying(ApiException.class,error->assertThat(error.code()).isEqualTo("FINDING_QUERY_INVALID"));
+        }
+        for (int[] args:List.of(new int[]{0,1},new int[]{1,0},new int[]{1,201}))
+            assertThatThrownBy(()->api.evidence(id,id,false,"STEPS",null,null,args[0],args[1])).isInstanceOf(ApiException.class);
+    }
+
+    @Test void readsStoredDetailWithoutLoadingLocationsForSummary() throws Exception {
+        UUID id=UUID.randomUUID();
+        var api=service();
+        var stored=new FindingView(id,id,id,id,"id","type","HIGH","t","desc","a.c",1,2,null,
+                Map.of("storageVersion",id.toString(),"matchedText","short"),null,null,"DETECTED",null);
+        when(kbScanRepository.findFinding(id)).thenReturn(Optional.of(stored));
+        try(var db=new cn.rvport.backend.testfixture.JooqMockDatabase()) {
+            when(kbScanRepository.evidenceReader()).thenReturn(new KbEvidenceReader(db.dsl(),new com.fasterxml.jackson.databind.ObjectMapper()));
+            for (var detail : java.util.Arrays.asList("SUMMARY",null)) {
+                db.enqueueResult(db.result(KbStorageTests.names("seq","section","field_name"),
+                        new Object[]{1L,"FACT","fact"},new Object[]{2L,"ROOT",null}));
+                db.enqueueResult(db.result(KbStorageTests.names("seq","section","local_id","configuration","parent","field_name","value_type","val"),
+                        new Object[]{1L,"FACT",null,null,null,null,"OBJECT",null},
+                        new Object[]{1L,"FACT",null,null,0,"matchedText","STRING","complete"},
+                        new Object[]{2L,"ROOT",null,null,null,null,"OBJECT",null}));
+                if (detail==null) db.enqueueResult(db.result(KbStorageTests.names("owner_type","field_name","n")));
+                assertThat(api.finding(id,id,false,detail).evidence()).containsEntry("matchedText","complete");
+                db.verifyComplete();
+            }
+        }
     }
 
     @Test

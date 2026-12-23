@@ -92,7 +92,11 @@ class ReportQueryDatabaseTests {
                 db.execute("delete from report_item_query_projections where item_id=?",id);
                 assertThat(repo.projectionReady(report)).isFalse();
                 repo.rebuildProjection(report,fixture.manifest());assertThat(repo.projectionReady(report)).isTrue();
-                assertThat(db.fetchOne("select manifest from report_review_runs where report_id=?",report).get(0,org.jooq.JSONB.class)).isEqualTo(repo.json(fixture.manifest()));
+                var pointer=mapper.readTree(db.fetchSingle("select manifest::text from report_review_runs where report_id=?",report)
+                        .get(0,String.class));
+                assertThat(pointer.path("format").asInt()).isEqualTo(2);
+                assertThat(pointer.has("items")).isFalse();
+                assertThat(repo.json(repo.manifest(report))).isEqualTo(repo.json(fixture.manifest()));
                 assertThat(repo.draft(report).orElseThrow().version()).isZero();
                 assertThat(db.fetchOne("select count(*) from report_review_events where report_id=?",report).get(0,Long.class)).isZero();
             } finally {conn.rollback();}

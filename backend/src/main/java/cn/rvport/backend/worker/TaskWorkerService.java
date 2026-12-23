@@ -105,7 +105,9 @@ public class TaskWorkerService {
             return;
         }
         TaskView claimed = claim.task();
-        int effectiveAttempt = Math.max(attempt, claimed.retryCount() + 1);
+        // KB 诊断及重试预算以数据库实际领取次数为准，重投消息的计数不覆盖执行身份。
+        int effectiveAttempt = cn.rvport.backend.task.RvPortTaskTypes.KB_SCAN.equals(claimed.type())
+                ? claimed.retryCount() + 1 : Math.max(attempt, claimed.retryCount() + 1);
         TaskRuntimeHandleView runtimeHandle = claim.handle();
 
         Boolean started = current(claim, () -> {
@@ -258,10 +260,12 @@ public class TaskWorkerService {
                     errorMessage
             );
             if (queued == null) {
+                kbRetryDecision(claim, cause, attempt, maxAttempts, false);
                 reportRetryDecision(claim,cause,attempt,maxAttempts,false);
                 log.warn("Task retry skipped because task no longer exists taskId={}", task.id());
                 return false;
             }
+            kbRetryDecision(claim, cause, attempt, maxAttempts, true);
             taskEventService.append(
                     queued.projectId(),
                     queued.id(),
@@ -274,6 +278,7 @@ public class TaskWorkerService {
             reportRetryDecision(claim,cause,attempt,maxAttempts,true);
             return true;
         }
+        kbRetryDecision(claim, cause, attempt, maxAttempts, false);
         fail(task, errorCode, errorMessage);
         runtimeHandleRepository.markError(claim.handle().id(), TaskRuntimeHandleStatus.FAILED, errorCode, errorMessage);
         reportRetryDecision(claim,cause,attempt,maxAttempts,false);
@@ -300,6 +305,34 @@ public class TaskWorkerService {
         } catch(TaskAttemptLostException lost) {throw lost;}
         catch(Exception unavailable) {log.warn("Report AI retry diagnostic unavailable taskId={} attemptId={} diagnosticId={}",
                 claim.task().id(),claim.handle().id(),details.get("diagnosticId"));}
+    }
+
+    private void kbRetryDecision(TaskAttemptService.Claim claim, RuntimeException cause, int attempt, int maximum, boolean scheduled) {
+        if (!(cause instanceof cn.rvport.backend.kb.runtime.KbScanFailure failure)) return;
+        var details = failure.diagnostics();
+        details.put("attemptNumber", attempt);
+        details.put("maxAttempts", maximum);
+        details.put("retryScheduled", scheduled);
+        details.put("retryDecisionReason", scheduled ? "RETRY_ALLOWED" : !failure.retryable() ? "NON_RETRYABLE" : attempt >= maximum ? "ATTEMPTS_EXHAUSTED" : "TASK_NOT_ACTIVE");
+        try {
+            var json = objectMapper.writeValueAsString(details);
+            var notification = new java.util.LinkedHashMap<String,Object>();
+            notification.put("taskId", claim.task().id()); notification.put("attemptId", claim.handle().id());
+            notification.put("diagnosticId", details.get("diagnosticId")); notification.put("reasonCode", failure.errorCode());
+            notification.put("retryScheduled", scheduled);
+            var notice = objectMapper.writeValueAsString(notification);
+            attempts.isolatedDiagnostic(() -> {
+            taskRepository.kbRetryDecision(claim.task().id(), claim.handle().id(), org.jooq.JSONB.valueOf(json));
+            taskEventService.append(claim.task().projectId(), claim.task().id(), TaskEventType.LOG,
+                    scheduled ? TaskStatus.QUEUED : TaskStatus.FAILED, claim.task().progress(),
+                    "KB 扫描诊断已更新 / KB scan diagnostics updated", "WARN", notice);
+            taskLogService.append(claim.task().projectId(), claim.task().id(), cn.rvport.backend.task.TaskLogType.STDERR, "KB_SCAN_RETRY_DECISION " + json + "\n");
+            taskLogEventService.append(claim.task().projectId(), claim.task().id(), cn.rvport.backend.task.TaskLogType.STDERR, "KB_SCAN_RETRY_DECISION " + json + "\n");
+            });
+        } catch (TaskAttemptLostException lost) { throw lost; }
+        catch (Exception unavailable) {
+            log.warn("KB_RETRY_DIAGNOSTIC_UNAVAILABLE taskId={} attemptId={} reasonCode={}", claim.task().id(), claim.handle().id(), failure.errorCode());
+        }
     }
 
     private void reportControlDecision(TaskView task,UUID attemptId,String reason) {

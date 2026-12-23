@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from ..graph import catalog as graph_catalog
 import re
+from ..spool import record_index, build_partition
 from collections import defaultdict
 from dataclasses import dataclass, replace
 
@@ -59,13 +61,14 @@ class TestAssetAnalyzer:
         invalid = _validate_inputs(facts, base)
         if invalid is not None:
             return invalid
+        facts = replace(facts, facts=build_partition(facts.facts))
         if not any(
             item.kind in {"build_target", "build_source", "build_package_section"}
             for item in facts.facts
         ):
             return StageResult(base)
-        entities = {item.id: item for item in (*facts.entities, *base.entities)}
-        relations = {item.id: item for item in base.relations}
+        entities = graph_catalog.fork(base.entities, facts.entities)
+        relations = graph_catalog.fork(base.relations)
         proofs = {item.id: item for item in base.proof_paths}
         budgets = replace(self._budgets, max_relations=len(relations) + self._budgets.max_relations)
         selector = _selector(context, entities)
@@ -122,7 +125,7 @@ class TestAssetAnalyzer:
                 _add_relation(relations, "contains_test", suite, target, fact, status, "rpm-check-section", budgets)
                 _add_relation(relations, "selects_test", selector, target, fact, status, "rpm-check-section", budgets)
 
-        source_by_name = {item.name: item for item in entities.values() if item.kind == "source_file"}
+        source_by_name = {item.name: item for item in graph_catalog.only(entities.values(), "source_file")}
         for fact in (item for item in facts.facts if item.kind == "build_source"):
             name = fact.canonical_value.removeprefix("./")
             configuration = _text(fact, "configuration", "default")
@@ -173,10 +176,11 @@ class TestAssetAnalyzer:
 
 def _registered_targets(facts):
     """复用已恢复的同配置注册事实，完整 provenance 才能确认测试角色。"""
-    keys = {(e.metadata.get('configuration'), e.metadata.get('cmake', {}).get('key')): e.id for e in facts.evidence
+    build = build_partition(facts.evidence)
+    keys = {(e.metadata.get('configuration'), e.metadata.get('cmake', {}).get('key')): e.id for e in build
             if e.metadata.get('cmake', {}).get('key')}
     registrations = defaultdict(set)
-    for item in facts.evidence:
+    for item in build:
         data = item.metadata.get('cmake', {}).get('testRegistration')
         if not data or data.get('role') != 'confirmed' or data.get('registrationStatus') != 'selected':
             continue
@@ -208,14 +212,14 @@ class TestSelectionAnalyzer:
         invalid = _validate_inputs(facts, base)
         if invalid is not None:
             return invalid
-        entities = {item.id: item for item in (*facts.entities, *base.entities)}
-        relations = {item.id: item for item in base.relations}
+        entities = graph_catalog.fork(base.entities, facts.entities)
+        relations = graph_catalog.fork(base.relations)
         proofs = {item.id: item for item in base.proof_paths}
         budgets = replace(self._budgets, max_relations=len(relations) + self._budgets.max_relations,
                           max_paths=len(proofs) + self._budgets.max_paths)
         selector = _selector(context, entities)
         diagnostics: list[Diagnostic] = []
-        targets = [item for item in entities.values() if item.kind == "test_target"]
+        targets = list(graph_catalog.only(entities.values(), "test_target"))
         relation_visits = 0
         knowledge_values = tuple(
             (item.canonical_value.lower(), item.id)
@@ -224,21 +228,21 @@ class TestSelectionAnalyzer:
         )
         build_endpoint = {
             str(item.metadata.get("factId")): entities.get(item.target_id)
-            for item in base.relations
+            for item in graph_catalog.marked(base.relations, "factId")
             if item.metadata.get("factId") and item.target_id in entities
         }
         for target in sorted(targets, key=lambda item: item.id):
             configuration = str(target.properties.get("configuration", "default"))
             name = target.name
             selections = [
-                item for item in relations.values()
-                if item.kind == "selects_test" and item.target_id == target.id
+                item for item in graph_catalog.only(relations.values(), "selects_test")
+                if item.target_id == target.id
             ]
             statuses = {item.status for item in selections}
             target_status = next(iter(statuses)) if len(statuses) == 1 else "unknown"
             if len(statuses) > 1:
                 diagnostics.append(_diagnostic("test-selection.configuration-conflict", "Test target has conflicting selection states", "configuration-conflict"))
-            for fact in facts.facts:
+            for fact in build_partition(facts.facts):
                 if fact.kind not in {"build_source", "build_argument", "build_dependency", "build_arch_constraint"}:
                     continue
                 fact_target = _text(fact, "target")
@@ -303,7 +307,7 @@ class TestSelectionAnalyzer:
 
                 explicit_coverage = _text(fact, "coverageTarget") or _text(fact, "testedSource") or _text(fact, "callTarget")
                 if explicit_coverage:
-                    implementation = next((item for item in entities.values() if item.name == explicit_coverage), None)
+                    implementation = graph_catalog.named(entities.values(), explicit_coverage)
                     if implementation is not None:
                         coverage = _make_relation(
                             "covers_candidate",
@@ -316,7 +320,8 @@ class TestSelectionAnalyzer:
                         relations[coverage.id] = coverage
                 alternative_name = _text(fact, "alternativeTestFor")
                 if alternative_name:
-                    alternative = next((item for item in entities.values() if item.name == alternative_name and item.kind == "test_target"), None)
+                    alternative = next((item for item in graph_catalog.only(entities.values(), "test_target")
+                                        if item.name == alternative_name), None)
                     if alternative is not None:
                         relation = _make_relation(
                             "alternative_test_for",
@@ -328,16 +333,17 @@ class TestSelectionAnalyzer:
                         )
                         relations[relation.id] = relation
 
-        if any(item.kind == "test_candidate" for item in entities.values()):
+        if any(graph_catalog.only(entities.values(), "test_candidate")):
             diagnostics.append(_diagnostic("test-selection.candidate-input", "Candidate test roles remain unresolved", "candidate-role"))
-        if any(item.kind == "selects_test" and item.status == "unknown" for item in relations.values()):
+        if any(item.status == "unknown" for item in graph_catalog.only(relations.values(), "selects_test")):
             diagnostics.append(_diagnostic("test-selection.partial", "Some test selections remain unknown", "selection-evidence-incomplete"))
         snapshot = _snapshot(entities, relations, proofs)
         return StageResult(snapshot, CompletionStatus.PARTIAL if diagnostics else CompletionStatus.COMPLETE, tuple(_dedupe_diagnostics(diagnostics)))
 
 
 def _selector(context: ScanContext, entities: dict[str, Entity]) -> Entity:
-    existing = next((item for item in entities.values() if item.kind == "architecture_selector" and item.name == context.target_arch), None)
+    existing = next((item for item in graph_catalog.only(entities.values(), "architecture_selector")
+                     if item.name == context.target_arch), None)
     if existing is not None:
         return existing
     selector = Entity(
@@ -368,7 +374,7 @@ def _test_entity(kind: str, name: str, configuration: str, basis: str, strength:
 def _item_entity(fact: NormalizedFact, entities: dict[str, Entity]) -> Entity:
     name = fact.canonical_value.removeprefix("./")
     if fact.kind == "build_source":
-        existing = next((item for item in entities.values() if item.kind == "source_file" and item.name == name), None)
+        existing = next((item for item in graph_catalog.only(entities.values(), "source_file") if item.name == name), None)
         if existing is not None:
             return existing
     kind = {"build_source": "source_file", "build_argument": "build_argument", "build_dependency": "build_dependency", "build_arch_constraint": "architecture_constraint"}[fact.kind]
@@ -423,18 +429,16 @@ def _make_relation(kind: str, source_id: str, target_id: str, evidence_ids: tupl
 
 
 def _validate_inputs(facts: NormalizedSnapshot, base: AnalysisSnapshot) -> StageResult[AnalysisSnapshot] | None:
-    entity_ids = {item.id for item in (*facts.entities, *base.entities)}
-    evidence_ids = {item.id for item in facts.evidence}
-    relation_ids = {item.id for item in base.relations}
-    for fact in facts.facts:
-        if fact.subject_id not in entity_ids or not set(fact.evidence_ids).issubset(evidence_ids):
-            return _failed("test-selection.invalid-fact-reference", "Test analysis fact references unknown Entity or Evidence")
-    for relation in base.relations:
-        if relation.source_id not in entity_ids or relation.target_id not in entity_ids or not set(relation.evidence_ids).issubset(evidence_ids):
-            return _failed("test-selection.invalid-relation-reference", "Test analysis relation references unknown Entity or Evidence")
-    for proof in base.proof_paths:
-        if proof.source_id not in entity_ids or proof.target_id not in entity_ids or not set(proof.relation_ids).issubset(relation_ids):
-            return _failed("test-selection.invalid-proof-reference", "Test analysis proof references unknown Entity or Relation")
+    entity_ids = graph_catalog.fork(base.entities, facts.entities)
+    evidence_ids = record_index(facts.evidence).keys()
+    relation_ids = graph_catalog.lookup(base.relations)
+    from ..spool import valid_links
+    if not valid_links(facts, entity_ids, evidence_ids):
+        return _failed("test-selection.invalid-fact-reference", "Test analysis fact references unknown Entity or Evidence")
+    if not graph_catalog.valid_edges(base.relations, entity_ids, facts.evidence):
+        return _failed("test-selection.invalid-relation-reference", "Test analysis relation references unknown Entity or Evidence")
+    if not graph_catalog.valid_proof_refs(base.proof_paths, entity_ids, relation_ids):
+        return _failed("test-selection.invalid-proof-reference", "Test analysis proof references unknown Entity or Relation")
     return None
 
 
@@ -445,8 +449,8 @@ def _text(fact: NormalizedFact, field: str, default: str = "") -> str:
 
 def _snapshot(entities: dict[str, Entity], relations: dict[str, Relation], proofs: dict[str, ProofPath]) -> AnalysisSnapshot:
     return AnalysisSnapshot(
-        tuple(sorted(relations.values(), key=lambda item: (item.kind, item.source_id, item.target_id, item.id))),
-        tuple(sorted(entities.values(), key=lambda item: (item.kind, item.name, item.id))),
+        graph_catalog.freeze(relations, "kind,src,dst,id"),
+        graph_catalog.freeze(entities, "kind,label,id"),
         tuple(sorted(proofs.values(), key=lambda item: item.id)),
     )
 

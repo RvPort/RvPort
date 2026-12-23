@@ -199,6 +199,9 @@ public class KbScanRepository {
     public void markRunning(UUID runId) {
         dsl.update(KB_SCAN_RUNS)
                 .set(KB_SCAN_RUNS.STATUS, TaskStatus.RUNNING.name())
+                // 新 attempt 不能冒用上一 attempt 的失败摘要；历史仍保存在 tool run 与任务日志。
+                .set(KB_SCAN_RUNS.SUMMARY, JSONB.valueOf("{\"resultAvailable\":false}"))
+                .set(KB_SCAN_RUNS.FINISHED_AT, (OffsetDateTime) null)
                 .set(KB_SCAN_RUNS.STARTED_AT, OffsetDateTime.now())
                 .where(KB_SCAN_RUNS.ID.eq(runId))
                 .execute();
@@ -216,56 +219,85 @@ public class KbScanRepository {
         finish(runId, TaskStatus.CANCELLED, summary);
     }
 
-    public void replaceFindings(UUID scanRunId, List<KbFindingInput> findings) {
-        dsl.deleteFrom(FINDINGS)
-                .where(FINDINGS.SCAN_RUN_ID.eq(scanRunId))
-                .execute();
-        for (KbFindingInput finding : findings) {
-            dsl.insertInto(FINDINGS)
-                    .set(FINDINGS.PROJECT_ID, finding.projectId())
-                    .set(FINDINGS.SCAN_RUN_ID, finding.scanRunId())
-                    .set(FINDINGS.SOURCE_REVISION_ID, finding.sourceRevisionId())
-                    .set(FINDINGS.RULE_ID, finding.ruleId())
-                    .set(FINDINGS.CATEGORY, finding.category())
-                    .set(FINDINGS.SEVERITY, finding.severity())
-                    .set(FINDINGS.TITLE, finding.title())
-                    .set(FINDINGS.DESCRIPTION, blankToNull(finding.description()))
-                    .set(FINDINGS.FILE_PATH, blankToNull(finding.filePath()))
-                    .set(FINDINGS.LINE_START, finding.lineStart())
-                    .set(FINDINGS.LINE_END, finding.lineEnd())
-                    .set(FINDINGS.SYMBOL, blankToNull(finding.symbol()))
-                    .set(FINDINGS.EVIDENCE, toJsonb(finding.evidence()))
-                    .set(FINDINGS.SUGGESTION, blankToNull(finding.suggestion()))
-                    .set(FINDINGS.FINGERPRINT, finding.fingerprint())
-                    .set(FINDINGS.STATUS, "DETECTED")
-                    .execute();
-        }
+    public void stage(KbScanView scan, UUID version, UUID attempt) {
+        dsl.execute("""
+            insert into kb_result_versions(id,project_id,source_revision_id,scan_run_id,attempt_id,state,schema_version)
+            values(?,?,?,?,?,'STAGING','2.0')
+            """,version,scan.projectId(),scan.sourceRevisionId(),scan.id(),attempt);
     }
 
+    public void append(UUID version, UUID attempt, Map<KbWriteBatch.Target,List<Object[]>> rows) {
+        if (dsl.execute("""
+                update kb_result_versions set updated_at=now() where id=? and attempt_id=? and state='STAGING'
+                """, version, attempt)!=1) throw new cn.rvport.backend.worker.TaskAttemptLostException();
+        KbWriteBatch.write(dsl,rows);
+    }
+
+    public void resolveV3(UUID version, UUID attempt, String manifest, String digest) {
+        KbDictionaryStorage.resolve(dsl,version,attempt,manifest,digest);
+    }
+
+    public void validateStorage(UUID version) {
+        if (!dsl.fetch("""
+                select 1 from kb_evidence_entities e
+                left join kb_evidence_entities s on s.version_id=e.version_id and s.finding_id=e.finding_id
+                  and s.section='STEPS' and s.local_id=e.from_step
+                left join kb_evidence_entities t on t.version_id=e.version_id and t.finding_id=e.finding_id
+                  and t.section='STEPS' and t.local_id=e.to_step
+                where e.version_id=? and e.section='EDGES' and (s.seq is null or t.seq is null)
+                limit 1
+                """,version).isEmpty()) throw new IllegalArgumentException("KB_EDGE_INVALID");
+    }
+
+    public void publishStorage(UUID version, UUID attempt, int count, long occurrences, String sha) {
+        if (dsl.execute("""
+            update kb_result_versions set state='PUBLISHED',updated_at=now(),finding_count=?,occurrence_count=?,logical_sha256=?
+            where id=? and attempt_id=? and state='STAGING'
+            """,count,occurrences,sha,version,attempt)!=1) throw new cn.rvport.backend.worker.TaskAttemptLostException();
+        int inserted=dsl.execute("""
+            insert into findings(id,project_id,scan_run_id,source_revision_id,rule_id,category,severity,title,
+                description,file_path,line_start,line_end,symbol,suggestion,fingerprint,status,storage_version)
+            select i.finding_id,v.project_id,v.scan_run_id,v.source_revision_id,i.scanner_id,i.category,i.severity,
+                i.title,i.description,i.file_path,i.line_start,i.line_end,i.symbol,i.suggestion,i.fingerprint,'DETECTED',v.id
+            from kb_finding_index i join kb_result_versions v on v.id=i.version_id where v.id=?
+            """,version);
+        if (inserted!=count) throw new IllegalStateException("KB_FINDING_COUNT_MISMATCH");
+    }
+
+    private static final cn.rvport.backend.jooq.tables.Findings SUMMARY = FINDINGS.as("findings");
+    private static final Table<?> SUMMARIES = DSL.table(DSL.name("kb_finding_summaries")).as("findings");
+    private static Field<String> disposition() {
+        return DSL.coalesce(DSL.field("disposition",String.class),
+                KbCandidatePolicy.category(SUMMARY.EVIDENCE, SUMMARY.SEVERITY));
+    }
+
+    public KbEvidenceReader evidenceReader() { return new KbEvidenceReader(dsl,objectMapper); }
+
     public Optional<FindingView> findFinding(UUID findingId) {
-        return dsl.selectFrom(FINDINGS)
-                .where(FINDINGS.ID.eq(findingId))
+        return dsl.select(SUMMARY.fields()).from(SUMMARIES)
+                .where(SUMMARY.ID.eq(findingId))
                 .fetchOptional()
-                .map(record -> FindingView.from(record, jsonbToMap(record.getEvidence())));
+                .map(record -> FindingView.from(record.into(FINDINGS), jsonbToMap(record.get(SUMMARY.EVIDENCE))));
     }
 
     public long countFindings(UUID scanRunId, FindingListRequest request) {
         return dsl.selectCount()
-                .from(FINDINGS)
+                .from(SUMMARIES)
                 .where(findingFilter(scanRunId, request))
                 .fetchOne(0, long.class);
     }
 
     public KbFindingCounts findingCounts(UUID scanRunId) {
-        var category = KbCandidatePolicy.category(FINDINGS.EVIDENCE, FINDINGS.SEVERITY);
+        var category = disposition();
         var record = dsl.select(DSL.count(),
                         DSL.count().filterWhere(category.eq("CANDIDATES")),
                         DSL.count().filterWhere(category.eq("EXCLUDED")),
                         DSL.count().filterWhere(category.eq("HINTS")),
-                        DSL.count().filterWhere(KbCandidatePolicy.uncertainCondition(FINDINGS.EVIDENCE, FINDINGS.SEVERITY)),
+                        DSL.count().filterWhere(DSL.coalesce(DSL.field("uncertain",Boolean.class),KbCandidatePolicy.uncertainCondition(SUMMARY.EVIDENCE, SUMMARY.SEVERITY)).isTrue()),
                         DSL.count().filterWhere(category.eq("CANDIDATES").and(
-                                KbCandidatePolicy.jsonEquals(FINDINGS.EVIDENCE, "blocking", "true"))))
-                .from(FINDINGS).where(FINDINGS.SCAN_RUN_ID.eq(scanRunId)).fetchSingle();
+                                DSL.coalesce(DSL.field("blocking",Boolean.class),
+                                        KbCandidatePolicy.jsonEquals(SUMMARY.EVIDENCE, "blocking", "true")).isTrue())))
+                .from(SUMMARIES).where(SUMMARY.SCAN_RUN_ID.eq(scanRunId)).fetchSingle();
         return new KbFindingCounts(KbCandidatePolicy.VERSION, record.value1(), record.value2(), record.value3(),
                 record.value4(), record.value5(), record.value6());
     }
@@ -273,12 +305,12 @@ public class KbScanRepository {
     public List<FindingView> listFindingViews(UUID scanRunId, FindingListRequest request) {
         int page = request.normalizedPage();
         int pageSize = request.normalizedPageSize();
-        return dsl.selectFrom(FINDINGS)
+        return dsl.select(SUMMARY.fields()).from(SUMMARIES)
                 .where(findingFilter(scanRunId, request))
                 .orderBy(findingSort(request))
                 .limit(pageSize)
-                .offset((page - 1) * pageSize)
-                .fetch(record -> FindingView.from(record, jsonbToMap(record.getEvidence())));
+                .offset((long)(page - 1) * pageSize)
+                .fetch(record -> FindingView.from(record.into(FINDINGS), jsonbToMap(record.get(SUMMARY.EVIDENCE))));
     }
 
     public List<FindingResponse> listFindings(UUID scanRunId, FindingListRequest request) {
@@ -288,10 +320,10 @@ public class KbScanRepository {
     }
 
     public List<FindingView> listAllFindingViews(UUID scanRunId) {
-        return dsl.selectFrom(FINDINGS)
-                .where(FINDINGS.SCAN_RUN_ID.eq(scanRunId))
-                .orderBy(riskRank(FINDINGS.SEVERITY).desc(), FINDINGS.FILE_PATH.asc().nullsLast(), FINDINGS.LINE_START.asc().nullsLast(), FINDINGS.ID.asc())
-                .fetch(record -> FindingView.from(record, jsonbToMap(record.getEvidence())));
+        return dsl.select(SUMMARY.fields()).from(SUMMARIES)
+                .where(SUMMARY.SCAN_RUN_ID.eq(scanRunId))
+                .orderBy(riskRank(SUMMARY.SEVERITY).desc(), SUMMARY.FILE_PATH.asc().nullsLast(), SUMMARY.LINE_START.asc().nullsLast(), SUMMARY.ID.asc())
+                .fetch(record -> FindingView.from(record.into(FINDINGS), jsonbToMap(record.get(SUMMARY.EVIDENCE))));
     }
 
     public List<UUID> listFindingIds(UUID scanRunId) {
@@ -426,37 +458,37 @@ public class KbScanRepository {
     }
 
     private Condition findingFilter(UUID scanRunId, FindingListRequest request) {
-        Condition condition = FINDINGS.SCAN_RUN_ID.eq(scanRunId);
+        Condition condition = SUMMARY.SCAN_RUN_ID.eq(scanRunId);
         var view = request.normalizedView();
         if (view != KbCandidatePolicy.View.ALL) condition = condition.and(
-                KbCandidatePolicy.category(FINDINGS.EVIDENCE, FINDINGS.SEVERITY).eq(view.name()));
-        condition = textEquals(condition, FINDINGS.RULE_ID, request.ruleId());
-        condition = textEquals(condition, FINDINGS.CATEGORY, request.category());
-        condition = textEquals(condition, FINDINGS.SEVERITY, request.severity());
-        condition = textContains(condition, FINDINGS.TITLE, request.title());
-        condition = textContains(condition, FINDINGS.FILE_PATH, request.filePath());
-        condition = textContains(condition, FINDINGS.SYMBOL, request.symbol());
-        condition = textEquals(condition, FINDINGS.STATUS, request.status());
+                disposition().eq(view.name()));
+        condition = textEquals(condition, SUMMARY.RULE_ID, request.ruleId());
+        condition = textEquals(condition, SUMMARY.CATEGORY, request.category());
+        condition = textEquals(condition, SUMMARY.SEVERITY, request.severity());
+        condition = textContains(condition, SUMMARY.TITLE, request.title());
+        condition = textContains(condition, SUMMARY.FILE_PATH, request.filePath());
+        condition = textContains(condition, SUMMARY.SYMBOL, request.symbol());
+        condition = textEquals(condition, SUMMARY.STATUS, request.status());
         return condition;
     }
 
     private List<SortField<?>> findingSort(FindingListRequest request) {
         Field<?> field = switch (blankToDefault(request.sortBy(), "")) {
-            case "ruleId" -> FINDINGS.RULE_ID;
-            case "category" -> FINDINGS.CATEGORY;
-            case "severity" -> FINDINGS.SEVERITY;
-            case "title" -> FINDINGS.TITLE;
-            case "filePath" -> FINDINGS.FILE_PATH;
-            case "lineStart" -> FINDINGS.LINE_START;
-            case "status" -> FINDINGS.STATUS;
-            case "createdAt" -> FINDINGS.CREATED_AT;
+            case "ruleId" -> SUMMARY.RULE_ID;
+            case "category" -> SUMMARY.CATEGORY;
+            case "severity" -> SUMMARY.SEVERITY;
+            case "title" -> SUMMARY.TITLE;
+            case "filePath" -> SUMMARY.FILE_PATH;
+            case "lineStart" -> SUMMARY.LINE_START;
+            case "status" -> SUMMARY.STATUS;
+            case "createdAt" -> SUMMARY.CREATED_AT;
             case "" -> null;
             default -> throw new IllegalArgumentException("Unsupported finding sort field: " + request.sortBy());
         };
         if (field == null) {
-            return List.of(riskRank(FINDINGS.SEVERITY).desc(), FINDINGS.FILE_PATH.asc().nullsLast(), FINDINGS.LINE_START.asc().nullsLast(), FINDINGS.ID.asc());
+            return List.of(riskRank(SUMMARY.SEVERITY).desc(), SUMMARY.FILE_PATH.asc().nullsLast(), SUMMARY.LINE_START.asc().nullsLast(), SUMMARY.ID.asc());
         }
-        return List.of(sort(field, request.sortDirection()), FINDINGS.ID.asc());
+        return List.of(sort(field, request.sortDirection()), SUMMARY.ID.asc());
     }
 
     private Condition artifactFilter(UUID scanRunId, KbScanArtifactListRequest request) {

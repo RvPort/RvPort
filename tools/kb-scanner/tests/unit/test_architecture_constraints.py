@@ -10,6 +10,129 @@ from tests.unit.test_macro_session import event, definition, branch
 
 
 class ArchitectureConstraintTests(unittest.TestCase):
+    def test_origin_snapshot_locality_and_complete_join_oracle(self):
+        from random import Random
+        rng = Random(41)
+        env = ConstraintEnvironment()
+        idx = env.index
+        bits = idx.encode(map(str, range(10)))
+        self.assertIs(idx.snapshot(bits), idx.snapshot(bits))
+        other = ConstraintEnvironment().index
+        other.encode("abcdefghij")
+        self.assertIsNot(idx.snapshot(bits), other.snapshot(bits))
+        self.assertEqual(tuple(other.snapshot(bits)), tuple("abcdefghij"))
+        idx.encode(map(str, range(4100)))
+        for n in range(257):
+            self.assertEqual(idx.encode(idx.snapshot(n)), n)
+        self.assertNotIn(1<<4098, idx.snapshots)
+        self.assertEqual(idx.snapshot(1<<4098), ("4098",))
+        for n in range(40):
+            state = MacroState(True, "1", "def")
+            base = ConstraintEnvironment({"A": state, "B": state})
+            arms = [base.fork(ARCHES, str(k)) for k in range(rng.randint(1, 4))]
+            for arm in arms:
+                if rng.randrange(2):
+                    arm.define("B", MacroState(False, None, str(n)))
+            expected = merge([arm.copy().flush() for arm in arms])
+            actual = base.converge(arms).flush()
+            self.assertEqual(actual, expected)
+            self.assertEqual(actual.region, expected.region)
+        self.assertEqual(merge([base], limit=0).diagnostics["architecture-alternative-budget"], (1,0))
+
+    def test_deferred_merge_preserves_paths_and_only_projects_written_names(self):
+        state = MacroState(True, '1', 'old')
+        env = ConstraintEnvironment(dict.fromkeys(('A', 'B', 'C'), state))
+        left, right = env.fork(ARCHES, 'left'), env.fork(ARCHES, 'right')
+        left.define('B', MacroState(False, None, 'undef'))
+        right.define('D', MacroState(True, '1', 'add'))
+        lazy = env.converge([left, right])
+        eager = merge([left, right], join([left, right]))
+        self.assertIs(state, lazy['A'])
+        self.assertIs(state, lazy['C'])
+        self.assertEqual({'B', 'D'}, set(lazy.positions))
+        self.assertEqual(('left', 'old', 'right'), possible('A', lazy)[1])
+        self.assertIsNone(lazy.resolved('missing'))
+        for name in eager:
+            self.assertEqual(possible(name, eager), possible(name, lazy))
+            self.assertEqual(evaluate(name, eager), evaluate(name, lazy))
+        self.assertEqual(eager, lazy.flush())
+        self.assertFalse(lazy.pending)
+
+    def test_delayed_writes_in_nested_arms_do_not_leak_between_siblings(self):
+        root = ConstraintEnvironment({'X': MacroState(True, '1', 'initial')})
+        env = root.converge([root.fork(ARCHES, 'past')])
+        left = env.fork(ARCHES, 'left')
+        first, second = left.fork(ARCHES, 'first'), left.fork(ARCHES, 'second')
+        first.define('X', MacroState(False, None, 'new'))
+        inner = left.converge([first, second])
+        right = env.fork(ARCHES, 'right')
+        self.assertEqual(('initial', 'past'), possible('X', right)[1])
+        result = env.converge([inner, right])
+        self.assertEqual(UNKNOWN, possible('X', result)[0])
+        self.assertEqual(('first', 'initial', 'left', 'new', 'past', 'right', 'second'), possible('X', result)[1])
+        result.define('X', MacroState(True, '0', 'overwrite'))
+        self.assertEqual(('overwrite',), possible('X', result)[1])
+        self.assertEqual(('initial',), possible('X', root)[1])
+
+    def test_checkpoint_and_restricted_domain_force_complete_projection(self):
+        env = ConstraintEnvironment({'A': MacroState(True, '1', 'a')})
+        for i in range(257):
+            env = env.converge([env.fork(ARCHES, str(i))])
+        self.assertFalse(env.pending)
+        self.assertEqual({'a', *(str(i) for i in range(257))}, set(possible('A', env)[1]))
+        env = env.converge([env.fork(ARCHES, 'before')])
+        arm = env.fork(frozenset(('x86',)), 'x')
+        narrowed = env.converge([arm])
+        self.assertEqual(frozenset(('x86',)), possible('A', narrowed)[0][0])
+        self.assertIn('before', possible('A', narrowed)[1])
+        self.assertIn('x', possible('A', narrowed)[1])
+        tainted = env.invalidate({'A': MacroState(None, None, 'unknown')})
+        opaque = env.converge([tainted])
+        self.assertTrue(opaque.opaque)
+        self.assertEqual(UNKNOWN, possible('__x86_64__', opaque)[0])
+
+    def test_shared_arm_inputs_are_ordered_and_scoped_to_one_merge(self):
+        state = MacroState(True, '1', 'a')
+        other = MacroState(False, None, 'b')
+        first = ConstraintEnvironment({'A':state, 'B':state, 'C':other}, origins=('left',))
+        second = ConstraintEnvironment({'A':other, 'B':other, 'C':state}, origins=('right',))
+        result = merge([first, second])
+        self.assertIs(result['A'], result['B'])
+        self.assertNotEqual(result['A'].alternatives, result['C'].alternatives)
+        self.assertEqual(merge([first, second], join([first, second])), result)
+        self.assertEqual(('a','left'), possible('A', merge([first]*9))[1])
+        self.assertNotIn('right', possible('A', first)[1])
+
+    def test_dense_origins_are_scoped_to_the_translation_unit(self):
+        def with_origins(prefix):
+            env = ConstraintEnvironment({'A': MacroState(True, '1', 'definition')})
+            env.origins = tuple(f'{prefix}{n}' for n in range(80))
+            result = merge([env], join([env]))
+            origins = result['A'].alternatives[0][1].constraint_origins
+            self.assertEqual((1 << 80) - 1, origins.bits)
+            self.assertEqual(set(env.origins), set(origins))
+            return result
+
+        left, right = with_origins('left'), with_origins('right')
+        original = possible('A', left)
+        self.assertEqual((ARCHES, frozenset()), original[0])
+        self.assertEqual(tuple(sorted(('definition', *left.origins))), original[1])
+        self.assertIs(left['A'], merge([left], join([left]))['A'])
+        combined = merge([left, right], join([left, right]))
+        expected = tuple(sorted(('definition', *left.origins, *right.origins)))
+        self.assertEqual((original[0], expected), possible('A', combined))
+        self.assertEqual(original, possible('A', left))
+        self.assertNotIn('left1', possible('A', right)[1])
+
+    def test_sparse_origins_and_dead_arm_do_not_inflate_or_pollute_the_result(self):
+        env = ConstraintEnvironment({'A': MacroState(False, None, 'undef')})
+        env.index.encode(f'other{n}' for n in range(1024))
+        env.origins = ('z', 'r', 'b', 's', 'a', 'r')
+        dead = env.fork(frozenset(), 'inactive')
+        combined = merge([env, dead], join([env, dead]))
+        self.assertEqual(('a', 'b', 'r', 's', 'z'), combined['A'].alternatives[0][1].constraint_origins)
+        self.assertEqual(((frozenset(), ARCHES), ('a', 'b', 'r', 's', 'undef', 'z')), possible('A', combined))
+
     def test_identity_constraints_never_supply_compiler_values(self):
         env = ConstraintEnvironment()
         for token, family in (('__x86_64__','x86_64'), ('__i386__','x86'), ('__aarch64__','arm64'), ('__riscv','riscv64')):
@@ -87,6 +210,12 @@ class ArchitectureConstraintTests(unittest.TestCase):
         second = first.fork(frozenset(),'dead')
         joined = merge([first,second],join([first,second]))
         again = merge([joined],join([joined]))
+        self.assertIs(again['A'], joined['A'])
+        self.assertIs(again['A'].alternatives[0][1], first['A'])
+        guarded = joined.fork(ARCHES, 'second-guard')
+        updated = merge([guarded], join([guarded]))
+        self.assertEqual(('second-guard',), updated['A'].alternatives[0][1].constraint_origins)
+        self.assertEqual((), again['A'].alternatives[0][1].constraint_origins)
         self.assertEqual(1,len(again['A'].alternatives))
         self.assertEqual(ARCHES,possible('A',again)[0][0])
         alternatives = [ConstraintEnvironment({'A':MacroState(True,str(i),str(i))}) for i in range(65)]

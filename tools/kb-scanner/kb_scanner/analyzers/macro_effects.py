@@ -3,6 +3,7 @@
 # 宏的转发展开，产出"调用点→…→终端 token"的证据路径。
 # 终端 token（intrinsic/汇编等知识符号）始终保留原始出处，不做改写。
 from collections import defaultdict
+from ..spool import Attachments, Records, of_kind, record_index
 from dataclasses import dataclass
 import re
 
@@ -63,22 +64,23 @@ class MacroEffectIndex:
     """
     def __init__(self, evidence, demand_symbols=None):
         """evidence: 全量证据；demand_symbols: 知识库要求的符号集合（可选）。"""
-        self.evidence = {item.id: item for item in evidence}
-        self.parameters, self.replacements = defaultdict(list), defaultdict(list)
-        self.names = set()
-        for item in evidence:
-            if item.kind == 'macro_definition':
-                self.names.add(str(item.value))
-            table = self.parameters if item.kind == 'macro_parameter' else self.replacements if item.kind == 'macro_replacement_token' else None
-            if table is not None:
-                table[item.metadata.get('macroDefinitionEvidenceId')].append(item)
-        for table in (self.parameters, self.replacements):
-            for items in table.values():
-                items.sort(key=lambda item: item.metadata.get('ordinal', 0))
+        self.evidence = record_index(evidence)
+        self.names = {str(item.value) for item in of_kind(evidence, "macro_definition")}
+        if isinstance(evidence, Records):
+            self.parameters = Attachments(evidence, "macro_parameter")
+            self.replacements = Attachments(evidence, "macro_replacement_token")
+        else:
+            self.parameters, self.replacements = defaultdict(list), defaultdict(list)
+            for table, kind in ((self.parameters, "macro_parameter"), (self.replacements, "macro_replacement_token")):
+                for item in of_kind(evidence, kind):
+                    table[item.metadata.get('macroDefinitionEvidenceId')].append(item)
+                for items in table.values():
+                    items.sort(key=lambda item: item.metadata.get('ordinal', 0))
         # This is only a conservative query index, never an expansion proof.
         # Reach backwards from formal knowledge, including object aliases and
         # wrapper names supplied as actual arguments; preserve every raw record.
         self.demanded_calls = set()
+        self.demanded_files = set()
         reachable = set(demand_symbols or ())
         if demand_symbols is not None:
             users = defaultdict(set)
@@ -93,13 +95,21 @@ class MacroEffectIndex:
                     if name not in reachable:
                         reachable.add(name)
                         pending.append(name)
-        for item in evidence:
-            if item.kind == 'call_expression' and str(item.value) in self.names:
+        # 原始行先按名称筛选。subset 用所有追加 ID 遮盖旧行，再合并追加调用；
+        # 无名称投影的行和追加项仍在下方按正文精确检查。
+        if isinstance(evidence, Records):
+            for key, subject in evidence.demanded_calls(self.names, None if demand_symbols is None else reachable):
+                self.demanded_calls.add(key)
+                self.demanded_files.add(subject)
+            return
+        for item in of_kind(evidence, "call_expression"):
+            if str(item.value) in self.names:
                 if demand_symbols is None or str(item.value) in reachable or any(
                     token['value'] in reachable
                     for arg in item.metadata.get('macroCall', {}).get('arguments', ()) for token in arg
                 ):
                     self.demanded_calls.add(item.id)
+                    self.demanded_files.add(item.subject_id)
 
     def resolve(self, call, environment, *, depth_limit=32, token_limit=4096):
         """展开一次宏调用，返回 Effects。

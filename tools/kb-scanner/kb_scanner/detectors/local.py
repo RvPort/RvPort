@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from ..graph import catalog as graph_catalog
+from ..spool import direct_call_lookup, of_kind, record_index, valid_links
+from .demand import matching_facts
 from collections.abc import Mapping
 from collections import defaultdict
 from dataclasses import replace
@@ -45,30 +48,22 @@ class LocalX86Detector:
         source_family = getattr(context, "source_arch", "x86")
         # 显式注入过自定义定义时优先；默认按源架构族选择注册表（x86/arm64）。
         definitions = DEFINITIONS_BY_FAMILY.get(source_family, self._definitions) if self._definitions is DEFAULT_DEFINITIONS else self._definitions
-        evidence_ids = {item.id for item in facts.evidence}
+        evidence_ids = record_index(facts.evidence).keys()
         entity_ids = {item.id for item in facts.entities}
         knowledge_ids = {item.id for item in knowledge.entries}
-        for fact in facts.facts:
-            if fact.subject_id not in entity_ids or not set(fact.evidence_ids).issubset(evidence_ids):
-                return _failed("detector.invalid-fact-reference", "Normalized fact contains an unknown Entity or Evidence reference")
+        if not valid_links(facts, entity_ids, evidence_ids):
+            return _failed("detector.invalid-fact-reference", "Normalized fact contains an unknown Entity or Evidence reference")
 
-        analysis_entity_ids = {item.id for item in analysis.entities}
-        relation_ids = {item.id for item in analysis.relations}
-        for relation in analysis.relations:
-            if (
-                relation.source_id not in analysis_entity_ids
-                or relation.target_id not in analysis_entity_ids
-                or not set(relation.evidence_ids).issubset(evidence_ids)
-            ):
-                return _failed(
-                    "detector.invalid-relation-reference",
-                    "Analysis relation contains an unknown Entity or Evidence reference",
-                )
+        analysis_entity_ids = graph_catalog.lookup(analysis.entities)
+        relation_ids = graph_catalog.lookup(analysis.relations)
+        if not graph_catalog.valid_edges(analysis.relations, analysis_entity_ids, facts.evidence):
+            return _failed("detector.invalid-relation-reference",
+                           "Analysis relation contains an unknown Entity or Evidence reference")
         for proof in analysis.proof_paths:
             if (
                 proof.source_id not in analysis_entity_ids
                 or proof.target_id not in analysis_entity_ids
-                or not set(proof.relation_ids).issubset(relation_ids)
+                or any(key not in relation_ids for key in proof.relation_ids)
             ):
                 return _failed(
                     "detector.invalid-proof-reference",
@@ -79,9 +74,14 @@ class LocalX86Detector:
         entries = {item.id: item for item in knowledge.entries}
         # 用途图可有大量非执行边；每个候选只查询其 Evidence 对应的执行关系。
         by_evidence, by_proof, guarded, alternatives = (defaultdict(set), defaultdict(set), defaultdict(list), defaultdict(list))
-        relations = {item.id: item for item in analysis.relations}
-        entities = {item.id: item for item in analysis.entities}
-        for item in analysis.relations:
+        relations = graph_catalog.lookup(analysis.relations)
+        entities = graph_catalog.lookup(analysis.entities)
+        disk = isinstance(relations, graph_catalog.GraphTable)
+        if disk:
+            by_evidence = graph_catalog.Postings(relations)
+            guarded = graph_catalog.Postings(relations, "guarded_by")
+            alternatives = graph_catalog.Postings(relations, "alternative_to")
+        for item in () if disk else analysis.relations:
             if item.metadata.get("semanticRole") == "non_executing_usage":
                 continue
             for eid in item.evidence_ids:
@@ -94,20 +94,21 @@ class LocalX86Detector:
             for rid in item.relation_ids:
                 by_proof[rid].add(item.id)
         branch_cache = {}
-        raw_evidence = {item.id: item for item in facts.evidence}
-        direct_calls = {(item.value, item.location.start) for item in facts.evidence
-                        if item.kind == 'call_expression' and item.location}
+        raw_evidence = record_index(facts.evidence)
+        direct_call = direct_call_lookup(facts.evidence)
         observations: dict[str, Observation] = {}
         referenced_enum_members = {
             evidence_id
-            for fact in facts.facts
-            if fact.kind == "enum_reference"
+            for fact in of_kind(facts.facts, "enum_reference")
             for evidence_id in fact.metadata.get("enumMemberDeclarationEvidenceIds", ())
             if isinstance(evidence_id, str)
         }
-        for fact in facts.facts:
+        by_kind = defaultdict(list)
+        for definition in definitions.values():
+            by_kind[definition.input_kind].append(definition)
+        for fact in matching_facts(facts.facts, by_kind, index, source_family):
             if fact.kind == 'macro_argument' and all(
-                (raw_evidence[eid].value, raw_evidence[eid].location.start) in direct_calls
+                direct_call((raw_evidence[eid].value, raw_evidence[eid].location.start))
                 for eid in fact.evidence_ids if raw_evidence[eid].location
             ):
                 continue

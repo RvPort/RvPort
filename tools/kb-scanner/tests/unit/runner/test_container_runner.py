@@ -35,7 +35,7 @@ def environment(*, report_ok=True, tests_ok=True, exists=True, performance=False
                 "missing_lines": [], "missing_branches": []} for name in (
                 "example.py", "kb_scanner/example.py", "kb_scanner/frontends/cpp/example.py",
                 "tests/tree_sitter_native_support.py", "tests/unit_mapping.py", "tests/run_container_tests.py",
-                "tests/architecture_family_performance.py", "tests/cmake_report_audit.py", "tests/source_baseline.py")}}
+                "tests/architecture_family_performance.py", "tests/cmake_report_audit.py", "tests/source_baseline.py", "tests/performance/analyzer_compare.py", "tests/performance/v3_compare.py")}}
     fake_coverage = Mock()
     result = Mock()
     result.wasSuccessful.return_value = tests_ok
@@ -63,7 +63,7 @@ def environment(*, report_ok=True, tests_ok=True, exists=True, performance=False
         stack.enter_context(patch.object(native, "inspect_runtime", return_value=object()))
         stack.enter_context(patch.object(native, "runtime_payload", return_value={}))
         stack.enter_context(patch.object(native, "validate_runtime", return_value=list(native_errors)))
-        yield SimpleNamespace(coverage=fake_coverage, run=run, mapped=mapped, inventory=inventory)
+        yield SimpleNamespace(coverage=fake_coverage, run=run, mapped=mapped, inventory=inventory, payload=payload)
 
 
 class RunnerTests(unittest.TestCase):
@@ -72,6 +72,17 @@ class RunnerTests(unittest.TestCase):
             with environment(report_ok=report_ok, tests_ok=tests_ok) as fake:
                 self.assertEqual(report_ok and tests_ok, runner._runner_unit_gate())
                 fake.coverage.json_report.assert_called_once_with(outfile="/tmp/kb-runner-coverage.json")
+
+    def test_analyzer_measurement_missing_or_only_one_metric_low_blocks_gate(self):
+        for metric in (None, "covered_branches", "covered_lines"):
+            with self.subTest(metric=metric), environment() as fake:
+                files = fake.payload["files"]
+                path = "tests/performance/analyzer_compare.py"
+                if metric:
+                    files[path]["summary"] = dict(files[path]["summary"], **{metric: 8})
+                else:
+                    del files[path]
+                self.assertFalse(runner._runner_unit_gate())
 
     def test_mapped_gates_require_successful_tests_and_coverage(self):
         for name in MAPPED_GATES:

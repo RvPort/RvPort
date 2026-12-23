@@ -65,11 +65,12 @@ class KbCompileDatabaseTests {
         var selected=new KbScanView(run.id(),project,run.taskId(),source,"r1",Map.of(),TaskStatus.RUNNING,Map.of(),null,null,
                 new KbExecutionContext(KbContextFixtures.ENV,7L,buildId,plan));
         for(int variant=0;variant<4;variant++) {
-            maxBytes=variant==3?1:1024;
+            maxBytes=1; // 扫描输出限制不应影响编译数据库。
             var artifact=new StoredArtifactView(artifactId,project,null,StoredArtifactOwnerType.BUILD_VALIDATION,buildId,
                     BuildValidationArtifacts.COMPILE_COMMANDS_JSON,"bucket","key","application/json",2,variant==1?"b".repeat(64):hash,Map.of(),null);
             when(artifacts.download(artifactId)).thenReturn(new StoredArtifactResource(artifact,
-                    new ByteArrayResource((variant==2?"{}":"[]").getBytes(StandardCharsets.UTF_8))));
+                    new ByteArrayResource(variant==3 ? new byte[(50 << 20)+1] :
+                        (variant==2?"{}":"[]").getBytes(StandardCharsets.UTF_8))));
             var summary=resolve(available(UUID.randomUUID()),selected);
             if(variant==0) assertThat(summary.get("mode")).isEqualTo("USED");
             else assertThat(summary.get("reason")).isEqualTo(variant==3?"ARTIFACT_SIZE_LIMIT_EXCEEDED":"ARTIFACT_HASH_MISMATCH");

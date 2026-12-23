@@ -4,6 +4,7 @@
 # 绝不当作 0 处理；表达式无法解析或超出预算时整体返回 unknown。
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 import re
 
@@ -22,7 +23,7 @@ class MacroState:
     origins: tuple[str, ...] = ()
     function_like: bool = False
     alternatives: tuple = ()
-    constraint_origins: tuple[str, ...] = ()
+    constraint_origins: Iterable[str] = ()  # 不可变元组或翻译单元内的只读位图
 
     @property
     def evidence_ids(self):
@@ -181,6 +182,20 @@ def evaluate(text, environment, *, depth_limit=32, token_limit=4096):
         return Evaluation(None, tuple(sorted(evidence)), tuple(sorted(names)), str(exc))
 
 
+def join_states(states):
+    """单个宏在各可行分支的值合流，保留缺失分支和全部来源。"""
+    if len(states) == 1 or (len(states) == 2 and states[0] is states[1]):
+        return states[0]
+    if len(states) > 2 and all(state is states[0] for state in states):
+        return states[0]
+    known = [state for state in states if state is not None]
+    origins = tuple(sorted({identifier for state in known for identifier in state.evidence_ids}))
+    defined = known[0].defined if len(known) == len(states) and len({s.defined for s in known}) == 1 else None
+    values = {(state.value, state.function_like) for state in known}
+    value, function_like = next(iter(values)) if len(known) == len(states) and len(values) == 1 else (None, False)
+    return MacroState(defined, value, origins[0] if origins else "", origins, function_like)
+
+
 def join(environments):
     """Join feasible arms, preserving every origin; absence is incomplete knowledge."""
     # 分支合并（join）：对 #if 各可行分支的出口环境求"最大共同近似"——
@@ -190,14 +205,5 @@ def join(environments):
         return dict(environments[0])
     result = {}
     for name in sorted(set().union(*(set(env) for env in environments))):
-        states = [env.get(name) for env in environments]
-        if all(state is states[0] for state in states):
-            result[name] = states[0]
-            continue
-        known = [state for state in states if state is not None]
-        origins = tuple(sorted({identifier for state in known for identifier in state.evidence_ids}))
-        defined = known[0].defined if len(known) == len(states) and len({s.defined for s in known}) == 1 else None
-        values = {(state.value, state.function_like) for state in known}
-        value, function_like = next(iter(values)) if len(known) == len(states) and len(values) == 1 else (None, False)
-        result[name] = MacroState(defined, value, origins[0] if origins else "", origins, function_like)
+        result[name] = join_states([env.get(name) for env in environments])
     return result

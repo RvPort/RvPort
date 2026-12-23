@@ -590,7 +590,8 @@ def _performance_unit_gate() -> bool:
             if not (ROOT / (suite.replace(".", "/") + ".py")).is_file():
                 raise ValueError("missing performance unit mapping: " + suite)
     coverage = Coverage(data_file="/tmp/kb-performance.coverage", branch=True,
-                        source=[name.removesuffix(".py").replace("/", ".") for name in modules])
+                        source=["kb_scanner", *(name.removesuffix(".py").replace("/", ".")
+                                                for name in modules if not name.startswith("kb_scanner/"))])
     coverage.start()
     discovered = unittest.defaultTestLoader.discover(str(TEST_ROOT / "unit"), top_level_dir=str(ROOT))
     selected = {}
@@ -623,10 +624,12 @@ def _runner_unit_gate() -> bool:
     coverage = Coverage(data_file="/tmp/kb-runner.coverage", branch=True,
                         source=["tests.unit_mapping", "tests.run_container_tests",
                                 "tests.architecture_family_performance", "tests.cmake_report_audit",
-                                "tests.source_baseline"], config_file=False)
+                                "tests.source_baseline", "tests.performance.analyzer_compare", "tests.performance.v3_compare"], config_file=False)
     coverage.start()
     suite = unittest.defaultTestLoader.discover(str(TEST_ROOT / "unit" / "runner"),
                                               top_level_dir=str(ROOT))
+    suite.addTests(unittest.defaultTestLoader.loadTestsFromName("tests.unit.test_analyzer_compare"))
+    suite.addTests(unittest.defaultTestLoader.loadTestsFromName("tests.unit.test_v3_compare"))
     result = _run(suite, "runner-unit")
     coverage.stop()
     coverage.save()
@@ -635,7 +638,7 @@ def _runner_unit_gate() -> bool:
     payload = json.loads(Path(path).read_text())
     gate = evaluate_frontend_coverage(payload, ("tests/unit_mapping.py", "tests/run_container_tests.py",
                                               "tests/architecture_family_performance.py", "tests/cmake_report_audit.py",
-                                              "tests/source_baseline.py"),
+                                              "tests/source_baseline.py", "tests/performance/analyzer_compare.py", "tests/performance/v3_compare.py"),
                                       line_threshold=90, branch_threshold=90, enforce_module_thresholds=True)
     print(f"runner-unit coverage: lines={gate.line_percent:.2f}% branches={gate.branch_percent:.2f}%", flush=True)
     for failure in gate.failures:

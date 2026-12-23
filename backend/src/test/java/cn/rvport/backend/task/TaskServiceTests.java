@@ -27,6 +27,36 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 @ExtendWith(MockitoExtension.class)
 class TaskServiceTests {
+    @Mock private cn.rvport.backend.worker.TaskDomainFinalizationService domains;
+
+    @Test void nonScanCancellationKeepsOriginalLifecycle() {
+        var pending = new TaskView(UUID.randomUUID(), UUID.randomUUID(), RvPortTaskTypes.REPORT_GENERATE,
+                TaskStatus.QUEUED, 0, null, UUID.randomUUID(), null, null, null, null, 1800, null, null, 0);
+        var cancelled = new TaskView(pending.id(), pending.projectId(), pending.type(), TaskStatus.CANCELLED,
+                0, null, pending.createdBy(), null, null, null, OffsetDateTime.now(), 1800, null, null, 0);
+        when(projectAccessService.requireTaskAccess(pending.id(), pending.createdBy(), false)).thenReturn(pending);
+        when(taskRepository.cancelPendingOrQueued(pending.id(), pending.createdBy(), "USER_REQUESTED")).thenReturn(cancelled);
+        assertThat(service().cancel(pending.id(), pending.createdBy(), false).status()).isEqualTo(TaskStatus.CANCELLED);
+        org.mockito.Mockito.verifyNoInteractions(domains);
+    }
+
+    @Test void kbDiagnosticsAreOptionalAndOnlyReadAfterProjectAuthorization() {
+        UUID id=UUID.randomUUID(), project=UUID.randomUUID(), actor=UUID.randomUUID();
+        var task=new TaskView(id,project,RvPortTaskTypes.KB_SCAN,TaskStatus.FAILED,15,null,actor,null,null,null,null,1800,null,null,0);
+        when(projectAccessService.requireTaskAccess(id,actor,false)).thenReturn(task);
+        when(taskRepository.kbDiagnostics(id)).thenReturn(Optional.of(org.jooq.JSONB.valueOf("{\"schemaVersion\":\"kb-failure-v1\",\"retryScheduled\":false}")));
+        assertThat(service().get(id,actor,false).diagnostics()).containsEntry("retryScheduled",false);
+        var order=org.mockito.Mockito.inOrder(projectAccessService,taskRepository);
+        order.verify(projectAccessService).requireTaskAccess(id,actor,false);order.verify(taskRepository).kbDiagnostics(id);
+        when(taskRepository.kbDiagnostics(id)).thenReturn(Optional.empty());
+        assertThat(service().get(id,actor,false).diagnostics()).isNull();
+        when(taskRepository.kbDiagnostics(id)).thenReturn(Optional.of(org.jooq.JSONB.valueOf("{")));
+        assertThatThrownBy(()->service().get(id,actor,false)).hasMessage("KB_DIAGNOSTICS_INVALID");
+        org.mockito.Mockito.clearInvocations(taskRepository);
+        when(projectAccessService.requireTaskAccess(id,actor,false)).thenThrow(new IllegalArgumentException("forbidden"));
+        assertThatThrownBy(()->service().get(id,actor,false)).hasMessage("forbidden");
+        org.mockito.Mockito.verifyNoInteractions(taskRepository);
+    }
     @Test void reportTaskDetailsExposeSafeDiagnosticsAfterAccessCheck() {
         UUID id=UUID.randomUUID(),project=UUID.randomUUID(),actor=UUID.randomUUID();
         var report=new TaskView(id,project,RvPortTaskTypes.REPORT_GENERATE,TaskStatus.FAILED,0,null,actor,null,null,null,null,60,null,null,0);
@@ -126,6 +156,7 @@ class TaskServiceTests {
         when(taskRepository.cancelPendingOrQueued(pending.id(), pending.createdBy(), "USER_REQUESTED")).thenReturn(cancelled);
 
         TaskResponse response = service.cancel(pending.id(), pending.createdBy(), false);
+        verify(domains).finish(cancelled);
 
         assertThat(response.status()).isEqualTo(TaskStatus.CANCELLED);
         verify(taskEventService).append(
@@ -170,6 +201,7 @@ class TaskServiceTests {
         when(runtimeHandleRepository.findActiveByTaskId(running.id())).thenReturn(Optional.of(handle));
 
         TaskResponse response = service.cancel(running.id(), running.createdBy(), false);
+        verify(domains).finish(cancelled);
 
         assertThat(response.status()).isEqualTo(TaskStatus.CANCELLED);
         verify(taskEventService).append(cancelled.projectId(), cancelled.id(), TaskEventType.CANCELLED,
@@ -244,7 +276,7 @@ class TaskServiceTests {
             }
         };
         TaskService service = new TaskService(taskRepository, taskEventService, taskDispatchService, failingMapper,
-                projectAccessService, runtimeHandleRepository, taskCancelQueueClient, taskLogSseBroker, new TaskMetadataResolver(), sourceGate());
+                projectAccessService, runtimeHandleRepository, taskCancelQueueClient, taskLogSseBroker, new TaskMetadataResolver(), sourceGate(), domains);
 
         assertThatThrownBy(() -> service.create(new TaskCreateCommand(
                 UUID.randomUUID(),
@@ -382,7 +414,7 @@ class TaskServiceTests {
 
     private TaskService service() {
         return new TaskService(taskRepository, taskEventService, taskDispatchService, new ObjectMapper(),
-                projectAccessService, runtimeHandleRepository, taskCancelQueueClient, taskLogSseBroker, new TaskMetadataResolver(), sourceGate());
+                projectAccessService, runtimeHandleRepository, taskCancelQueueClient, taskLogSseBroker, new TaskMetadataResolver(), sourceGate(), domains);
     }
     private cn.rvport.backend.source.baseline.SourceTaskGate sourceGate() {
         var gate=org.mockito.Mockito.mock(cn.rvport.backend.source.baseline.SourceTaskGate.class);

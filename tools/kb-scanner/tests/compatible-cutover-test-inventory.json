@@ -2,8 +2,8 @@
   "schemaVersion": "1.0",
   "candidateNoiseInventory": "tests/architecture-candidate-noise-test-inventory.json",
   "coverageThresholds": {
-    "linePercent": 90.0,
-    "branchPercent": 90.0
+    "linePercent": 90,
+    "branchPercent": 90
   },
   "layers": {
     "unit": "in-memory snapshots, fake readers/writers and controlled failures",
@@ -12,6 +12,10 @@
     "contract": "schema 1.0, immutable facts, import and no-side-effect boundaries"
   },
   "modules": {
+    "failure_diagnostics.py": {
+      "unit": "tests/unit/test_failure_diagnostics.py",
+      "higherLayers": []
+    },
     "bundle.py": {
       "unit": "tests/unit/compatible_cutover/test_bundle_cli.py",
       "higherLayers": [
@@ -22,6 +26,9 @@
       "unit": "tests/unit/compatible_cutover/test_bundle_cli.py",
       "higherLayers": [
         "tests/test_compatible_cutover_component.py"
+      ],
+      "supportingUnits": [
+        "tests/unit/test_exclusion_scope.py"
       ]
     },
     "core/context.py": {
@@ -63,7 +70,8 @@
         "tests/unit/projection_reachability/test_mapper_enrichment.py",
         "tests/unit/projection_reachability/test_reference.py",
         "tests/unit/architecture_enum/test_architecture_enum.py",
-        "tests/unit/test_branch_selection_projection.py"
+        "tests/unit/test_branch_selection_projection.py",
+        "tests/unit/test_exclusion_scope.py"
       ]
     },
     "projection/renderers.py": {
@@ -102,6 +110,9 @@
     },
     "cli.py": {
       "unit": "tests/unit/compatible_cutover/test_default_pipeline.py",
+      "supportingUnits": [
+        "tests/unit/test_failure_diagnostics.py"
+      ],
       "higherLayers": [
         "tests/test_compatible_cutover_component.py"
       ]

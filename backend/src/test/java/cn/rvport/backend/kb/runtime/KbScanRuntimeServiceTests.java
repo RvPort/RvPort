@@ -55,6 +55,71 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
 class KbScanRuntimeServiceTests {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={true,false})
+    void startupAndMissingSourceRetainAttemptWithoutInventingExitCode(boolean startup) throws Exception {
+        UUID project=UUID.randomUUID(), taskId=UUID.randomUUID(), source=UUID.randomUUID(), scan=UUID.randomUUID(), tool=UUID.randomUUID();
+        Path sourceRoot=startup ? Files.createDirectories(tempDir.resolve("source")) : tempDir.resolve("absent-source");
+        when(context.task()).thenReturn(task(taskId,project));
+        when(kbScanRepository.findByTaskId(taskId)).thenReturn(Optional.of(run(scan,project,taskId,source)));
+        when(sourceRepository.findById(source)).thenReturn(Optional.of(sourceRevision(project,source,sourceRoot)));
+        if(startup)when(toolRunRepository.create(any(),any(),any(),any(),any(),any(),any())).thenReturn(tool);
+        Path scanner=fakeScanner("2.0",true);
+        var runtime=service(scanner);
+        if(startup)Files.move(scanner,tempDir.resolve("moved-scanner"));
+        var failure=org.junit.jupiter.api.Assertions.assertThrows(KbScanFailure.class,()->runtime.scan(input(project,source),context));
+        assertThat(failure.errorCode()).isEqualTo(startup?"KB_SCAN_START_FAILED":"KB_SCAN_INPUT_INVALID");
+        assertThat(failure.diagnostics()).containsEntry("exitCode",null).containsEntry("attemptId",context.attemptId())
+                .containsEntry("phase",startup?"START":"PREPARE").containsEntry("resultAvailable",false);
+        assertThat(failure.retryable()).isFalse();
+        verify(kbScanRepository).markFailed(eq(scan),any());verify(kbScanRepository,never()).publishStorage(any(),any(),org.mockito.ArgumentMatchers.anyInt(),org.mockito.ArgumentMatchers.anyLong(),any());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"missing","large","null","124","137","memory","persist-failed","log-failed","lost","import-transient","success-log"})
+    void diagnosticsDistinguishProtocolResultAndPublicationBoundaries(String scenario) throws Exception {
+        UUID project=UUID.randomUUID(), taskId=UUID.randomUUID(), source=UUID.randomUUID(), scan=UUID.randomUUID(), tool=UUID.randomUUID();
+        Path sourceRoot=Files.createDirectories(tempDir.resolve("source")); Files.writeString(sourceRoot.resolve("a.c"),"int x;");
+        when(context.task()).thenReturn(task(taskId,project));
+        when(kbScanRepository.findByTaskId(taskId)).thenReturn(Optional.of(run(scan,project,taskId,source)));
+        when(sourceRepository.findById(source)).thenReturn(Optional.of(sourceRevision(project,source,sourceRoot)));
+        when(toolRunRepository.create(any(),any(),any(),any(),any(),any(),any())).thenReturn(tool);
+        Path scanner=fakeScannerWithBody("{\"schemaVersion\":\"2.0\",\"findings\":[]}",true);
+        String action=switch(scenario) {
+            case "missing" -> "(out/'scan-result.json').unlink()";
+            case "large" -> "(out/'scan-result.json').write_text(' ' * 11000000)";
+            case "null" -> "(out/'scan-result.json').write_text('null')";
+            case "124","137" -> "raise SystemExit("+scenario+")";
+            case "import-transient","success-log" -> "pass";
+            default -> "import json, os\nprint('RVPORT_KB_DIAGNOSTIC '+json.dumps({'schemaVersion':'kb-diagnostic-v1','attemptId':os.environ['KB_SCANNER_DIAGNOSTIC_ATTEMPT_ID'],'severity':'FATAL','code':'pipeline.memory-budget-exceeded','stage':'frontend','exceptionType':'MemoryError'}),file=sys.stderr)\nraise SystemExit(2)";
+        };
+        Path entry=scanner.resolve("kb_scanner/__main__.py");
+        Files.writeString(entry,Files.readString(entry).replace("raise SystemExit(0 if True else 1)",action));
+        if(scenario.equals("persist-failed"))org.mockito.Mockito.doThrow(new IllegalStateException("SECRET SQL")).when(kbScanRepository).markFailed(any(),any());
+        if(scenario.equals("log-failed"))when(context.log(any(),any())).thenThrow(new IllegalStateException("SECRET log"));
+        if(scenario.equals("lost"))org.mockito.Mockito.doThrow(new cn.rvport.backend.worker.TaskAttemptLostException()).when(kbScanRepository).markFailed(any(),any());
+        if(scenario.equals("import-transient"))org.mockito.Mockito.doThrow(new org.springframework.dao.TransientDataAccessResourceException("SECRET SQL")).when(kbScanRepository).publishStorage(any(),any(),org.mockito.ArgumentMatchers.anyInt(),org.mockito.ArgumentMatchers.anyLong(),any());
+        if(scenario.equals("success-log"))lenient().doThrow(new IllegalStateException("SECRET log")).when(context).progress(eq(95),any(),any());
+        var runtime=service(scanner);
+        if(scenario.equals("success-log")) {
+            runtime.scan(input(project,source),context);
+            verify(kbScanRepository).markSucceeded(eq(scan),any());verify(kbScanRepository,never()).markFailed(any(),any());return;
+        }
+        if(scenario.equals("lost")) {
+            assertThatThrownBy(()->runtime.scan(input(project,source),context)).isInstanceOf(cn.rvport.backend.worker.TaskAttemptLostException.class);return;
+        }
+        var failure=org.junit.jupiter.api.Assertions.assertThrows(KbScanFailure.class,()->runtime.scan(input(project,source),context));
+        assertThat(failure.errorCode()).isEqualTo(switch(scenario) {
+            case "missing" -> "KB_SCAN_RESULT_MISSING";case "large" -> "KB_SCAN_RESULT_TOO_LARGE";case "null" -> "KB_SCAN_RESULT_INVALID";
+            case "124" -> "ANALYSIS_PROCESS_FAILED";case "137" -> "ANALYSIS_PROCESS_TERMINATED";
+            case "import-transient" -> "KB_SCAN_RESULT_IMPORT_FAILED";default -> "ANALYSIS_MEMORY_BUDGET_EXCEEDED";
+        });
+        assertThat(failure.retryable()).isEqualTo(scenario.equals("import-transient"));
+        if(scenario.equals("persist-failed"))assertThat(failure.diagnostics()).containsEntry("diagnosticPersistence","PARTIAL");
+        assertThat(new ObjectMapper().writeValueAsString(failure.diagnostics())).doesNotContain("SECRET");
+        verify(kbScanRepository,never()).markSucceeded(any(),any());
+        if(!scenario.equals("import-transient"))verify(kbScanRepository,never()).publishStorage(any(),any(),org.mockito.ArgumentMatchers.anyInt(),org.mockito.ArgumentMatchers.anyLong(),any());
+    }
     @Mock private cn.rvport.backend.kb.KbScanContextService scanContextService;
 
     @org.junit.jupiter.api.BeforeEach
@@ -79,6 +144,7 @@ class KbScanRuntimeServiceTests {
 
     @org.junit.jupiter.api.BeforeEach
     void executeGuardedPublications() {
+        lenient().when(context.attemptId()).thenReturn(UUID.randomUUID());
         lenient().when(context.publish(any())).thenAnswer(invocation ->
                 invocation.<java.util.function.Supplier<?>>getArgument(0).get());
     }
@@ -127,6 +193,10 @@ class KbScanRuntimeServiceTests {
         assertThat(summary.getValue()).containsEntry("analysisComplete",true).containsEntry("resultAvailable",true)
                 .containsEntry("missingEvidence",List.of("COMPILE_DATABASE_UNAVAILABLE"));
         assertThat((Map<String,Object>)summary.getValue().get("coverage")).containsEntry("knownSourceFileCount",2);
+        verify(context).log(eq(TaskLogType.STDOUT), org.mockito.ArgumentMatchers.argThat(message ->
+                message.startsWith("KB_SCAN_SCOPE enumeratedFiles=2 prunedDirectories=0")
+                && message.contains("未知") && message.contains("unknown")
+                && !message.contains(sourceRoot.toString()) && message.length() < 256));
         verify(buildValidationRepository,never()).findById(any());
         verify(storedArtifactService,never()).download(any());
     }
@@ -167,12 +237,13 @@ class KbScanRuntimeServiceTests {
             if (Integer.valueOf(15).equals(call.getArgument(0)))
                 current.set(new cn.rvport.backend.kb.KbScanContextService.Selection(project, revision, binding.sourceEnvironmentId(), 8L, null));
             return null;
-        }).when(context).progress(org.mockito.ArgumentMatchers.anyInt(), any());
+        }).when(context).progress(org.mockito.ArgumentMatchers.anyInt(), any(), any());
         service(fakeScannerWithBody("""
                 {"schemaVersion":"2.0","findings":[],"diagnostics":[],"summary":{}}
                 """, true)).scan(input(project, revision), context);
         verify(scanContextService).requireExecution(eq(run), any());
-        verify(kbScanRepository).replaceFindings(scanId, List.of());
+        UUID attempt=context.attemptId();
+        verify(kbScanRepository).publishStorage(any(),eq(attempt),eq(0),eq(0L),any());
         verify(kbScanRepository).markSucceeded(eq(scanId), org.mockito.ArgumentMatchers.argThat(summary ->
                 Integer.valueOf(0).equals(summary.get("findingCount"))
                 && binding.buildRunId().equals(((Map<?, ?>) summary.get("compileCommands")).get("buildRunId"))));
@@ -191,9 +262,10 @@ class KbScanRuntimeServiceTests {
         Files.writeString(scanner.resolve("kb_scanner/__main__.py"), "import time\ntime.sleep(30)\n");
         assertThatThrownBy(() -> service(scanner, 1).scan(input(project, revision), context)).isInstanceOf(TaskExecutionException.class);
         verify(kbScanRepository).markFailed(eq(scanId), any());
-        verify(toolRunRepository).finish(eq(toolId), eq(TaskStatus.FAILED), eq(124), any());
+        verify(toolRunRepository).finish(eq(toolId), eq(TaskStatus.FAILED), org.mockito.ArgumentMatchers.<Integer>argThat(code -> code == null || code != 124),
+                org.mockito.ArgumentMatchers.argThat(summary -> Boolean.TRUE.equals(summary.get("timedOut"))));
         verify(kbScanRepository, never()).markSucceeded(any(), any());
-        verify(kbScanRepository, never()).replaceFindings(any(), any());
+        verify(kbScanRepository, never()).publishStorage(any(),any(),org.mockito.ArgumentMatchers.anyInt(),org.mockito.ArgumentMatchers.anyLong(),any());
     }
 
     @Test
@@ -216,23 +288,18 @@ class KbScanRuntimeServiceTests {
 
         service(scannerRoot).scan(input(projectId, sourceRevisionId), context);
 
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<List<KbFindingInput>> findingCaptor = ArgumentCaptor.forClass(List.class);
-        verify(kbScanRepository).replaceFindings(eq(scanId), findingCaptor.capture());
-        assertThat(findingCaptor.getValue()).hasSize(1);
-        KbFindingInput finding = findingCaptor.getValue().getFirst();
-        assertThat(finding.filePath()).isEqualTo("main.c");
-        assertThat(finding.lineStart()).isEqualTo(1);
-        assertThat(finding.severity()).isEqualTo("high");
-        assertThat(finding.title()).isEqualTo("使用 x86 header");
-        assertThat(finding.description()).isEqualTo("包含 x86 专属头文件");
-        assertThat(finding.suggestion()).isEqualTo("替换为 portable 实现");
-        assertThat(finding.fingerprint()).hasSize(64);
-        assertThat(finding.evidence()).containsEntry("schemaVersion", "2.0");
-        assertThat(((Map<?, ?>) finding.evidence().get("finding")).containsKey("fact")).isTrue();
-        assertThat(finding.evidence()).containsEntry("matchedText", "#include \"../compat/header.h\"");
-        assertThat(finding.evidence().toString()).doesNotContain(sourceRoot.toString());
-        assertThat(finding.evidence().toString()).doesNotContain(sourceRoot.toString().replace('\\', '/'));
+        var indexed=importedRows();
+        assertThat(indexed).hasSize(1);
+        var row=indexed.getFirst();
+        assertThat(row[8]).isEqualTo("main.c");
+        assertThat(row[9]).isEqualTo(1);
+        assertThat(row[5]).isEqualTo("high");
+        assertThat(row[6]).isEqualTo("使用 x86 header");
+        assertThat(row[7]).isEqualTo("包含 x86 专属头文件");
+        assertThat(row[12]).isEqualTo("替换为 portable 实现");
+        assertThat(row[13].toString()).hasSize(64);
+        assertThat(row[15]).isEqualTo("#include \"../compat/header.h\"");
+        assertThat(java.util.Arrays.deepToString(row)).doesNotContain(sourceRoot.toString());
         ArgumentCaptor<KbScanArtifact> artifactCaptor = ArgumentCaptor.forClass(KbScanArtifact.class);
         verify(kbScanRepository, org.mockito.Mockito.times(3)).upsertArtifact(artifactCaptor.capture());
         assertThat(artifactCaptor.getAllValues())
@@ -242,15 +309,16 @@ class KbScanRuntimeServiceTests {
         verify(kbScanRepository).markRunning(scanId);
         verify(kbScanRepository).markSucceeded(eq(scanId), any());
         verify(toolRunRepository).finish(eq(toolRunId), eq(TaskStatus.SUCCEEDED), eq(0), any());
-        verify(context).progress(5, "准备 KB 扫描");
-        verify(context).progress(15, "执行 KB Scanner");
-        verify(context).progress(75, "导入 KB 扫描结果");
-        verify(context).progress(95, "KB 扫描结果已导入");
+        verify(context).progress(5, "准备 KB 扫描", "Preparing scan");
+        verify(context).progress(15, "执行 KB Scanner", "Starting scanner");
+        verify(context).progress(75, "导入 KB 扫描结果", "Importing results");
+        verify(context).progress(95, "KB 扫描结果已导入", "Scan results imported");
         ArgumentCaptor<String> stdoutCaptor = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<String> stderrCaptor = ArgumentCaptor.forClass(String.class);
-        verify(context).log(eq(TaskLogType.STDOUT), stdoutCaptor.capture());
+        verify(context, org.mockito.Mockito.atLeastOnce()).log(eq(TaskLogType.STDOUT), stdoutCaptor.capture());
         verify(context).log(eq(TaskLogType.STDERR), stderrCaptor.capture());
-        assertThat(stdoutCaptor.getValue()).doesNotContain(sourceRoot.toString()).doesNotContain("runtime/kb-scans");
+        assertThat(stdoutCaptor.getAllValues()).anyMatch(line -> line.startsWith("KB_OUTPUT"))
+                .allMatch(line -> !line.contains(sourceRoot.toString()) && !line.contains("runtime/kb-scans"));
         assertThat(stderrCaptor.getValue()).doesNotContain(sourceRoot.toString()).doesNotContain("runtime/kb-scans");
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<String, Object>> summaryCaptor = ArgumentCaptor.forClass(Map.class);
@@ -292,7 +360,7 @@ class KbScanRuntimeServiceTests {
                         .equals(summary.get("archiveCandidate"))));
         verify(kbScanRepository, never()).markFailed(eq(scanId), any());
         verify(toolRunRepository).finish(eq(toolRunId), eq(TaskStatus.SUCCEEDED), eq(0), any());
-        verify(context).log(TaskLogType.STDERR, "KB 扫描结果已导入，但归档候选登记失败");
+        verify(context).log(TaskLogType.STDERR, "KB 归档候选登记失败，继续发布扫描结果");
     }
 
     @Test
@@ -318,12 +386,12 @@ class KbScanRuntimeServiceTests {
 
         assertThatThrownBy(() -> service.scan(input(projectId, sourceRevisionId), context))
                 .isInstanceOf(TaskExecutionException.class)
-                .hasMessage("KB 扫描失败");
+                .extracting("errorCode").isEqualTo("KB_SCAN_RESULT_IMPORT_FAILED");
 
         verify(kbScanRepository).markFailed(eq(scanId), any());
         verify(kbScanRepository, never()).markSucceeded(eq(scanId), any());
         verify(archiveCandidateRegistrar, never()).registerKbScan(any(), any(), any());
-        verify(toolRunRepository).finish(eq(toolRunId), eq(TaskStatus.FAILED), eq(null), any());
+        verify(toolRunRepository).finish(eq(toolRunId), eq(TaskStatus.FAILED), eq(0), any());
     }
 
     @Test
@@ -425,7 +493,7 @@ class KbScanRuntimeServiceTests {
                 "KB_SCAN_CONTEXT_INVALID".equals(summary.get("reasonCode"))));
         verify(kbScanRepository, org.mockito.Mockito.never()).markRunning(any());
         verify(kbScanRepository, org.mockito.Mockito.never()).markSucceeded(any(), any());
-        verify(kbScanRepository, org.mockito.Mockito.never()).replaceFindings(any(), any());
+        verify(kbScanRepository, org.mockito.Mockito.never()).publishStorage(any(),any(),org.mockito.ArgumentMatchers.anyInt(),org.mockito.ArgumentMatchers.anyLong(),any());
         org.mockito.Mockito.verifyNoInteractions(toolRunRepository);
     }
     @Test
@@ -446,7 +514,7 @@ class KbScanRuntimeServiceTests {
 
         assertThatThrownBy(() -> service(fakeScanner("1.0", true)).scan(input(projectId, sourceRevisionId), context))
                 .isInstanceOf(TaskExecutionException.class)
-                .hasMessage("KB Scanner 结果版本不兼容");
+                .extracting("errorCode").isEqualTo("KB_SCAN_RESULT_INVALID");
         verify(kbScanRepository).markFailed(eq(scanId), any());
         verify(toolRunRepository).finish(eq(toolRunId), eq(TaskStatus.FAILED), eq(0), any());
     }
@@ -492,9 +560,9 @@ class KbScanRuntimeServiceTests {
 
         assertThatThrownBy(() -> service(fakeScannerWithBody("not-json", true)).scan(input(projectId, sourceRevisionId), context))
                 .isInstanceOf(TaskExecutionException.class)
-                .hasMessage("KB 扫描失败");
+                .extracting("errorCode").isEqualTo("KB_SCAN_RESULT_INVALID");
         verify(kbScanRepository).markFailed(eq(scanId), any());
-        verify(toolRunRepository).finish(eq(toolRunId), eq(TaskStatus.FAILED), eq(null), any());
+        verify(toolRunRepository).finish(eq(toolRunId), eq(TaskStatus.FAILED), eq(0), any());
     }
 
     @Test
@@ -535,13 +603,10 @@ class KbScanRuntimeServiceTests {
                 """;
         service(fakeScannerWithBody(duplicatePayload, true)).scan(input(projectId, sourceRevisionId), context);
 
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<List<KbFindingInput>> findingCaptor = ArgumentCaptor.forClass(List.class);
-        verify(kbScanRepository).replaceFindings(eq(scanId), findingCaptor.capture());
-        assertThat(findingCaptor.getValue()).hasSize(2);
-        assertThat(findingCaptor.getValue())
-                .extracting(KbFindingInput::fingerprint)
-                .containsOnly(findingCaptor.getValue().getFirst().fingerprint());
+        var indexed=importedRows();
+        assertThat(indexed).hasSize(2);
+        assertThat(indexed.getFirst()[13]).isEqualTo(indexed.getLast()[13]);
+        assertThat(indexed.getFirst()[1]).isNotEqualTo(indexed.getLast()[1]);
         verify(kbScanRepository).markSucceeded(eq(scanId), any());
     }
 
@@ -584,15 +649,10 @@ class KbScanRuntimeServiceTests {
 
         service(fakeScannerWithBody(payload, true)).scan(input(projectId, sourceRevisionId), context);
 
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<List<KbFindingInput>> findingCaptor = ArgumentCaptor.forClass(List.class);
-        verify(kbScanRepository).replaceFindings(eq(scanId), findingCaptor.capture());
-        KbFindingInput finding = findingCaptor.getValue().getFirst();
-        assertThat(finding.filePath()).isNull();
-        assertThat(finding.lineStart()).isNull();
-        assertThat(finding.lineEnd()).isNull();
-        assertThat(finding.evidence()).containsEntry("schemaVersion", "2.0");
-        assertThat(((Map<?, ?>) finding.evidence().get("finding")).get("evidenceChain")).isInstanceOf(Map.class);
+        var indexed=importedRows();
+        assertThat(indexed).hasSize(1);
+        assertThat(indexed.getFirst()).containsSequence(null,null,null,"x86_only");
+        assertThat(indexed.getFirst()[27].toString()).hasSize(64);
         verify(kbScanRepository).markSucceeded(eq(scanId), any());
     }
 
@@ -619,7 +679,7 @@ class KbScanRuntimeServiceTests {
                 .isInstanceOf(cn.rvport.backend.worker.TaskCancelledException.class);
         verify(kbScanRepository).markCancelled(eq(scanId), any());
         verify(toolRunRepository).finish(eq(toolRunId), eq(TaskStatus.CANCELLED), eq(null), any());
-        verify(kbScanRepository, org.mockito.Mockito.never()).replaceFindings(eq(scanId), any());
+        verify(kbScanRepository, org.mockito.Mockito.never()).publishStorage(any(),any(),org.mockito.ArgumentMatchers.anyInt(),org.mockito.ArgumentMatchers.anyLong(),any());
     }
 
     @Test
@@ -805,7 +865,7 @@ class KbScanRuntimeServiceTests {
                 "projects/test/object.json",
                 "application/json",
                 10,
-                "abc123",
+                "ab".repeat(32),
                 Map.of(),
                 OffsetDateTime.now()
         );
@@ -870,5 +930,14 @@ class KbScanRuntimeServiceTests {
                         "commandCount", 1
                 ))
         );
+    }
+
+    private List<Object[]> importedRows() {
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<cn.rvport.backend.kb.KbWriteBatch.Target,List<Object[]>>> batches=ArgumentCaptor.forClass(Map.class);
+        UUID attempt=context.attemptId();
+        verify(kbScanRepository,org.mockito.Mockito.atLeastOnce()).append(any(),eq(attempt),batches.capture());
+        return batches.getAllValues().stream().flatMap(batch ->
+                batch.getOrDefault(cn.rvport.backend.kb.KbWriteBatch.Target.INDEX,List.of()).stream()).toList();
     }
 }

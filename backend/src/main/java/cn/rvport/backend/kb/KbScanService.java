@@ -55,6 +55,12 @@ public class KbScanService {
     private final ProjectContextService projectContextService;
     private final AuditLogService auditLogService;
     private final RvPortProperties properties;
+    private String schemaVersion = "2.0";
+
+    @org.springframework.beans.factory.annotation.Value("${RVPORT_KB_SCAN_SCHEMA_VERSION:2.0}")
+    void configureSchemaVersion(String version) {
+        schemaVersion = KbScanInput.checkedVersion(version);
+    }
     private final StoredArtifactService storedArtifactService;
     private final NodeReportInclusionService nodeReportInclusionService;
     @Autowired
@@ -109,7 +115,14 @@ public class KbScanService {
         validateWorkingCopy(sourceRevision);
         KbScanContextService.Selection selection = scanContextService.resolve(projectId, sourceRevision.id());
 
-        var options=resolveOptions(request);
+        ResolvedOptions options;
+        try { options=resolveOptions(request); }
+        catch (IllegalArgumentException ex) {
+            // 身份校验仍由现有解析器负责；HTTP 入口不将坏输入泄漏为 500。
+            throw new ApiException(HttpStatus.BAD_REQUEST,"KB_SCAN_OPTIONS_INVALID",
+                    "扫描参数无效，请检查语言、扫描范围和根目录相对排除路径",
+                    Map.of("messageEn","Invalid scan options; check language, scan scope and root-relative exclusion paths"));
+        }
         var identity=options.identity();
         String language=String.join(",",identity.effectiveLanguages()),sourceArch=identity.effectiveSourceArch(),targetArch=identity.targetArch();
         String ruleVersion=options.ruleVersion();Map<String,Object> scanScope=options.scanScope();List<String> excludePaths=options.excludePaths();
@@ -136,6 +149,7 @@ public class KbScanService {
         inputSnapshot.put("scanScope", scanScope);
         inputSnapshot.put("excludePaths", excludePaths);
         inputSnapshot.put("executionContext", executionContext);
+        inputSnapshot.put("schemaVersion", schemaVersion);
 
         TaskResponse task = taskService.create(new TaskCreateCommand(
                 projectId,
@@ -145,7 +159,7 @@ public class KbScanService {
                 timeoutSeconds(),
                 "KB 扫描任务已创建"
         ));
-        KbScanInput runInput = new KbScanInput(projectId, null, sourceRevision.id(), ruleVersion, language, sourceArch, targetArch, scanScope, excludePaths, executionContext);
+        KbScanInput runInput = new KbScanInput(projectId, null, sourceRevision.id(), ruleVersion, language, sourceArch, targetArch, scanScope, excludePaths, executionContext, schemaVersion);
         UUID runId = kbScanRepository.createRun(runInput, task.id());
         auditLogService.record(projectId, actorUserId, "kb.scan.create", "kb_scan_run", runId,
                 Map.of("taskId", task.id(), "sourceRevisionId", sourceRevision.id()), httpRequest);
@@ -252,7 +266,7 @@ public class KbScanService {
             );
             Map<UUID, NodeReportInclusionState> inclusionStates = states == null ? Map.of() : states;
             List<FindingResponse> items = rawViews.stream()
-                    .map(view -> FindingResponse.from(view, inclusionStates.get(view.id())))
+                    .map(view -> FindingResponse.summary(view, inclusionStates.get(view.id())))
                     .toList();
             return PageResponse.of(items, page, pageSize, total);
         } catch (IllegalArgumentException ex) {
@@ -262,6 +276,11 @@ public class KbScanService {
 
     @Transactional(readOnly = true)
     public FindingResponse finding(UUID findingId, UUID actorUserId, boolean superAdmin) {
+        return finding(findingId,actorUserId,superAdmin,null);
+    }
+
+    @Transactional(readOnly = true)
+    public FindingResponse finding(UUID findingId, UUID actorUserId, boolean superAdmin,String detail) {
         FindingView finding = requireAccessibleFinding(findingId, actorUserId, superAdmin);
         NodeReportInclusionState state = nodeReportInclusionService.state(
                 finding.projectId(),
@@ -269,7 +288,31 @@ public class KbScanService {
                 MigrationInputSourceType.KB_FINDING,
                 finding.id()
         );
-        return FindingResponse.from(finding, state);
+        boolean summary="SUMMARY".equals(detail);
+        if (detail!=null && !summary) throw badRequest("FINDING_QUERY_INVALID","详情类型无效 / Invalid detail");
+        summary |= "3.0".equals(finding.evidence().get("schemaVersion"));
+        if (finding.evidence().get("storageVersion") instanceof String version) {
+            var ev=new java.util.LinkedHashMap<>(finding.evidence());
+            var root=kbScanRepository.evidenceReader().reconstruct(UUID.fromString(version),findingId,summary);
+            ev.put("finding",root);
+            if (root.get("fact") instanceof Map<?,?> fact && fact.get("matchedText") instanceof String text)
+                ev.put("matchedText",text);
+            finding=new FindingView(finding.id(),finding.projectId(),finding.scanRunId(),finding.sourceRevisionId(),
+                    finding.ruleId(),finding.category(),finding.severity(),finding.title(),finding.description(),finding.filePath(),
+                    finding.lineStart(),finding.lineEnd(),finding.symbol(),ev,finding.suggestion(),finding.fingerprint(),finding.status(),finding.createdAt());
+        }
+        return summary?FindingResponse.detailSummary(finding,state):FindingResponse.from(finding, state);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<Map<String,Object>> evidence(UUID id,UUID actor,boolean admin,String section,String owner,
+            String key,int page,int size) {
+        var finding=requireAccessibleFinding(id,actor,admin);
+        if (!KbEvidenceReader.PARTS.contains(section) || page<1 || size<1 || size>200 ||
+                (owner==null)!=(key==null) || (owner!=null && (owner.isBlank()||key.isBlank()))) {
+            throw badRequest("FINDING_QUERY_INVALID","分页、证据分区或归属参数无效 / Invalid page, evidence section or owner");
+        }
+        return kbScanRepository.evidenceReader().page(finding,section,owner,key,page,size);
     }
 
     @Transactional(readOnly = true)
@@ -309,7 +352,19 @@ public class KbScanService {
 
     @Transactional(readOnly = true)
     public FindingCodeContextResponse codeContext(UUID findingId, UUID actorUserId, boolean superAdmin) {
+        return codeContext(findingId,actorUserId,superAdmin,null,null);
+    }
+
+    @Transactional(readOnly = true)
+    public FindingCodeContextResponse codeContext(UUID findingId, UUID actorUserId, boolean superAdmin, String type, String key) {
         FindingView finding = requireAccessibleFinding(findingId, actorUserId, superAdmin);
+        if ("3.0".equals(finding.evidence().get("schemaVersion"))) {
+            var location=kbScanRepository.evidenceReader().location(finding,type,key);
+            var revision=sourceRepository.findById(finding.sourceRevisionId())
+                .orElseThrow(() -> notFound("FINDING_SOURCE_FILE_NOT_FOUND","固定源码不可用 / Pinned source unavailable"));
+            return location.read(Path.of(revision.workingCopyPath()),finding);
+        }
+        if (type!=null) throw badRequest("FINDING_QUERY_INVALID","旧结果使用内嵌位置 / Use embedded locations for V2");
         if (finding.filePath() == null || finding.filePath().isBlank() || finding.lineStart() == null) {
             throw notFound("FINDING_SOURCE_LOCATION_UNAVAILABLE", "Finding 源码位置不可用");
         }
@@ -428,7 +483,7 @@ public class KbScanService {
 
     private int timeoutSeconds() {
         Integer configured = properties.kbScan() == null ? null : properties.kbScan().timeoutSeconds();
-        return configured == null ? 1800 : configured;
+        return RvPortProperties.KbScan.timeoutOrDefault(configured);
     }
 
     private int contextLines() {

@@ -36,4 +36,4 @@ class VersionSelectorTests(unittest.TestCase):
 
     def test_unsupported_context_is_rejected(self):
         with self.assertRaises(ValueError):
-            VersionedReportProjector(FakeProjector("v1"), FakeProjector("v2")).project(SimpleNamespace(schema_version="3.0"))
+            VersionedReportProjector(FakeProjector("v1"), FakeProjector("v2")).project(SimpleNamespace(schema_version="4.0"))

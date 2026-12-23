@@ -5,6 +5,7 @@ UsageSession 是一次候选用途分析的工作单元：初始化时把 usage_
 到内层作用域，再复用 ScopeIndex 与闭包查询。全程共享缓存（索引/记录ID/物化
 实体），预算用尽或作用域不完整时结果退为 unknown。
 """
+from ...spool import Records, RecordIndex, record_index, kind_in_id_order
 from bisect import bisect_right
 from collections import defaultdict
 from dataclasses import dataclass
@@ -43,7 +44,7 @@ class UsageSession:
         两个预算缺省用默认值。构建时完成作用域区间表的排序。"""
         self.budget = scan_budget or ScanBudget()
         self.query_budget = query_budget or QueryBudget()
-        self.evidence = {item.id: item for item in facts.evidence}
+        self.evidence = record_index(facts.evidence)
         self.indexes, self.cache = {}, {}
         self.record_ids, self.materialized_entities, self.materialized_relations = {}, {}, {}
         self.materialized_queries = {}
@@ -51,23 +52,27 @@ class UsageSession:
         self.scopes, self.starts = defaultdict(list), {}
         demanded = {(root.subject_id, root.configuration) for root in roots}
         # 只为被需求键收集 usage_scope：证据齐全、位置一致、同主体才算有效作用域。
-        for fact in sorted(facts.facts, key=lambda item: item.id):
-            configuration = fact.metadata.get("compilationContextId", "default")
-            key = fact.subject_id, configuration
-            if fact.kind != "usage_scope" or key not in demanded:
+        subjects = {key[0] for key in demanded}
+        self.facts = RecordIndex(facts.facts) if isinstance(facts.facts, Records) else record_index(facts.facts)
+        scopes = (facts.facts.scope_heads(subjects) if isinstance(facts.facts, Records) else
+                  ((f.id, f.subject_id, f.metadata.get("compilationContextId", "default"), f.evidence_ids)
+                   for f in kind_in_id_order(facts.facts, "usage_scope")))
+        for identifier, subject, configuration, evidence_ids in scopes:
+            key = subject, configuration
+            if key not in demanded:
                 continue
-            sources = [self.evidence[eid] for eid in fact.evidence_ids if eid in self.evidence]
+            sources = [item for eid in evidence_ids if (item := self.evidence.get(eid)) is not None]
             if not sources or any(item.location is None for item in sources):
                 continue
             span = sources[0].location
-            if any(item.location != span or item.subject_id != fact.subject_id for item in sources):
+            if any(item.location != span or item.subject_id != subject for item in sources):
                 continue
             start = span.start.line, span.start.column
             end = span.end.line, span.end.column
-            self.scopes[key].append((start, end, fact))
+            self.scopes[key].append((start, end, identifier))
         for key, scopes in self.scopes.items():
             # 组内按 (起点, 终点, 事实ID) 排序并抽起点数组，供 bisect 前驱查找。
-            scopes.sort(key=lambda value: (value[0], value[1], value[2].id))
+            scopes.sort(key=lambda value: (value[0], value[1], value[2]))
             self.starts[key] = [value[0] for value in scopes]
 
     def resolve(self, root):
@@ -95,7 +100,7 @@ class UsageSession:
             if position < 0 or not point < scopes[position][1]:
                 reasons.add("usage-open-scope")
                 continue
-            start, end, fact = scopes[position]
+            start, end, identifier = scopes[position]
             if (evidence.location.end.line, evidence.location.end.column) > end:
                 reasons.add("usage-root-range-unknown")
                 continue
@@ -103,6 +108,7 @@ class UsageSession:
             if position > 0 and scopes[position-1][1] > start:
                 reasons.add("usage-scope-ambiguous")
                 continue
+            fact = self.facts[identifier]
             scope = fact.metadata.get("usageScope")
             if scope is None:
                 reasons.add("usage-scope-unavailable")

@@ -136,7 +136,27 @@ public class KbScanController {
             @PathVariable UUID findingId,
             HttpServletRequest request
     ) {
-        return ApiResponse.ok(kbScanService.finding(findingId, principal.id(), principal.superAdmin()), TraceIdFilter.currentTraceId(request));
+        String detail=request.getParameter("detail");
+        return ApiResponse.ok(detail==null?kbScanService.finding(findingId, principal.id(), principal.superAdmin()):
+                kbScanService.finding(findingId,principal.id(),principal.superAdmin(),detail),TraceIdFilter.currentTraceId(request));
+    }
+
+    @GetMapping({"/api/findings/{findingId}/occurrences","/api/findings/{findingId}/evidence"})
+    public ApiResponse<PageResponse<java.util.Map<String,Object>>> evidence(
+            @AuthenticationPrincipal RvPortUserPrincipal principal,@PathVariable UUID findingId,
+            @RequestParam(defaultValue="1") String page,@RequestParam(defaultValue="20") String pageSize,
+            @RequestParam(defaultValue="STEPS") String section,@RequestParam(required=false) String ownerType,
+            @RequestParam(required=false) String ownerId,HttpServletRequest request) {
+        boolean locations=request.getRequestURI().endsWith("/occurrences");
+        try {
+            if (!locations && "OCCURRENCES".equals(section)) throw new NumberFormatException();
+            return ApiResponse.ok(kbScanService.evidence(findingId,principal.id(),principal.superAdmin(),
+                    locations?"OCCURRENCES":section,ownerType,ownerId,Integer.parseInt(page),Integer.parseInt(pageSize)),
+                    TraceIdFilter.currentTraceId(request));
+        } catch (NumberFormatException invalid) {
+            throw new cn.rvport.backend.common.error.ApiException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                    "FINDING_QUERY_INVALID","分页或证据分区无效 / Invalid page or evidence section");
+        }
     }
 
     @GetMapping("/api/findings/{findingId}/code-context")
@@ -145,6 +165,16 @@ public class KbScanController {
             @PathVariable UUID findingId,
             HttpServletRequest request
     ) {
-        return ApiResponse.ok(kbScanService.codeContext(findingId, principal.id(), principal.superAdmin()), TraceIdFilter.currentTraceId(request));
+        var params=request.getParameterMap();
+        if (params.isEmpty()) {
+            return ApiResponse.ok(kbScanService.codeContext(findingId, principal.id(), principal.superAdmin()), TraceIdFilter.currentTraceId(request));
+        }
+        if (params.size()!=1 || params.values().iterator().next().length!=1 ||
+                !(params.containsKey("stepId") || params.containsKey("occurrenceId"))) {
+            throw new cn.rvport.backend.common.error.ApiException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                    "FINDING_QUERY_INVALID","选择参数无效 / Invalid location selector");
+        }
+        return ApiResponse.ok(kbScanService.codeContext(findingId,principal.id(),principal.superAdmin(),
+                params.keySet().iterator().next(),params.values().iterator().next()[0]),TraceIdFilter.currentTraceId(request));
     }
 }

@@ -109,7 +109,11 @@ public class ReportSourceRepository {
 
     public List<Map<String,Object>> findings(String sourceType, UUID runId) {
         String sql=switch(sourceType) {
-            case "KB_FINDING" -> "select * from findings where scan_run_id=? order by id";
+            case "KB_FINDING" -> """
+                    select id,project_id,scan_run_id,source_revision_id,rule_id,category,severity,title,description,
+                           file_path,line_start,line_end,symbol,evidence,suggestion,fingerprint,status,created_at
+                    from kb_finding_summaries where scan_run_id=? order by id
+                    """;
             case "DEPENDENCY_RESULT" -> "select * from dependency_analysis_result_items where dependency_analysis_run_id=? order by id";
             case "FLOATING_POINT_FINDING" -> "select * from specialized_analysis_findings where run_id=? order by id";
             case "MEMORY_ORDER_FINDING" -> "select * from specialized_analysis_findings where run_id=? and finding_kind in ('FINDING','SOURCE_CANDIDATE','INCONCLUSIVE') order by id";

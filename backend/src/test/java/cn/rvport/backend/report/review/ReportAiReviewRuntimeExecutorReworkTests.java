@@ -135,6 +135,65 @@ class ReportAiReviewRuntimeExecutorReworkTests {
         verifyNoInteractions(executorRuntime);
     }
 
+    @Test
+    void mixedInputsOnlyProjectKbAndUseTheFrozenSource(@TempDir Path temp) throws Exception {
+        var models = mock(cn.rvport.backend.modelprofile.ModelProfileService.class);
+        var artifacts = mock(cn.rvport.backend.artifact.StoredArtifactService.class);
+        var context = mock(cn.rvport.backend.worker.TaskExecutionContext.class);
+        var executor = mock(AiEnhancementScanRuntime.class);
+        var dsl = mock(org.jooq.DSLContext.class);
+        var runtime = new ReportAiReviewRuntime(models, artifacts, mapper(), dsl);
+        runtime.setExecutorRuntime(executor, new AiMigrationExecutorProperties("container", "img", "vol",
+                java.time.Duration.ofMinutes(10), 1, "url", "master", temp.toString(), null,
+                temp.toString(), temp.toString()));
+        when(context.task()).thenReturn(new cn.rvport.backend.task.TaskView(UUID.randomUUID(), projectId,
+                "REPORT_GENERATE", cn.rvport.backend.task.TaskStatus.RUNNING, 0, null, actor,
+                null, null, null, null, 60, null, null, 0));
+        when(models.resolveExecution(eq(actor), eq(projectId), any(), any())).thenReturn(resolvedConfig());
+        var source = UUID.randomUUID();
+        var artifact = UUID.randomUUID();
+        var snapshot = new ReportSourceSnapshotService.Manifest(source, "digest", List.of(
+                new ReportSourceSnapshotService.File("k", "src/a.c", "digest", 1, artifact, true, null),
+                new ReportSourceSnapshotService.File("x", "../outside.c", "digest", 1, UUID.randomUUID(), true, null)), null);
+        var manual = new ReviewItemSnapshot(UUID.randomUUID(), "MANUAL", "MANUAL", null, null,
+                "manual", "hash", Map.of(), "title", "title", "k", "src/a.c", 1, 1, 1, 1,
+                "digest", null, Map.of(), null, null, Map.of(), actor);
+        var other = new ReviewItemSnapshot(UUID.randomUUID(), "SCANNER", "DEPENDENCY", UUID.randomUUID(), null,
+                "dependency", "hash", Map.of(), "title", "title", "k", "src/a.c", 1, 1, 1, 1,
+                "digest", null, null, null, null, Map.of(), actor);
+        var noRun = new ReviewItemSnapshot(UUID.randomUUID(), "SCANNER", "KB_FINDING", null, null,
+                "missing", "hash", Map.of("evidence", Map.of("finding", Map.of("id", 2))),
+                "title", "title", "k", "src/a.c", 1, 1, 1, 1, "digest", null, null, null, null, Map.of(), actor);
+        var noInput = new ReportReviewManifest(projectId, source, "ctx", ReportMode.AI_ENHANCED, null,
+                snapshot, List.of(manual, other, noRun), null, null);
+        assertThat(runtime.run(noInput, selection(actor, projectId), context).summary()).containsEntry("execution", "NOT_REQUIRED");
+        verifyNoInteractions(executor, artifacts, dsl);
+
+        var kb = scannerItem("finding-1");
+        var mixed = new ReportReviewManifest(projectId, source, "ctx", ReportMode.AI_ENHANCED, null,
+                snapshot, List.of(manual, other, kb), null, null);
+        when(artifacts.download(artifact)).thenReturn(new cn.rvport.backend.artifact.StoredArtifactResource(null,
+                new org.springframework.core.io.ByteArrayResource("int frozen;".getBytes(java.nio.charset.StandardCharsets.UTF_8))));
+        when(executor.execute(any(Path.class), any(AiEnhancementScanRuntime.UUIDs.class), eq(context), any(), anyMap()))
+                .thenAnswer(invocation -> {
+                    Path ws = invocation.getArgument(0);
+                    assertThat(Files.readString(ws.resolve("source/src/a.c"))).isEqualTo("int frozen;");
+                    assertThat(ws.resolve("outside.c")).doesNotExist();
+                    var input = mapper().readTree(ws.resolve("input/scan-result.json").toFile());
+                    assertThat(input.path("findings").size()).isOne();
+                    assertThat(input.at("/findings/0/id").asText()).isEqualTo("finding-1");
+                    return Files.writeString(Files.createDirectories(ws.resolve("output")).resolve("enhanced.json"),
+                            "{\"schemaVersion\":\"2.0\",\"findings\":[{\"id\":\"finding-1\"}]}");
+                });
+        var reviewed = runtime.run(mixed, selection(actor, projectId), context);
+        assertThat(reviewed.results()).hasSize(3).allSatisfy(result ->
+                assertThat(result.verdict()).isEqualTo(AiReviewValidator.Verdict.INSUFFICIENT_EVIDENCE));
+        assertThat(reviewed.enhancements()).isEmpty();
+        verify(artifacts, only()).download(artifact);
+        verify(dsl, only()).fetchOne(contains("kb_scan_artifacts"), eq(kb.sourceRunId()));
+        assertThat(temp).isEmptyDirectory();
+    }
+
     private ReportReviewManifest manifest(ReportMode mode) {
         var item = scannerItem("f-1");
         return new ReportReviewManifest(projectId, UUID.randomUUID(), "ctx", mode, null,
@@ -258,4 +317,42 @@ class ReportAiReviewRuntimeExecutorReworkTests {
     }
 
 
+
+    @Test
+    void projectsOnlyThePinnedDictionaryAndChecksScannerIdentity(@TempDir Path dir) throws Exception {
+        var id=UUID.randomUUID();
+        var target=java.nio.file.Files.createDirectories(dir.resolve("input")).resolve("scan-result.json");
+        var mapper=mapper();
+        var header=ExecutorEnhancementProjector.skeleton(new java.io.ByteArrayInputStream("""
+          {"schemaVersion":"3.0","scan":{"sourceManifestSha256":"sha"},"steps":[{}],"files":[],"edges":[],
+           "findings":[{"id":"unselected"}],"diagnostics":[],"extensions":{}}
+          """.getBytes()),mapper);
+        for(String scenario:List.of("ok","mismatch","missing","version","legacy")){
+            try(var db=new cn.rvport.backend.testfixture.JooqMockDatabase()){
+                var reader=new cn.rvport.backend.kb.KbEvidenceReader(db.dsl(),mapper);
+                boolean legacy=scenario.equals("legacy");
+                var evidence=Map.of("evidence",(Object)Map.of("storageVersion",id.toString(),
+                        "schemaVersion",legacy?"2.0":"3.0","scannerFindingId","selected"));
+                var item=new ReviewItemSnapshot(id,"SCANNER","KB_FINDING",id,id,
+                        "key","h",evidence,"title","title","k","src/a.c",1,1,1,1,"sha",null,null,null,null,Map.of(),actor);
+                var base=switch(scenario) {
+                    case "missing","legacy" -> null;
+                    case "version" -> mapper.createObjectNode().put("schemaVersion","2.0");
+                    default -> header;
+                };
+                cn.rvport.backend.testfixture.KbVersionFixture.finding(db,scenario.equals("mismatch")?"other":"selected");
+                if(scenario.equals("ok")||legacy){
+                    if(!legacy) cn.rvport.backend.testfixture.KbVersionFixture.finding(db,"selected");
+                    int count=ExecutorEnhancementProjector.write(legacy?List.of(item):List.of(item,item),mapper,base,reader,target);
+                    assertThat(count).isEqualTo(legacy?1:2);
+                    var result=mapper.readTree(target.toFile());
+                    assertThat(result.at("/findings/0/id").asText()).isEqualTo("selected");
+                    assertThat(result.get("schemaVersion").asText()).isEqualTo("2.0");
+                    assertThat(result.toString()).doesNotContain("unselected","sourceManifestSha256","steps");
+                } else assertThatThrownBy(()->ExecutorEnhancementProjector.write(List.of(item),mapper,base,reader,target))
+                        .isInstanceOf(java.io.IOException.class).hasMessageContaining("MISMATCH");
+                db.verifyComplete();
+            }
+        }
+    }
 }

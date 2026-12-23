@@ -110,11 +110,50 @@ public class ReportReviewRenderer {
         catch(java.io.IOException ex) { throw new IllegalArgumentException("REPORT_DOCUMENT_INVALID",ex); }
     }
     public String html(Map<String,Object> document) {
+        return htmlHeader(document)+escape(new String(json(document),java.nio.charset.StandardCharsets.UTF_8))+"</pre></html>";
+    }
+    private String htmlHeader(Map<String,Object> document) {
         String title=document.containsKey("confirmationId")?"已确认待修复清单 / Confirmed fix list":"结果评估报告 / Result assessment report";
         return "<!doctype html><html lang=\"zh-CN\"><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\">"
                 +"<title>"+title+"</title><style>body{font-family:sans-serif;margin:2rem}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style>"
                 +"<h1>"+title+"</h1><p>原始扫描与 AI 复核结果保持固定；人工确认清单独立版本化。 / Original findings and AI review are immutable; confirmed fix lists are versioned separately.</p><pre>"
-                +escape(new String(json(document),java.nio.charset.StandardCharsets.UTF_8))+"</pre></html>";
+                ;
+    }
+
+    /** 大文档经单一有界缓冲区写入临时文件，避免同时持有 JSON 字节、HTML 字符串和上传副本。 */
+    cn.rvport.backend.artifact.StoredArtifactView storeDocument(
+            cn.rvport.backend.artifact.StoredArtifactService artifacts,UUID project,UUID task,UUID report,
+            String type,String mime,String extension,Map<String,?> summary,Map<String,Object> document,
+            cn.rvport.backend.worker.TaskExecutionContext context) {
+        var owner=cn.rvport.backend.artifact.StoredArtifactOwnerType.MIGRATION_REPORT;
+        try {
+            var file=java.nio.file.Files.createTempFile("rvport-review-","."+extension);
+            try {
+                try(var out=java.nio.file.Files.newBufferedWriter(file)) {
+                    if ("html".equals(extension)) {
+                        out.write(htmlHeader(document));
+                        var escaped=new java.io.Writer(){
+                            public void write(char[] buf,int off,int len) throws java.io.IOException {
+                                out.write(escape(new String(buf,off,len)));
+                            }
+                            public void flush() throws java.io.IOException {out.flush();}
+                            public void close() throws java.io.IOException {flush();}
+                        };
+                        mapper.writerWithDefaultPrettyPrinter().writeValue(escaped,document);
+                        out.write("</pre></html>");
+                    } else mapper.writerWithDefaultPrettyPrinter().writeValue(out,document);
+                }
+                if(java.nio.file.Files.size(file)<=262144) {
+                    var command=new cn.rvport.backend.artifact.StoredArtifactCreateCommand(project,task,owner,report,
+                            type,mime,java.nio.file.Files.readAllBytes(file),summary,extension);
+                    return context==null?artifacts.store(command):artifacts.store(command,context);
+                }
+                return context==null?artifacts.storeLargeFile(project,task,owner,report,type,file,mime,summary,extension)
+                        :artifacts.storeLargeFile(project,task,owner,report,type,file,mime,summary,extension,context);
+            } finally { java.nio.file.Files.deleteIfExists(file); }
+        } catch(java.io.IOException ex) {
+            throw new IllegalStateException("REPORT_DOCUMENT_INVALID",ex);
+        }
     }
     /** AI 增强节（发布时点内存推导，Ruling Task 7）：verdict 计数 + 被建议剔除的条目清单（透明可审计）。 */
     private Map<String,Object> enhancementSummary(ReportReviewManifest manifest,ReportAiReviewRuntime.Reviewed reviewed) {

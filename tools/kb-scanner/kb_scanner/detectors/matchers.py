@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from collections import defaultdict
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -34,7 +35,7 @@ class MatchResult:
 
 
 class KnowledgeIndex:
-    __slots__ = ("_by_kind", "_by_kind_family")
+    __slots__ = ("_by_kind", "_by_kind_family", "_matches")
 
     def __init__(self, snapshot: KnowledgeSnapshot) -> None:
         grouped: dict[str, dict[str, list[KnowledgeEntry]]] = defaultdict(lambda: defaultdict(list))
@@ -57,6 +58,7 @@ class KnowledgeIndex:
         )
         # 按族视图懒构建缓存（key = fact_kind + 架构族，value = 规范值 → 条目元组）
         self._by_kind_family = grouped_family
+        self._matches = {}
 
     @property
     def by_kind(self) -> Mapping[str, Mapping[str, tuple[KnowledgeEntry, ...]]]:
@@ -73,6 +75,21 @@ def match_fact(
     index: KnowledgeIndex,
     architecture_family: str = "x86",
 ) -> MatchResult | None:
+    # 同一索引仅复用纯头部匹配。长文本、超大结果不驻留。
+    if isinstance(index, KnowledgeIndex) and len(fact.canonical_value) <= 256:
+        key = definition, fact.kind, fact.canonical_value, architecture_family
+        if key not in index._matches:
+            value = _evaluate(definition, fact, index, architecture_family)
+            if value is not None and len(value.knowledge_ids) > 64:
+                return value
+            if len(index._matches) >= 4096:
+                index._matches.clear()
+            index._matches[key] = value
+        return index._matches[key]
+    return _evaluate(definition, fact, index, architecture_family)
+
+
+def _evaluate(definition, fact, index, architecture_family):
     family = architecture_family if architecture_family in _ARCHITECTURE_TOKENS else "x86"
     if fact.kind != definition.input_kind:
         return None
@@ -145,8 +162,21 @@ def match_fact(
 def _contains_token(text: str, token: str, *, case_insensitive: bool = False) -> bool:
     if text == token:
         return True
-    pattern = rf"(?<![A-Za-z0-9_]){re.escape(token)}(?![A-Za-z0-9_])"
-    return re.search(pattern, text, re.IGNORECASE if case_insensitive else 0) is not None
+    # ASCII 下先做必要条件检查。Unicode 忽略大小写时保留 re 的完整规则。
+    if not case_insensitive:
+        if token not in text:
+            return False
+    elif text.isascii() and token.isascii() and token.lower() not in text.lower():
+        return False
+    compile_token = _pattern if len(token) <= 128 else _pattern.__wrapped__
+    return compile_token(token, case_insensitive).search(text) is not None
+
+
+@lru_cache(maxsize=1024)
+def _pattern(token, insensitive):
+    # 只缓存纯表达式。规则、架构及来源不进入进程级缓存。
+    return re.compile(rf"(?<![A-Za-z0-9_]){re.escape(token)}(?![A-Za-z0-9_])",
+                      re.IGNORECASE if insensitive else 0)
 
 
 def _identifier_components(value: str) -> frozenset[str]:

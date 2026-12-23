@@ -1,0 +1,17 @@
+{
+  "schemaVersion": "kb-diagnostic-v1",
+  "attemptId": "00000000-0000-4000-8000-000000000003",
+  "code": "pipeline.memory-budget-exceeded",
+  "severity": "FATAL",
+  "stage": "frontend",
+  "exceptionType": "MemoryError",
+  "message": "扫描发生内存分配失败。",
+  "message_en": "The scan encountered a memory allocation failure.",
+  "elapsedMs": 100,
+  "memory": {"configuredLimitMib": 2048, "applied": true, "effectiveAddressSpaceLimitBytes": 2147483648},
+  "lastObservedFile": "src/vector.c",
+  "processedFiles": 3,
+  "totalFiles": 1000,
+  "truncated": false,
+  "diagnosticIncomplete": false
+}

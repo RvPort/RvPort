@@ -80,7 +80,8 @@ class EntryTests(unittest.TestCase):
                 stack.enter_context(patch.object(Path, "read_text", read))
                 stack.enter_context(patch.object(Path, "rglob", return_value=iter(())))
                 stack.enter_context(patch.object(entry, "runtime_metadata", return_value={"runtime": "fake"}))
-                stack.enter_context(patch.object(entry, "verify_limits", return_value={"cpu": 2}))
+                limits = stack.enter_context(patch.object(entry, "verify_limits", return_value={"cpu": 2}))
+                stack.enter_context(patch.dict("os.environ", RVPORT_KB_SCANNER_TEST_CPUS="1.5"))
                 context = None if mode == "missing_context" else SimpleNamespace(compile_commands_path="db" if mode == "database" else None)
                 stack.enter_context(patch.object(entry, "StagedContextFactory", return_value=Mock(build=Mock(return_value=SimpleNamespace(value=context)))))
                 workspace = None if mode == "missing_workspace" else SimpleNamespace(files=("a.c",))
@@ -100,6 +101,8 @@ class EntryTests(unittest.TestCase):
                     self.assertEqual(1 if mode == "profile" else 0, entry.main())
                     record = json.loads((out / "performance.json").read_text())
                     self.assertEqual(mode == "normal", record["passed"])
+                    self.assertEqual(mode == "normal", limits.called)
+                    self.assertEqual(1.5 if mode == "profile" else 2, record["runtime"]["limits"]["cpu"])
                     self.assertEqual(1 if mode == "profile" else 2, process.call_count)
 
     def test_parent_merges_base_manifest_without_overlap(self):

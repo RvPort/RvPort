@@ -281,13 +281,13 @@ class AiEnhancementScanServiceExecuteTest {
 
     @Test
     void executeUsesWorkspaceSnapshotWhenReadyDirectoryPresent(@TempDir Path temp) throws Exception {
-        // locateSourceSnapshot：source_workspaces READY 行 + repository_path 指向存在的目录 → 传入快照
+        // locateSourceSnapshot：source_revisions 固定版本 + repository_path 指向存在的目录 → 传入快照
         var repoDir = Files.createDirectory(temp.resolve("snapshot"));
         Files.writeString(repoDir.resolve("marker.c"), "int marker;");
         var wsRoot = Files.createDirectory(temp.resolve("ws-root9"));
         var revision = UUID.randomUUID();
         var wsRow = mock(org.jooq.Record.class);
-        when(dsl.fetchOne(contains("source_workspaces"), any(UUID.class))).thenReturn(wsRow);
+        when(dsl.fetchOne(contains("source_revisions"), any(UUID.class))).thenReturn(wsRow);
         when(wsRow.get("repository_path", String.class)).thenReturn(repoDir.toString());
         stubRuntimeWritesEnhanced(Files.createDirectory(temp.resolve("ws-out9")));
         var input = new AiEnhancementScanInput(UUID.randomUUID(), runId, scanRunId, revision);
@@ -318,7 +318,7 @@ class AiEnhancementScanServiceExecuteTest {
         // line 205 分支：repository_path 指向不存在目录 → 快照 null（技能仅用内嵌 context）
         var wsRoot = Files.createDirectory(temp.resolve("ws-stale-snapshot"));
         var wsRow = mock(org.jooq.Record.class);
-        when(dsl.fetchOne(contains("source_workspaces"), any(UUID.class))).thenReturn(wsRow);
+        when(dsl.fetchOne(contains("source_revisions"), any(UUID.class))).thenReturn(wsRow);
         when(wsRow.get("repository_path", String.class)).thenReturn(temp.resolve("gone").toString());
         stubRuntimeWritesEnhanced(Files.createDirectory(temp.resolve("ws-out10")));
         var input = new AiEnhancementScanInput(UUID.randomUUID(), runId, scanRunId, UUID.randomUUID());
@@ -416,5 +416,64 @@ class AiEnhancementScanServiceExecuteTest {
         assertThatThrownBy(() -> service.execute(input, context))
                 .isInstanceOf(IOException.class)
                 .hasMessageContaining("raw io failure without prefix");
+    }
+
+    @Test
+    void validatesPinnedVersionBeforeHandingOffToSkill(@TempDir Path temp) throws Exception {
+        var task = new AiEnhancementScanInput(UUID.randomUUID(),runId,scanRunId,UUID.randomUUID());
+        for (String mode:List.of("valid","empty","wrongFinding","missingRow","missingVersion","wrongVersion",
+                "badSha","noSource","invalidJson","largeLegacy","truncated")) {
+            try (var db=new cn.rvport.backend.testfixture.JooqMockDatabase()) {
+                var id=UUID.randomUUID();
+                var folder=Files.createDirectory(temp.resolve(mode));
+                var service=new AiEnhancementScanService(repository,mock(cn.rvport.backend.task.TaskService.class),
+                        runtime,bridge,artifacts,db.dsl(),new ObjectMapper(),properties(folder),models(null));
+                boolean legacy=mode.equals("largeLegacy");
+                db.enqueueResult(db.result(keyFields("stored_artifact_id","schema_version"),new Object[]{id,legacy?"2.0":"3.0"}));
+                db.enqueueResult(db.result(keyFields("repository_path"), new Object[]{(mode.equals("noSource")?folder.resolve("gone"):folder).toString()}));
+                String json=mode.equals("invalidJson")?"[":mode.equals("truncated")?"{":legacy?"x".repeat(68000):
+                        "{\"schemaVersion\":\""+(mode.equals("wrongVersion")?"2.0":"3.0")+"\",\"scan\":{\"sourceManifestSha256\":\"test\"},\"steps\":[],\"findings\":[]}";
+                when(artifacts.download(id)).thenReturn(new cn.rvport.backend.artifact.StoredArtifactResource(null,
+                        new org.springframework.core.io.ByteArrayResource(json.getBytes())));
+                if(!legacy&&!List.of("noSource","invalidJson","truncated").contains(mode)) {
+                    var columns=keyFields("id","finding_count","source_manifest_sha256");
+                    db.enqueueResult(mode.equals("missingVersion")?db.result(columns):
+                            db.result(columns,new Object[]{id,mode.equals("empty")?0L:1L,mode.equals("badSha")?"bad":"test"}));
+                    if(List.of("valid","wrongFinding","missingRow").contains(mode)) {
+                        var keys=keyFields("finding_id","scanner_id");
+                        db.enqueueResult(mode.equals("missingRow")?db.result(keys):db.result(keys,new Object[]{id,"first"}));
+                        if(!mode.equals("missingRow"))cn.rvport.backend.testfixture.KbVersionFixture.finding(db,mode.equals("valid")?"first":"wrong");
+                    }
+                }
+                doAnswer(invocation->{
+                    Path workspace=invocation.getArgument(0);
+                    Files.write(Files.createDirectories(workspace.resolve("input")).resolve("scan-result.json"),
+                            (byte[])invocation.getArgument(1));
+                    return null;
+                }).when(runtime).projectInput(any(),any(),any());
+                doAnswer(invocation->{
+                    Path workspace=invocation.getArgument(0);
+                    var path=workspace.resolve("input/scan-result.json");
+                    if(legacy) assertThat(Files.readString(path)).isEqualTo(json);
+                    else {
+                        var data=new ObjectMapper().readTree(path.toFile());
+                        assertThat(data.toString()).doesNotContain("sourceManifestSha256","steps");
+                        assertThat(data.path("schemaVersion").asText()).isEqualTo("2.0");
+                        if(mode.equals("valid"))assertThat(data.at("/findings/0/id").asText()).isEqualTo("first");
+                        else assertThat(data.path("findings").size()).isZero();
+                    }
+                    return Files.writeString(folder.resolve("out"),"{\"schemaVersion\":\"2.0\",\"findings\":[]}");
+                }).when(runtime).execute(any(),any(),any(),any(),any());
+                if(List.of("valid","empty","largeLegacy").contains(mode)) assertThat(service.execute(task,context)).isZero();
+                else if(List.of("invalidJson","truncated").contains(mode)) assertThatThrownBy(()->service.execute(task,context))
+                        .isInstanceOf(cn.rvport.backend.common.error.ApiException.class);
+                else assertThatThrownBy(()->service.execute(task,context)).isInstanceOf(IOException.class)
+                        .hasMessageStartingWith("AI_ENHANCE_SCAN_");
+                db.verifyComplete();
+            }
+        }
+    }
+    private static org.jooq.Field<?>[] keyFields(String... keys) {
+        return cn.rvport.backend.testfixture.KbVersionFixture.fields(keys);
     }
 }

@@ -128,7 +128,11 @@ public class ProjectArchiveHandler implements TaskHandler {
                             continue;
                         }
                         StoredArtifactResource resource = storedArtifactService.download(ref.storedArtifactId());
-                        putBytes(zip, entryName(item, ref), resource.resource().getContentAsByteArray());
+                        try (var content=resource.resource().getInputStream()) {
+                            zip.putNextEntry(new ZipEntry(entryName(item,ref)));
+                            content.transferTo(zip);
+                            zip.closeEntry();
+                        }
                     }
                 }
             }

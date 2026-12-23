@@ -136,7 +136,7 @@ KB artifact 下载 SHALL 在项目权限校验之后、返回文件之前校验 
 - **AND** 后端 MUST NOT 暴露服务器真实路径
 
 ### Requirement: KB finding 必须支持代码上下文读取
-后端 SHALL 为单个 finding 提供代码上下文读取能力，用于前端展示源码片段并高亮 finding 命中行。
+后端 SHALL 为单个 finding 提供代码上下文读取能力，用于前端展示源码片段并高亮 finding 命中行，V3 SHALL 支持同一发现的出现位置与跨文件证据步骤。
 
 #### Scenario: 读取 finding 代码上下文
 - **WHEN** 用户查询 finding 代码上下文
@@ -158,13 +158,17 @@ KB artifact 下载 SHALL 在项目权限校验之后、返回文件之前校验 
 - **AND** 当源码文件开头或结尾不足 20 行时，后端 SHALL 返回实际可用行数
 - **AND** 后端 MUST NOT 允许客户端通过参数扩大代码上下文范围
 
+#### Scenario: 不同文件的定义
+- **WHEN** 用户选中头文件中的宏定义且当前项目源码已更新
+- **THEN** SHALL 按该发现的扫描版本、成员关系和清单摘要取固定头文件，拒绝越权、摘要不符、路径逃逸及用最新文件替换。
+
 ### Requirement: KB 扫描必须写入进度、日志和 tool run
-KB_SCAN handler SHALL 通过任务执行上下文写入阶段进度、日志事件和工具执行记录。
+KB_SCAN handler SHALL 通过任务执行上下文写入阶段进度、日志事件和工具执行记录。当前 attempt 的阶段切换及长步骤 SHALL 通过现有项目 SSE 和持久化任务状态展示。
 
 #### Scenario: 写入阶段进度
 - **WHEN** KB_SCAN handler 校验输入、准备输出、启动 scanner、解析结果和导入 findings
-- **THEN** handler SHALL 写入单调递增的任务进度事件
-- **AND** 项目级 SSE SHALL 能推送这些进度事件
+- **THEN** handler SHALL 写入单调不减的任务进度事件，允许同百分比更新有意义的说明
+- **AND** 项目级 SSE SHALL 在事务提交后推送 stageId 为 kb-scan 的 task.progress，提供 message 和 messageEn
 
 #### Scenario: 写入任务日志
 - **WHEN** Scanner 产生 stdout、stderr 或 scan.log
@@ -176,8 +180,17 @@ KB_SCAN handler SHALL 通过任务执行上下文写入阶段进度、日志事�
 - **WHEN** 后端调用 KB Scanner
 - **THEN** 后端 SHALL 写入 `tool_runs`
 - **AND** `tool_runs.tool_name` SHALL 使用稳定工具名 `kb-scanner`
-- **AND** `tool_runs.exit_code` SHALL 保存进程退出码
+- **AND** `tool_runs.exit_code` SHALL 保存进程退出码，无法观察时按既有诊断契约为空
 - **AND** `tool_runs.summary` SHALL 保存版本、规则集摘要、输出摘要、耗时和安全诊断摘要
+
+#### Scenario: 大项目运行和重连
+- **WHEN** Scanner 运行跨越多个阶段，用户刷新、断线重连或最近记录超过 20 条
+- **THEN** SHALL 按设计所列里程碑及同范围已完成量推进，任务详情可恢复最近状态，项目事件可按现有游标补发，任务日志可查更早阶段，三者保持原权限隔离
+- **AND** 进程成功退出前最高 74%，结果提交前最高 94%，提交后可到 95%，仅任务成功终态达到 100%
+
+#### Scenario: 长时间无回调或旧工具
+- **WHEN** 30 秒内没有有效更新，或仅有旧版诊断
+- **THEN** 进程仍运行时 SHALL 每 30 秒提供有界等待说明，区分最近阶段、观测间隔、已用时间、执行上限及可得计数和 RSS，未知值省略，禁止按耗时推算进度或捏造工具阶段
 
 ### Requirement: KB scanner 输出路径必须统一脱敏
 KB scanner 的 result、evidence、stdout、stderr、scan log、tool run summary 和失败摘要 SHALL 通过与数据类型匹配的路径脱敏逻辑处理后才能进入 API 可见数据，并 MUST 保持结构化结果有效和源码证据语义完整。
@@ -637,20 +650,24 @@ RPM spec KB 扫描实现 SHALL 覆盖正常流程、异常流程和 edge case。
 - **AND** `reasonCode` SHALL 为 `ACTIVE_SOURCE_MISSING`
 
 ### Requirement: KB 扫描运行时必须使用 schema v2
-KB 扫描任务 SHALL 显式调用新版 KB Scanner 并请求 `schemaVersion: "2.0"` 的结果。
+KB 扫描任务 SHALL 缺省显式请求 2.0，受控启用 3.0 后按冻结版本执行，严格验证实际结果版本。
 
 #### Scenario: 成功运行 schema v2 扫描
-- **WHEN** 后端执行知识库扫描任务
+- **WHEN** 后端执行冻结为 2.0 的知识库扫描任务
 - **THEN** 扫描命令 SHALL 包含 `--schema-version 2.0`
 - **AND** 后端 SHALL 读取 `scan-result.json` 中的 `schemaVersion`
 - **AND** 当版本为 `2.0` 时 SHALL 继续导入 finding、保存 artifact 并完成任务
 - **AND** 保存的扫描结果 artifact SHALL 标记为 schema v2
 
-#### Scenario: 拒绝非 schema v2 结果
-- **WHEN** `scan-result.json` 缺失 `schemaVersion` 或版本不是 `2.0`
+#### Scenario: 拒绝不匹配的结果
+- **WHEN** `scan-result.json` 缺失 `schemaVersion` 、版本不受支持或与任务冻结值不一致
 - **THEN** 后端 SHALL 将任务标记为失败
 - **AND** 错误信息 SHALL 明确说明 KB Scanner 结果版本不兼容
 - **AND** 后端 SHALL NOT 按旧 v1 DTO 继续导入 finding
+
+#### Scenario: 启用 V3 或回滚
+- **WHEN** 任务按 3.0 创建，随后配置回退到 2.0
+- **THEN** 该任务及重试 SHALL 显式请求 3.0，成功只发布 3.0 结果，新任务使用 2.0。
 
 ### Requirement: KB 扫描运行时必须逐条导入 schema v2 finding
 KB 扫描结果导入 SHALL 基于 v2 finding 的 `fact`、`conclusion`、`occurrences` 和 `evidenceChain` 建立查询投影。
@@ -662,14 +679,14 @@ KB 扫描结果导入 SHALL 基于 v2 finding 的 `fact`、`conclusion`、`occur
 - **AND** 后端 SHALL 将 `conclusion.title` 投影为标题
 - **AND** 后端 SHALL 将 `fact.kind` 和 `conclusion.findingType` 投影为来源与类型
 - **AND** 后端 SHALL 将 `fact.primaryLocation.file`、起始行和结束行投影到可查询字段
-- **AND** 后端 SHALL 在 evidence 中保存完整 v2 finding payload
+- **AND** 后端 SHALL 以可关联的结构化关系保存完整脱敏 v2 finding 语义，包括主位置、事实、结论、全部位置、链与扩展。新版本 findings.evidence MUST 为 SQL NULL
 
 #### Scenario: 导入缺少主位置的 finding
 - **GIVEN** v2 finding 没有 `fact.primaryLocation`
 - **WHEN** 后端导入扫描结果
 - **THEN** 后端 SHALL 保留该 finding
 - **AND** 位置投影字段 MAY 为空
-- **AND** 完整 v2 finding payload SHALL 仍保存在 evidence 中
+- **AND** 完整脱敏 v2 finding SHALL 仍可从固定关系还原，不得虚构主位置，已有位置回退规则保持不变
 
 #### Scenario: 导入结构化 diagnostics
 - **GIVEN** v2 扫描结果包含结构化 diagnostics
@@ -678,10 +695,10 @@ KB 扫描结果导入 SHALL 基于 v2 finding 的 `fact`、`conclusion`、`occur
 - **AND** 后端 SHALL NOT 假设 diagnostics 是字符串数组
 
 ### Requirement: KB 扫描结果必须继续支持报告纳入状态
-schema v2 finding 导入后 SHALL 按 kb-candidate-v1 自动提供报告候选及输入预览，保留真实报告纳入状态；用户确认、排除与加入 SHALL 在报告复核草稿中进行，不增加 KB 节点人工确认门禁，不回写原始 finding 事实。
+schema V2 或 V3 finding 导入后 SHALL 按 kb-candidate-v1 自动提供报告候选及输入预览，保留真实报告纳入状态；用户确认、排除与加入 SHALL 在报告复核草稿中进行，不增加 KB 节点人工确认门禁，不回写原始 finding 事实。
 
 #### Scenario: 新 finding 进入报告候选
-- **WHEN** v2 finding 被导入
+- **WHEN** V2 或 V3 finding 被导入
 - **THEN** 后端 SHALL 按 kb-candidate-v1 生成或刷新报告候选资格，保留未知项并排除明确不适用项和纯提示
 - **AND** 列表接口 SHALL 能返回该 finding 是否已纳入报告
 - **AND** 用户后续手动排除或加入 SHALL 作用于具体报告复核草稿并保留审计，不改变原始 finding 或复活新扫描已明确排除的候选
@@ -746,7 +763,7 @@ schema v2 finding 导入后 SHALL 按 kb-candidate-v1 自动提供报告候选�
 - **AND** 需要大规模无关改造时 SHALL 报告差距并请求扩大范围，不能缩小分母或降低门槛
 
 ### Requirement: KB 源码独立运行必须保留多语言范围与输入身份
-后端 SHALL 承接已合并多语言字符串及sourceArch透传，默认c,cpp/x86不变，不以专项C/C++过滤器裁剪KB；固定语言、架构和范围供执行、latest、报告与审计使用。
+后端 SHALL 承接已合并多语言字符串及sourceArch透传，默认c,cpp/x86不变，不以专项C/C++过滤器裁剪KB；固定语言、架构和范围供执行、latest、报告与审计使用。KB SHALL 保持既有精确路径输入与固定身份；清单 SHALL 在进入子树前剪枝，已枚举文件、跳过目录和实际执行统计分开，不能伪造未枚举子树的文件总数。
 
 #### Scenario: 混合工程无构建
 - **WHEN** 请求language=c,rust,go,java,python,asm且无构建数据库
@@ -760,24 +777,30 @@ schema v2 finding 导入后 SHALL 按 kb-candidate-v1 自动提供报告候选�
 - **WHEN** KB请求为空缺省、已支持别名或合法多语言组合，任务随后恢复
 - **THEN** SHALL 保留既有默认与别名语义，记录规范化策略及显式未知架构回退假设；恢复使用固定输入，不读取新的全局语言或架构配置替换原输入。
 
+#### Scenario: 剪枝后的覆盖口径
+- **WHEN** 用户规则排除一个大目录
+- **THEN** SHALL 保留真实已枚举 manifest 与跳过目录统计，不进入子树补齐 EXCLUDED 子文件记录
+- **AND** knownSourceFileCount SHALL 仅表示已知清单文件，denominatorKnown SHALL 保持未知；不能将该范围解释为整个工程已经分析
+
 ### Requirement: KB 资源失败必须可诊断且不得发布半截结果
-后端 SHALL 复用既有内存限额，受控提取FATAL诊断并保存reasonCode、toolDiagnosticCode、exitCode、phase、实际预算与双语说明；MUST NOT 将失败进程残留输出作为成功或合法PARTIAL。
+后端 SHALL 复用既有内存限额，通过独立有界协议优先接收失败诊断，并保存真实 attempt、reasonCode、toolDiagnosticCode、exitCode、phase、工具阶段、实际预算应用状态与双语说明；MUST NOT 依赖完整结果 JSON 存在，MUST NOT 将失败进程残留输出作为成功或合法 PARTIAL。
 
 #### Scenario: 内存预算明确超限
-- **WHEN** 子进程非零退出且有合法pipeline.memory-budget-exceeded诊断
-- **THEN** SHALL 记录稳定内存预算失败原因并保持FAILED，不导入残留findings；有其他或旧的有效产出时可按其独立身份供报告使用。
+- **WHEN** 子进程非零退出且有当前 attempt 合法 pipeline.memory-budget-exceeded 或结构化 MemoryError 诊断
+- **THEN** SHALL 记录稳定内存失败原因与已知预算事实并保持 FAILED，不导入残留 findings；有其他或旧的有效产出时可按其独立身份供报告使用。
+- **AND** SHALL 区分内存分配失败、地址空间限制和容器 OOM；证据不足时不声称预算数值等于峰值占用。
 
 #### Scenario: 无完整诊断
 - **WHEN** 进程被杀、超时或输出截断且不能证明内存超限
-- **THEN** SHALL 只保存已证实退出/超时/worker丢失事实，不从退出码137猜测OOM，不以伪造证据不足代替技术失败。
+- **THEN** SHALL 只保存已证实退出/计时器超时/worker 丢失事实及诊断缺失原因，不从退出码 137 猜测 OOM，不以伪造证据不足代替技术失败。
 
 #### Scenario: 配置与并发预算
-- **WHEN** 使用默认2048MiB、显式0或配置的扫描预算启动任务
-- **THEN** SHALL 记录实际值并保留0仅关闭子进程限额的含义，结合worker现有并发、JVM与容器预算限流验证，不自动增大或关闭预算重试。
+- **WHEN** 使用默认 2048 MiB、显式 0 或配置的扫描预算启动任务
+- **THEN** SHALL 记录配置与实际应用状态并保留 0 仅关闭子进程限额的含义，结合 worker 现有并发、JVM 与容器预算限流验证，不自动增大或关闭预算重试。
 
 #### Scenario: worker丢失后的恢复
-- **WHEN** 独立本地故障注入终止worker后租约过期
-- **THEN** SHALL 按既有有界重试/终态策略恢复固定计划，隔离未发布输出并拒绝旧租约提交；正常子进程超限另验worker继续服务，不承诺所有容器OOM均可避免。
+- **WHEN** 独立本地故障注入终止 worker 后租约过期
+- **THEN** SHALL 按既有有界重试/终态策略恢复固定计划，隔离未发布输出并拒绝旧租约提交；正常子进程超限另验 worker 继续服务，不承诺所有容器 OOM 均可避免。
 
 ### Requirement: KB 扫描请求 SHALL 透传多语言与源架构
 
@@ -800,24 +823,20 @@ schema v2 finding 导入后 SHALL 按 kb-candidate-v1 自动提供报告候选�
 - **THEN** 后端 SHALL 以既有默认 `c,cpp`/`x86` 执行，命令行与结果与改动前一致
 
 ### Requirement: 扫描子进程 SHALL 受内存预算约束
-
-`RvPortProperties.KbScan` SHALL 定义 `memoryLimitMib`（缺省 2048；0 表示不设限）。`KbScanRuntimeService` SHALL 将 `KB_SCANNER_MEMORY_LIMIT_MIB` 注入扫描器子进程环境；扫描器据此设置自身 RLIMIT_AS，超限分配 SHALL 转换为 `pipeline.memory-budget-exceeded` FATAL 诊断（任务快速失败并保留诊断信息）而非无限换页。docker-compose worker SHALL 配置 `mem_limit` 与该环境变量，使失控扫描只影响 worker 容器本身。
+`RvPortProperties.KbScan` SHALL 定义 `memoryLimitMib`（缺省 2048；0 表示不设限）。`KbScanRuntimeService` SHALL 将 `KB_SCANNER_MEMORY_LIMIT_MIB` 注入扫描器子进程环境；扫描器据此尝试设置自身 RLIMIT_AS，并记录是否应用及有效值。捕获的 MemoryError SHALL 转换为 `pipeline.memory-budget-exceeded` FATAL 诊断且可独立于报告输出；SHALL 保留 docker-compose worker 的既有内存限制，但 MUST NOT 保证任意容器 OOM 不影响 worker。
 
 #### Scenario: 默认限额生效
-
-- **WHEN** 未配置 `memoryLimitMib` 且 worker 执行 KB_SCAN
-- **THEN** 子进程环境 SHALL 含 `KB_SCANNER_MEMORY_LIMIT_MIB=2048`
+- **WHEN** 未配置 memoryLimitMib 且 worker 执行 KB_SCAN
+- **THEN** 子进程环境 SHALL 含 KB_SCANNER_MEMORY_LIMIT_MIB=2048，并记录工具实际应用结果。
 
 #### Scenario: 显式关闭
-
-- **WHEN** 配置 `memoryLimitMib=0`
-- **THEN** 后端 SHALL 注入 `0`（扫描器解释为不设限），不阻断扫描
+- **WHEN** 配置 memoryLimitMib=0
+- **THEN** 后端 SHALL 注入 0，扫描器不设置新的地址空间限额，不阻断扫描；既有父进程或容器限制不因此消失。
 
 #### Scenario: 超限快速失败
-
-- **WHEN** 扫描器分配超出限额
-- **THEN** 任务 SHALL 以 FATAL 诊断失败并保留 `pipeline.memory-budget-exceeded` 错误码
-- **AND** worker 容器与邻居服务 MUST NOT 因扫描进程 OOM 被连带终止
+- **WHEN** 扫描器分配失败并能捕获 MemoryError
+- **THEN** 任务 SHALL 以 FATAL 诊断失败并保留 pipeline.memory-budget-exceeded 错误码，无效结果不发布且同输入不自动重试。
+- **AND** SHALL 在独立受控资源测试中验证 worker 能继续处理正常任务；强杀无法产生工具诊断时记录证据缺失，不能虚构同样的 MemoryError。
 
 ### Requirement: KB 候选资格必须保留未知并自动排除确定不适用项
 后端 SHALL 使用版本化 `kb-candidate-v1` 策略，按已保存合法结论将原始 finding 划为 CANDIDATES、EXCLUDED、HINTS。EXCLUDED 须满足 status=inactive、actionable=false、blocking=false 且无内部矛盾；HINTS 须非 inactive、status=complete、severity=info、actionable=false、blocking=false 且无未决字段；其余 SHALL 保留为候选。MUST NOT 按 AI DONE、修复标记、低风险或单个 false 字段猜测安全排除。
@@ -851,3 +870,41 @@ GET findings SHALL 支持 view=CANDIDATES|ALL|EXCLUDED|HINTS，缺省 CANDIDATES
 #### Scenario: 大快照分页
 - **WHEN** 至少 800 项且原始快照至少 50 MiB
 - **THEN** SHALL 以数据库过滤/计数完成有界页查询，不先加载完整来源或复用展示证据查询做资格判断，并通过设计规定的性能门禁。
+
+### Requirement: 进度事件必须有界且受执行身份约束
+Worker SHALL 从 stderr 独立解析 kb-progress-v1，遵循 2,048 字节行限、白名单和当前 attempt 围栏。SHALL 将排空、截止监督与持久化隔离，保持 kb-diagnostic-v1 预算、日志脱敏和终态一致性。
+
+#### Scenario: 伪造、迟到和洪泛
+- **WHEN** 收到非法版本、错 attempt、未知字段、负数、超长行、重复序号、回退步骤、洪泛或终态后的消息
+- **THEN** SHALL 丢弃非法或迟到记录，限制待处理数量，允许合并普通更新，不增加失败诊断消耗，不写出原始内容，不阻塞排空或延后截止
+
+#### Scenario: 重试和日志故障
+- **WHEN** 合法重试从头运行、租约丢失、进度写入失败或成功发布后辅助日志失败
+- **THEN** SHALL 区分实际尝试，旧执行不可覆盖当前结果，保留取消与失租行为，辅助失败不改变已提交结果或原始错误
+
+### Requirement: 扫描时限、预警与终止应使用相同预算
+后端 SHALL 固定每个任务的有效正数秒预算，从 Scanner 启动按单调时钟计时。预警、心跳、终止和诊断使用同一预算，不得因消息到达重置时限。
+
+#### Scenario: 配置与历史任务
+- **WHEN** API 创建知识库扫描任务，或 Worker 执行已有任务
+- **THEN** API SHALL 固化正数配置值，未配置或非正值时默认 10,800 秒（3 小时）。Worker SHALL 优先使用任务固化的正数时限，包括旧任务的 1,800 秒。仅在任务缺少有效时限时使用 Worker 的正数配置，再回退到 10,800 秒。其他任务的时限不变。
+
+#### Scenario: 临近上限与真实超时
+- **WHEN** 运行中剩余预算进入最后 60 秒或最后 10% 中较短的窗口
+- **THEN** 每 attempt SHALL 只发一次双语进度预警和相应日志，标明已用、总预算、剩余与最近观测，预警本身不推进百分比
+- **AND** 截止仍未退出时 SHALL 记录 KB_SCAN_TIMEOUT、真实耗时和可得的最后阶段，先请求终止，最多 5 秒后强杀仍存活的本次进程树，保留最多 10 秒排空限制，不发布结果，不按相同预算自动重试
+
+#### Scenario: 终态竞争
+- **WHEN** 进程提前退出、取消、失租或截止前已进入导入
+- **THEN** SHALL 停止 Scanner 预警和心跳，遵守实际终态与租约，禁止把清理阶段的信号、退出码或导入耗时误判为 Scanner 超时
+
+### Requirement: 强杀后应主动回收受管临时空间
+Worker SHALL 在启动前准备私有执行目录并记录可信归属。仅对自己管理、身份一致、无活跃占用的目录执行受限回收，不依赖收到进度消息。
+
+#### Scenario: 成功、失败、取消或强杀
+- **WHEN** 本次进程树确认退出且所有权、标记、目录身份和锁均满足要求
+- **THEN** SHALL 在本次收尾主动清理临时数据库、日志文件及临时父目录，保留正式任务日志、源码、结果及其他运行目录
+
+#### Scenario: Worker 重启或证据不足
+- **WHEN** Worker 意外退出、目录被替换、存在链接或持锁进程、回收出错
+- **THEN** SHALL 在启动及后续巡检有界复查受管残留，只回收已确认失活且无有效租约的目录，证据不足时保留并安全告警，禁止扫描删除旧共享根或覆盖原始任务结论

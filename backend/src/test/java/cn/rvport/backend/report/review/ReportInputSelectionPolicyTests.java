@@ -179,4 +179,46 @@ class ReportInputSelectionPolicyTests {
         verify(sources,never()).findings(any(),any());
     }
     private Map<String,Object> finding(String status,String risk) { return Map.of("id",UUID.randomUUID(),"targetMatchStatus",status,"riskLevel",risk); }
+
+    @Test void v3CoverageManifestIsFrozenOnceAndLookupKeepsOnlyTheRelevantFile() {
+        UUID run=UUID.randomUUID();
+        var rows=new ArrayList<Object>();
+        var local=Map.of("path","a.c","status","COMPLETE");
+        rows.add(local);
+        rows.add(Map.of("path","b.c","status","PARTIAL"));
+        var coverage=Map.of("files",rows,"knownSourceFileCount",2);
+        var summary=Map.of("coverage",coverage,"limitations",List.of("partial"));
+        var input=new HashMap<String,Object>(Map.of("id",run,"status","SUCCEEDED",
+                "resultSchemaVersion","3.0","summary",summary));
+        when(sources.kb(project,revision,sourceEnv,4L,buildId)).thenReturn(Optional.of(input));
+        when(sources.findings("KB_FINDING",run)).thenReturn(List.of(
+                Map.of("id",UUID.randomUUID(),"filePath","a.c"),Map.of("id",UUID.randomUUID(),"filePath","other.c")));
+        var current=policy.current(project);
+        assertThat(current.sources().getFirst().execution()).containsEntry("summary",summary);
+        var evidence=(Map<?,?>) current.candidates().getFirst().get("analysisEvidence");
+        assertThat(evidence.get("fileCoverage")).isEqualTo(local);
+        assertThat(evidence.get("limitations")).isEqualTo(List.of("partial"));
+        var projected=(Map<?,?>) evidence.get("coverage");
+        assertThat(projected.containsKey("files")).isFalse();
+        assertThat(projected.get("knownSourceFileCount")).isEqualTo(2);
+        assertThat(projected.get("manifestFileCount")).isEqualTo(2);
+        assertThat(projected.get("manifestSha256").toString()).hasSize(64);
+        assertThat(((Map<?,?>)current.candidates().getLast().get("analysisEvidence")).containsKey("fileCoverage")).isFalse();
+        rows.removeLast();
+        assertThat(policy.current(project).candidates().getFirst().get("analysisEvidence")).isNotEqualTo(evidence);
+        rows.add(local);
+        assertThatThrownBy(()->policy.current(project)).hasMessage("REPORT_COVERAGE_INVALID");
+        rows.set(1,Map.of("unknown",1));
+        assertThatThrownBy(()->policy.current(project)).hasMessage("REPORT_COVERAGE_INVALID");
+        rows.set(1,"bad");
+        assertThatThrownBy(()->policy.current(project)).hasMessage("REPORT_COVERAGE_INVALID");
+        input.put("resultSchemaVersion","2.0");
+        assertThat(policy.current(project).candidates().getFirst().get("analysisEvidence")).isEqualTo(summary);
+        input.put("resultSchemaVersion","3.0");
+        for(var variant:List.of(Map.of(),Map.of("coverage",1),Map.of("coverage",Map.of("other",1)))) {
+            input.put("summary",variant);
+            assertThat(policy.current(project).candidates()).hasSize(2);
+        }
+    }
+
 }

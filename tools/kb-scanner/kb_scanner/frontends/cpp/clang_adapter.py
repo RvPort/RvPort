@@ -80,6 +80,8 @@ class ClangCppAdapter:
                 args=list(argument_result.accepted),
                 options=cindex.TranslationUnit.PARSE_DETAILED_PROCESSING_RECORD,
             )
+        except MemoryError:
+            raise
         except Exception as exc:  # noqa: BLE001 - per-TU degradation is required
             diagnostic = Diagnostic(
                 code="clang.translation-unit-unavailable",

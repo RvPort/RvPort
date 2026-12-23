@@ -14,6 +14,18 @@ from ..core.context import ScanContext
 from ..core.diagnostics import Diagnostic, DiagnosticSeverity, merge_diagnostics
 from ..core.results import CompletionStatus, PipelineResult, StageResult
 from .profile import PipelineProfile
+from ..failure_diagnostics import observe as _observe, RESOURCE_MESSAGES
+from ..working_set import ResourceFailure
+from ..intermediate import CURRENT
+
+
+def observe(stage):
+    from ..progress import step
+    step(stage)
+    _observe(stage)
+    store = CURRENT.get()
+    if store is not None:
+        store.budget.checkpoint()
 
 
 class StagedPipelineRunner:
@@ -36,14 +48,14 @@ class StagedPipelineRunner:
         """
         try:
             return self._run(context, initial_diagnostics)
-        except MemoryError as exc:
+        except MemoryError:
             # 内存预算闸门（入口 setrlimit 或系统 OOM 前沿）：把无界分配转换为
             # 明确的 FATAL 诊断，进程在秒级退出而不是换页抖动卡死数小时。
             fatal = Diagnostic(
                 code="pipeline.memory-budget-exceeded",
                 stage="orchestrator",
                 severity=DiagnosticSeverity.FATAL,
-                message=f"Pipeline aborted: memory budget exceeded ({exc})",
+                message="Pipeline aborted: memory allocation failed",
                 producer="staged-pipeline-runner",
                 affects_exit_code=True,
             )
@@ -52,11 +64,12 @@ class StagedPipelineRunner:
                 merge_diagnostics(initial_diagnostics, (fatal,)),
             )
         except Exception as exc:  # noqa: BLE001 - convert stage invariant failures at the boundary
+            resource_code = str(exc) if isinstance(exc, ResourceFailure) else None
             fatal = Diagnostic(
-                code="pipeline.internal-error",
+                code=resource_code or "pipeline.internal-error",
                 stage="orchestrator",
                 severity=DiagnosticSeverity.FATAL,
-                message=f"Pipeline internal error: {exc}",
+                message=RESOURCE_MESSAGES[resource_code][1] if resource_code in RESOURCE_MESSAGES else f"Pipeline internal error: {exc}",
                 producer="staged-pipeline-runner",
                 affects_exit_code=True,
             )
@@ -70,12 +83,14 @@ class StagedPipelineRunner:
         diagnostics = tuple(initial_diagnostics)
         overall_status = CompletionStatus.COMPLETE
 
+        observe("workspace")
         workspace_result = self._profile.workspace_collector.collect(context)
         diagnostics, overall_status, stopped = self._accept(diagnostics, overall_status, workspace_result)
         if stopped:
             return self._stopped_result(workspace_result.status, diagnostics)
         workspace = workspace_result.value
 
+        observe("knowledge")
         knowledge_result = self._profile.knowledge_provider.load(context)
         diagnostics, overall_status, stopped = self._accept(diagnostics, overall_status, knowledge_result)
         if stopped:
@@ -84,6 +99,7 @@ class StagedPipelineRunner:
 
         # frontend 可选实现 analyze_with_knowledge：有知识包参与的前端解析
         # 能利用知识做更精确的识别，未实现时退回普通 analyze。
+        observe("frontend")
         knowledge_frontend = getattr(self._profile.frontend, "analyze_with_knowledge", None)
         frontend_result = (knowledge_frontend(context, workspace, knowledge) if knowledge_frontend is not None
             else self._profile.frontend.analyze(context, workspace))
@@ -92,36 +108,42 @@ class StagedPipelineRunner:
             return self._stopped_result(frontend_result.status, diagnostics)
         frontend = frontend_result.value
 
+        observe("normalizer")
         normalized_result = self._profile.normalizer.normalize(context, frontend)
         diagnostics, overall_status, stopped = self._accept(diagnostics, overall_status, normalized_result)
         if stopped:
             return self._stopped_result(normalized_result.status, diagnostics)
         normalized = normalized_result.value
 
+        observe("analyzer")
         analysis_result = self._profile.analyzer.analyze(context, normalized, knowledge)
         diagnostics, overall_status, stopped = self._accept(diagnostics, overall_status, analysis_result)
         if stopped:
             return self._stopped_result(analysis_result.status, diagnostics)
         analysis = analysis_result.value
 
+        observe("detector")
         detection_result = self._profile.detector.detect(context, normalized, analysis, knowledge)
         diagnostics, overall_status, stopped = self._accept(diagnostics, overall_status, detection_result)
         if stopped:
             return self._stopped_result(detection_result.status, diagnostics)
         detections = detection_result.value
 
+        observe("classifier")
         classification_result = self._profile.classifier.classify(context, detections, analysis)
         diagnostics, overall_status, stopped = self._accept(diagnostics, overall_status, classification_result)
         if stopped:
             return self._stopped_result(classification_result.status, diagnostics)
         classifications = classification_result.value
 
+        observe("assessor")
         assessment_result = self._profile.assessor.assess(context, classifications, analysis)
         diagnostics, overall_status, stopped = self._accept(diagnostics, overall_status, assessment_result)
         if stopped:
             return self._stopped_result(assessment_result.status, diagnostics)
         assessments = assessment_result.value
 
+        observe("projector")
         projection_result = self._profile.report_projector.project(
             context,
             workspace,
@@ -138,6 +160,8 @@ class StagedPipelineRunner:
         if stopped:
             return self._stopped_result(projection_result.status, diagnostics)
 
+        from ..progress import step
+        step()
         exit_code = 1 if any(item.affects_exit_code for item in diagnostics) else 0
         return PipelineResult(
             success=exit_code == 0,

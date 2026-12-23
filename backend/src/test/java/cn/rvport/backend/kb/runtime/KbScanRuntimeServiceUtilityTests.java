@@ -155,16 +155,6 @@ class KbScanRuntimeServiceUtilityTests {
         assertThat(this.<List<String>>invoke(service, "splitCommand", " ")).containsExactly("python");
         assertThat(this.<List<String>>invoke(service, "splitCommand", "python  -m scanner"))
                 .containsExactly("python", "-m", "scanner");
-        assertThat((String) invoke(service, "append", null, "right")).isEqualTo("right");
-        assertThat((String) invoke(service, "append", " ", "right")).isEqualTo("right");
-        assertThat((String) invoke(service, "append", "left", "right"))
-                .isEqualTo("left" + System.lineSeparator() + "right");
-        assertThat((String) invoke(service, "truncate", null, 3)).isEmpty();
-        assertThat((String) invoke(service, "truncate", "abc", 3)).isEqualTo("abc");
-        assertThat((String) invoke(service, "truncate", "abcdef", 3)).startsWith("abc\n");
-        assertThat((String) invoke(service, "read", new ByteArrayInputStream("中文".getBytes(StandardCharsets.UTF_8))))
-                .isEqualTo("中文");
-        assertThat((String) invoke(service, "read", new FailingInputStream())).isEmpty();
     }
 
     @Test
@@ -260,8 +250,11 @@ class KbScanRuntimeServiceUtilityTests {
         assertThat((String) invoke(defaults, "defaultLanguage")).isEqualTo("c,cpp");
         assertThat((String) invoke(defaults, "defaultSourceArch")).isEqualTo("x86");
         assertThat((String) invoke(defaults, "defaultTargetArch")).isEqualTo("riscv64");
-        assertThat((int) invoke(defaults, "timeoutSeconds")).isEqualTo(1800);
-        assertThat((long) invoke(defaults, "maxOutputBytes")).isEqualTo(10_485_760L);
+        var budgetContext = mock(TaskExecutionContext.class);
+        org.mockito.Mockito.when(budgetContext.task()).thenReturn(new TaskView(UUID.randomUUID(),UUID.randomUUID(),
+                "KB_SCAN", null, null,null,null,null,null,null,null,null,null,null,0));
+        assertThat((int) invoke(defaults, "timeoutSeconds", budgetContext)).isEqualTo(10_800);
+        assertThat((long) invoke(defaults, "maxOutputBytes")).isZero();
 
         Path scanner = Files.createDirectories(tempDir.resolve("scanner"));
         Path output = Files.createDirectories(tempDir.resolve("scanner-output"));
@@ -273,7 +266,7 @@ class KbScanRuntimeServiceUtilityTests {
         assertThat((String) invoke(service, "defaultLanguage")).isEqualTo("c");
         assertThat((String) invoke(service, "defaultSourceArch")).isEqualTo("arm64");
         assertThat((String) invoke(service, "defaultTargetArch")).isEqualTo("arm64");
-        assertThat((int) invoke(service, "timeoutSeconds")).isEqualTo(45);
+        assertThat((int) invoke(service, "timeoutSeconds", budgetContext)).isEqualTo(45);
         assertThat((long) invoke(service, "maxOutputBytes")).isEqualTo(2048L);
         assertThat((int) invoke(service, "memoryLimitMib")).isEqualTo(4096);
         assertThat((Path) invoke(service, "scannerRoot")).isEqualTo(scanner);
@@ -287,9 +280,19 @@ class KbScanRuntimeServiceUtilityTests {
         assertThat((String) invoke(blankService, "defaultLanguage")).isEqualTo("c,cpp");
         assertThat((String) invoke(blankService, "defaultSourceArch")).isEqualTo("x86");
         assertThat((String) invoke(blankService, "defaultTargetArch")).isEqualTo("riscv64");
-        assertThat((int) invoke(blankService, "timeoutSeconds")).isEqualTo(1800);
-        assertThat((long) invoke(blankService, "maxOutputBytes")).isEqualTo(10_485_760L);
+        assertThat((int) invoke(blankService, "timeoutSeconds", budgetContext)).isEqualTo(10_800);
+        assertThat((long) invoke(blankService, "maxOutputBytes")).isZero();
         assertThat((int) invoke(blankService, "memoryLimitMib")).isEqualTo(2048);
+    }
+
+    @Test
+    void zeroDisablesOnlyTheFileLimitAndNegativeValuesFailConfiguration() {
+        var config = new RvPortProperties.KbScan(null,null,null,null,null,0L,null,null,null,null,null);
+        assertThat(config.maxOutputBytes()).isZero();
+        assertThat(config.memoryLimitMib()).isEqualTo(2048);
+        org.assertj.core.api.Assertions.assertThatIllegalArgumentException()
+                .isThrownBy(() -> new RvPortProperties.KbScan(null,null,null,null,null,-1L,null,null,null,null,null))
+                .withMessageContaining("RVPORT_KB_SCAN_MAX_OUTPUT_BYTES");
     }
 
     @Test

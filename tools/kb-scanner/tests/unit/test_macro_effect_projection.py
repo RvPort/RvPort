@@ -36,7 +36,8 @@ class MacroEffectProjectionTests(unittest.TestCase):
 
     def test_multiple_configuration_states_are_separate_and_extension_is_bounded(self):
         from kb_scanner.projection.v2.macro_effects import MacroEffectsProjection
-        relations = []
+        # 索引按字段存在筛选，空对象及空值不应产生配置。
+        relations = [NS(metadata={'macroEffect': {}}), NS(metadata={'macroEffect': None})]
         for name,active,proven in (('one',True,True),('two',False,True),('three',None,False)):
             relations.append(NS(metadata={'configuration':name,'macroEffect':{
                 'terminalEvidenceId':'token','translationUnit':'src/main.c','active':active,

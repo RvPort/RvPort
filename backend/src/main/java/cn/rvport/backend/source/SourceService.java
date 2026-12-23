@@ -13,6 +13,7 @@ import cn.rvport.backend.project.ProjectStage;
 import cn.rvport.backend.project.ProjectView;
 import cn.rvport.backend.project.ProjectAccessService;
 import cn.rvport.backend.optimization.OptimizationCycleService;
+import cn.rvport.backend.source.archive.ArchivePreparation;
 import cn.rvport.backend.source.archive.SourceArchiveException;
 import cn.rvport.backend.source.archive.SourceArchiveExtraction;
 import cn.rvport.backend.source.archive.SourceArchiveExtractor;
@@ -49,6 +50,7 @@ public class SourceService {
     private final AuditLogService auditLogService;
     private final ProjectAccessService projectAccessService;
     private final SourceArchiveExtractor archiveExtractor;
+    private final ArchivePreparation archivePreparation;
     private final OptimizationCycleService optimizationCycleService;
     private final TaskEventService taskEventService;
     private final cn.rvport.backend.source.baseline.SourceImportService imports;
@@ -62,7 +64,7 @@ public class SourceService {
             RvPortProperties properties,
             AuditLogService auditLogService,
             ProjectAccessService projectAccessService,
-            SourceArchiveExtractor archiveExtractor,
+            SourceArchiveExtractor archiveExtractor, ArchivePreparation archivePreparation,
             OptimizationCycleService optimizationCycleService,
             TaskEventService taskEventService,
             cn.rvport.backend.source.baseline.SourceImportService imports
@@ -76,6 +78,7 @@ public class SourceService {
         this.auditLogService = auditLogService;
         this.projectAccessService = projectAccessService;
         this.archiveExtractor = archiveExtractor;
+        this.archivePreparation = archivePreparation;
         this.optimizationCycleService = optimizationCycleService;
         this.taskEventService = taskEventService;
         this.imports=imports;
@@ -126,17 +129,36 @@ public class SourceService {
             throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "SOURCE_ARCHIVE_SAVE_FAILED", "源码包保存失败");
         }
 
-        SourceImportView sourceImport=sourceRepository.createImport(projectId,null,SourceRevisionType.ARCHIVE,TaskStatus.RUNNING);
+        SourceImportView sourceImport;
+        try {
+            sourceImport=sourceRepository.createImport(projectId,null,SourceRevisionType.ARCHIVE,TaskStatus.RUNNING);
+        } catch (RuntimeException failure) {
+            deleteRecursively(sourceTarget(projectId,sourceRevisionId));
+            deleteRecursively(target.getParent());
+            throw failure;
+        }
         SourceRevisionView revision;
         try {
+            try {
+                archivePreparation.prepare(extraction.workingCopyPath(),target,displayName);
+            } catch (IOException | RuntimeException failure) {
+                // 尚未交给发布流程，无已登记版本引用本次原包。
+                deleteRecursively(target.getParent());
+                throw failure;
+            }
             var origin=new SourceRevisionView(sourceRevisionId,projectId,SourceRevisionType.ARCHIVE,versionLabel,displayName,null,null,null,
                     target.toString(),extraction.workingCopyPath().toString(),versionNote,false,actorUserId,java.time.OffsetDateTime.now());
             revision=imports.publish(origin,sourceImport.id(),expected,null);
+        } catch(SourceArchiveException ex) {
+            sourceRepository.failImport(sourceImport.id(),ex.code().name());
+            throw new ApiException(HttpStatus.BAD_REQUEST,ex.code().name(),ex.getMessage());
         } catch(IOException ex) {
             sourceRepository.failImport(sourceImport.id(),"源码导入失败");
             throw new ApiException(HttpStatus.CONFLICT,"SOURCE_CONTEXT_UNAVAILABLE","源码导入失败",Map.of("messageEn","Source import failed"));
         } catch(RuntimeException ex) {
-            sourceRepository.failImport(sourceImport.id(),"源码导入失败");throw ex;
+            sourceRepository.failImport(sourceImport.id(),ex instanceof ApiException api?api.code():"源码导入失败");throw ex;
+        } finally {
+            deleteRecursively(sourceTarget(projectId,sourceRevisionId));
         }
         auditLogService.record(projectId, actorUserId, "source.archive.upload", "source_revision", revision.id(),
                 Map.of("filename", displayName, "activate", activate), request);

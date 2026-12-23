@@ -20,6 +20,12 @@ public class ReviewSnapshotFactory {
         var unique=new LinkedHashMap<String,Map<String,Object>>();
         for(var raw:selection.candidates()) unique.putIfAbsent(text(raw.get("sourceType"))+":"+uuid(raw.get("sourceRefId")),raw);
         Map<String,Long> occurrences=unique.values().stream().collect(java.util.stream.Collectors.groupingBy(this::identity,java.util.stream.Collectors.counting()));
+        // 每个身份只保留一次索引，重复项必须留在同一组以识别继承歧义。
+        var prior=new HashMap<Object,List<Map<String,Object>>>();
+        if (same) for (var item:previous) {
+            if ("SCANNER".equals(item.get("origin")))
+                prior.computeIfAbsent(item.get("identityHash"),ignored->new ArrayList<>()).add(item);
+        }
         for(var raw:unique.values()) {
             String type=text(raw.get("sourceType")); UUID ref=uuid(raw.get("sourceRefId"));
             String path=safePath(text(raw.get("filePath")));
@@ -34,17 +40,22 @@ public class ReviewSnapshotFactory {
             original.put("riskLevel",raw.get(type.equals("DEPENDENCY_RESULT")?"riskLevel":"severity"));
             String identity=identity(raw);
             Map<String,Object> evidence=new TreeMap<>(original); VOLATILE.forEach(evidence::remove);
+            if (evidence.get("evidence") instanceof Map<?,?> kb && kb.containsKey("evidenceSha256")) {
+                var stable=new LinkedHashMap<>(kb);
+                stable.remove("storageVersion");
+                evidence.put("evidence",stable);
+            }
             evidence.put("boundContentHash",file==null?null:file.contentHash());
             String digest=hash(evidence);
             original.put("locations", locations(raw,files,file,line,end));
             original.put("groupKey", file!=null && line!=null ? hash(List.of(file.path(),line))
                     : type.equals("DEPENDENCY_RESULT") ? identity : ref.toString());
-            List<Map<String,Object>> matches=same?previous.stream().filter(p->"SCANNER".equals(p.get("origin"))
-                    && identity.equals(p.get("identityHash"))).toList():List.of();
+            var matches=prior.getOrDefault(identity,List.of());
             boolean ambiguous=occurrences.get(identity)>1 || matches.size()>1;
             boolean anchored=!text(raw.get("fingerprint")).isBlank() || !text(raw.get("externalFindingId")).isBlank()
                     || (type.equals("DEPENDENCY_RESULT")?!text(raw.get("dependencyName")).isBlank():file!=null && line!=null);
-            Map<String,Object> old=!ambiguous && anchored && matches.size()==1 && digest.equals(matches.getFirst().get("evidenceHash"))
+            Map<String,Object> old=!ambiguous && anchored && matches.size()==1 && (digest.equals(matches.getFirst().get("evidenceHash"))
+                    || sameFrozenFinding(matches.getFirst(),raw,ref,file==null?null:file.contentHash()))
                     ?matches.getFirst():null;
             // 迁移状态继承（loop change）：证据未变的同源条目把迁移状态带进新报告快照
             //（迁移状态不属于"证据变化"，不触发 EVIDENCE_CHANGED 丢弃继承）。
@@ -104,6 +115,14 @@ public class ReviewSnapshotFactory {
         if(last<start || file.totalLines()!=null && last>file.totalLines()) return;
         result.add(Map.of("fileKey",file.fileKey(),"path",file.path(),"startLine",start,"endLine",last));
     }
+    static boolean sameFrozenFinding(Map<String,Object> old,Map<String,Object> raw,UUID ref,String sourceHash) {
+        // 旧摘要包含完整 JSON；只对同一不可变发现、相同内容和固定源码恢复人工决定。
+        return "KB_FINDING".equals(raw.get("sourceType")) && old.get("fixedKbHash") instanceof String hash
+                && ref.toString().equals(Objects.toString(old.get("sourceRefId"),""))
+                && hash.equals(field(raw.get("evidence"),"evidenceSha256"))
+                && Objects.equals(sourceHash,old.get("sourceContentHash"));
+    }
+
     private String identity(Map<String,Object> raw) {
         String type=text(raw.get("sourceType")), path=safePath(text(raw.get("filePath")));
         Integer line=number(raw.get(type.equals("KB_FINDING")?"lineStart":"startLine")), column=number(raw.get("startColumn"));

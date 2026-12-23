@@ -99,7 +99,7 @@ def parse_m4(source: str, path: str, target_arch: str) -> AdapterResult:
     return _result(records, diagnostics)
 
 
-def parse_machine_json(source: str, path: str, input_kind: str, target_arch: str) -> AdapterResult:
+def parse_machine_json(source: str, path: str, input_kind: str, target_arch: str, *, include_entry=None) -> AdapterResult:
     """解析 JSON 元数据输入（meson intro / compile_commands / ctest / CMake FileAPI）。
 
     思路：先判定整体 selectionStatus（文本含目标架构→selected，含
@@ -117,6 +117,13 @@ def parse_machine_json(source: str, path: str, input_kind: str, target_arch: str
     records: list[BuildRecord] = []
     diagnostics: list[str] = []
     target = normalize_target_arch(target_arch)
+    indices = None
+    if input_kind == "compilation-database" and isinstance(payload, list) and include_entry is not None:
+        selected = [(index, item) for index, item in enumerate(payload) if include_entry(item)]
+        indices = [index for index, _ in selected]
+        payload = [item for _, item in selected]
+        if not payload:
+            return _result([], [])
     status = _metadata_status(payload, target)
     configuration = _configuration_name(payload)
     base = {"selectionStatus": status, "configuration": configuration, "schema": _schema(payload), "jsonPointer": "/"}
@@ -133,6 +140,8 @@ def parse_machine_json(source: str, path: str, input_kind: str, target_arch: str
     else:
         targets = _find_targets(payload)
     for index, item in enumerate(targets if isinstance(targets, list) else []):
+        if indices is not None:
+            index = indices[index]
         if not isinstance(item, dict):
             diagnostics.append(f"{path}: target entry {index} is not an object")
             continue

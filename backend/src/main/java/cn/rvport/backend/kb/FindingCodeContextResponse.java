@@ -13,8 +13,16 @@ public record FindingCodeContextResponse(
         int endLine,
         int highlightStartLine,
         int highlightEndLine,
-        List<CodeLine> lines
+        List<CodeLine> lines,
+        UUID sourceRevisionId, String fileSha256, MapSpan span, String columnUnit, Boolean truncated
 ) {
+    public record Point(int line, int column) {}
+    public record MapSpan(Point start, Point end) {}
+    public FindingCodeContextResponse(UUID findingId,UUID scanRunId,String filePath,int contextBefore,int contextAfter,
+            int startLine,int endLine,int highlightStartLine,int highlightEndLine,List<CodeLine> lines) {
+        this(findingId,scanRunId,filePath,contextBefore,contextAfter,startLine,endLine,highlightStartLine,
+                highlightEndLine,lines,null,null,null,null,null);
+    }
     public record CodeLine(
             int lineNumber,
             String text,

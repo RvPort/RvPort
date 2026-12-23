@@ -73,6 +73,7 @@ class SourceServiceTests {
 
     @Mock
     private SourceArchiveExtractor archiveExtractor;
+    @Mock private cn.rvport.backend.source.archive.ArchivePreparation preparation;
 
     @Mock
     private OptimizationCycleService optimizationCycleService;
@@ -183,6 +184,45 @@ class SourceServiceTests {
         ), actorId, false, new MockHttpServletRequest()))
                 .isInstanceOf(ApiException.class)
                 .hasMessage("Git URL 不能包含用户名、密码或 token");
+    }
+
+    @Test
+    void preparationFailuresNeverPublishOrLeaveWorkingFiles() throws Exception {
+        UUID projectId=UUID.randomUUID(), actor=UUID.randomUUID(), id=UUID.randomUUID();
+        when(projectAccessService.requireProjectAccess(projectId,actor,false)).thenReturn(project(projectId,actor));
+        when(sourceRepository.createImport(projectId,null,SourceRevisionType.ARCHIVE,TaskStatus.RUNNING))
+            .thenReturn(sourceImport(id,projectId,null,null,TaskStatus.RUNNING));
+        when(archiveExtractor.extract(any(),eq("source.zip"),any())).thenAnswer(i->{
+            Path root=i.getArgument(2);
+            java.nio.file.Files.createDirectories(root);
+            java.nio.file.Files.writeString(root.resolve("main.c"),"local");
+            return new SourceArchiveExtraction(root,1);
+        });
+        org.mockito.Mockito.doThrow(new SourceArchiveException(SourceArchiveErrorCode.SOURCE_ARCHIVE_EMPTY,"empty"),
+            new ApiException(org.springframework.http.HttpStatus.BAD_REQUEST,"SOURCE_SUBMODULE_INPUT_REJECTED","invalid"),
+            new java.io.IOException("private"),new IllegalStateException("private")).when(preparation).prepare(any(),any(),any());
+        var sut=service();
+        for(String code:java.util.List.of("SOURCE_ARCHIVE_EMPTY","SOURCE_SUBMODULE_INPUT_REJECTED","SOURCE_CONTEXT_UNAVAILABLE")){
+            assertThatThrownBy(()->sut.uploadArchive(projectId,
+                new MockMultipartFile("file","source.zip","application/zip","test".getBytes()),
+                null,null,false,actor,false,new MockHttpServletRequest()))
+                .isInstanceOfSatisfying(ApiException.class,e->assertThat(e.code()).isEqualTo(code));
+        }
+        assertThatThrownBy(()->sut.uploadArchive(projectId,
+            new MockMultipartFile("file","source.zip","application/zip","test".getBytes()),
+            null,null,false,actor,false,new MockHttpServletRequest())).isInstanceOf(IllegalStateException.class);
+        verify(sourceRepository,org.mockito.Mockito.times(4)).failImport(eq(id),any());
+        verify(sourceRepository,org.mockito.Mockito.times(2)).failImport(id,"源码导入失败");
+        when(sourceRepository.createImport(projectId,null,SourceRevisionType.ARCHIVE,TaskStatus.RUNNING))
+                .thenThrow(new IllegalStateException("database"));
+        assertThatThrownBy(()->sut.uploadArchive(projectId,
+            new MockMultipartFile("file","source.zip","application/zip","test".getBytes()),
+            null,null,false,actor,false,new MockHttpServletRequest())).hasMessage("database");
+        assertThat(tempDir.resolve(projectId.toString())).isEmptyDirectory();
+        verify(imports,never()).publish(any(),any(),any(),any());
+        try(var files=java.nio.file.Files.list(tempDir.resolve("sources").resolve(projectId.toString()))){
+            assertThat(files.count()).isZero();
+        }
     }
 
     @Test
@@ -411,6 +451,12 @@ class SourceServiceTests {
         assertThat(blankArchive).isEqualTo(defaultArchive);
         assertThat(defaultSource.toString()).endsWith(Path.of(projectId.toString(), revisionId.toString()).toString());
         assertThat(blankSource).isEqualTo(defaultSource);
+        SourceService nullDirectories = service(new RvPortProperties(
+                new RvPortProperties.Runtime(null, null, null, null), null, new RvPortProperties.Worker(false)));
+        Path nullArchive = ReflectionTestUtils.invokeMethod(nullDirectories, "archiveTarget", projectId, revisionId, "source.zip");
+        Path nullSource = ReflectionTestUtils.invokeMethod(nullDirectories, "sourceTarget", projectId, revisionId);
+        assertThat(nullArchive).isEqualTo(defaultArchive);
+        assertThat(nullSource).isEqualTo(defaultSource);
         assertThat((String) ReflectionTestUtils.invokeMethod(noRuntime, "blankToNull", "  ")).isNull();
     }
 
@@ -539,7 +585,7 @@ class SourceServiceTests {
                 properties,
                 auditLogService,
                 projectAccessService,
-                archiveExtractor,
+                archiveExtractor, preparation,
                 optimizationCycleService,
                 taskEventService,imports
         );

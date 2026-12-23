@@ -3,7 +3,9 @@ package cn.rvport.backend.kb.runtime;
 import cn.rvport.backend.analysis.AnalysisInputPlan;
 import java.io.IOException;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
+import java.nio.file.FileVisitResult;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -14,7 +16,7 @@ import java.util.Map;
 final class KbSourceInventory {
     private KbSourceInventory() { }
 
-    record Inventory(List<Map<String, Object>> files, List<String> excludedPaths) {
+    record Inventory(List<Map<String, Object>> files, List<String> excludedPaths, Map<String, Object> scanScope) {
         Map<String, Object> coverage() {
             Map<String, Integer> counts = new LinkedHashMap<>();
             Map<String, Integer> languages = new LinkedHashMap<>();
@@ -25,7 +27,7 @@ final class KbSourceInventory {
             }
             return Map.of("denominatorKnown", false, "knownSourceFileCount", files.size(),
                     "manifestFileCounts", counts, "plannedFilesByLanguage", languages, "files", files,
-                    "byLanguage", cn.rvport.backend.analysis.AnalysisFileCoverage.byLanguage(files));
+                    "byLanguage", cn.rvport.backend.analysis.AnalysisFileCoverage.byLanguage(files), "scanScope", scanScope);
         }
         @SuppressWarnings("unchecked")
         private List<String> castLanguages(Map<String, Object> file) { return (List<String>) file.get("selectedLanguages"); }
@@ -37,33 +39,72 @@ final class KbSourceInventory {
         List<Map<String, Object>> files = new ArrayList<>();
         List<String> excluded = new ArrayList<>(identity.excludePaths());
         @SuppressWarnings("unchecked") var selected = (List<String>) identity.scanScope().get("paths");
-        try (var paths = Files.walk(root)) {
-            var iterator = paths.iterator();
-            int count = 0;
-            while (iterator.hasNext()) {
-                Path path = iterator.next();
-                if (path.equals(root)) continue;
-                if (++count > limit) throw new IOException("ANALYSIS_SOURCE_MANIFEST_LIMIT_EXCEEDED");
-                if (Files.isSymbolicLink(path)) throw new IOException("ANALYSIS_SOURCE_INPUT_INVALID");
+        boolean scoped = "PATHS".equals(identity.scanScope().get("mode"));
+        int[] counts = new int[3]; // 实际访问条目、进入目录、剪枝目录；不推测排除后代数量
+        List<String> pruned = new ArrayList<>();
+        Files.walkFileTree(root, new SimpleFileVisitor<>() {
+            private String check(Path path, BasicFileAttributes attrs) throws IOException {
+                if (++counts[0] > limit) throw new IOException("ANALYSIS_SOURCE_MANIFEST_LIMIT_EXCEEDED");
                 String relative = root.relativize(path).toString().replace('\\', '/');
-                if (relative.contains(":") || relative.chars().anyMatch(Character::isISOControl))
+                if (attrs.isSymbolicLink() || relative.contains(":") || relative.chars().anyMatch(Character::isISOControl))
                     throw new IOException("ANALYSIS_SOURCE_INPUT_INVALID");
-                if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) continue;
-                if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) throw new IOException("ANALYSIS_SOURCE_INPUT_INVALID");
+                return relative;
+            }
+            @Override public FileVisitResult preVisitDirectory(Path path, BasicFileAttributes attrs) throws IOException {
+                if (path.equals(root)) {
+                    counts[1]++;
+                    return FileVisitResult.CONTINUE;
+                }
+                String relative = check(path, attrs);
+                boolean outOfScope = scoped && !matches(relative, selected)
+                        && selected.stream().noneMatch(value -> value.startsWith(relative + "/"));
+                if (matches(relative, identity.excludePaths()) || outOfScope) {
+                    if (outOfScope) excluded.add(relative);
+                    counts[2]++;
+                    if (pruned.size() < 16) pruned.add(relative);
+                    return FileVisitResult.SKIP_SUBTREE;
+                }
+                counts[1]++;
+                return FileVisitResult.CONTINUE;
+            }
+            @Override public FileVisitResult visitFile(Path path, BasicFileAttributes attrs) throws IOException {
+                String relative = check(path, attrs);
+                if (!attrs.isRegularFile()) throw new IOException("ANALYSIS_SOURCE_INPUT_INVALID");
                 List<String> languages = languages(path.getFileName().toString());
                 String status = "PLANNED";
                 if (matches(relative, identity.excludePaths())) status = "EXCLUDED";
-                else if ("PATHS".equals(identity.scanScope().get("mode")) && !matches(relative, selected)) {
+                else if (scoped && !matches(relative, selected)) {
                     status = "NOT_SELECTED";
                     excluded.add(relative);
                 } else if (languages.isEmpty()) status = "UNSUPPORTED";
                 else if (languages.stream().noneMatch(identity.effectiveLanguages()::contains)) status = "NOT_SELECTED";
                 files.add(Map.of("path", relative, "languages", languages,
                         "selectedLanguages", languages.stream().filter(identity.effectiveLanguages()::contains).toList(), "status", status));
+                return FileVisitResult.CONTINUE;
             }
-        }
+        });
         files.sort(java.util.Comparator.comparing(value -> value.get("path").toString()));
-        return new Inventory(List.copyOf(files), excluded.stream().distinct().sorted().toList());
+        List<String> finalExcludes = excluded.stream().distinct().sorted().toList();
+        if (finalExcludes.size() > 4096 || finalExcludes.stream().mapToInt(value ->
+                value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length + 1).sum() > 131072)
+            throw new IOException("ANALYSIS_SOURCE_MANIFEST_LIMIT_EXCEEDED");
+        Map<String, Object> scope = new LinkedHashMap<>();
+        scope.put("producer", "backend-source-inventory-v1");
+        // 未识别为源码的文件仍可能是 Scanner 支持的构建输入，不能据此声称范围为空。
+        scope.put("reasonCodes", files.stream().allMatch(file ->
+                List.of("EXCLUDED", "NOT_SELECTED").contains(file.get("status")))
+                ? List.of("EMPTY_SCAN_SCOPE") : List.of());
+        scope.put("visitedDirectoryCount", counts[1]);
+        scope.put("enumeratedFileCount", files.size());
+        scope.put("prunedDirectoryCount", counts[2]);
+        scope.put("prunedDirectoryExamples", pruned.stream().sorted().toList());
+        scope.put("prunedExamplesOmittedCount", counts[2] - pruned.size());
+        scope.put("excludedDescendantFileCount", null);
+        scope.put("analyzedFileCount", null);
+        scope.put("denominatorKnown", false);
+        scope.put("message", "仅统计实际枚举文件；排除子树未遍历，后代文件数和实际分析数未知。");
+        scope.put("message_en", "Only enumerated files are counted; pruned descendants and analyzed file counts are unknown.");
+        return new Inventory(List.copyOf(files), finalExcludes, java.util.Collections.unmodifiableMap(scope));
     }
 
     private static boolean matches(String path, List<String> prefixes) {

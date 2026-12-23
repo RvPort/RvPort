@@ -31,6 +31,10 @@ class ReportQueryProjectionTests {
             assertThat(page.page().items()).singleElement().satisfies(row->assertThat(row).containsEntry("displayEvidenceOrigin","READ_TIME").containsEntry("hasManualDecision",true));
             assertThat(db.lastExecution().sql()).contains("limit ? offset ?","p.created_order asc,i.id asc").doesNotContain("manifest");
             assertThat(db.lastExecution().bindings()).containsExactly(report,10,790L);
+            assertThat(db.executions().getFirst().sql())
+                    .contains("count(*) from report_review_items i where i.report_id=s.report_id",
+                            "count(*) from report_item_query_projections p where p.report_id=s.report_id")
+                    .doesNotContain("report_review_items_current");
             assertThat(db.executions()).hasSize(3).allSatisfy(call->assertThat(call.sql()).doesNotContain("manifest"));
             enqueue(db,Map.of("ready",false));
             assertThatThrownBy(()->repo.requireProjection(report)).isInstanceOfSatisfying(cn.rvport.backend.common.error.ApiException.class,

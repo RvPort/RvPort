@@ -49,6 +49,10 @@ public class TaskEventService {
         return event;
     }
 
+    public void appendProgress(TaskView task, String messageEn) {
+        publishAfterCommit(taskEventRepository.appendProgress(task, messageEn));
+    }
+
     public TaskEventView appendProjectContextChanged(
             UUID projectId,
             String stageId,

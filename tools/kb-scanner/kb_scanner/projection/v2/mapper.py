@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from ...graph import catalog as graph_catalog
+
 from ...core import ClassificationSnapshot
 from ...core.metadata import to_json_compatible
 from .chain import EvidenceChainBuilder
@@ -32,17 +34,40 @@ class V2FindingMapper:
         self._chain_builder = chain_builder
         self._source_context = source_context
         self._intrinsic_symbols = intrinsic_symbols(index.knowledge.values(), architecture_family)
-        self._macro_terminals = proven_macro_terminals(index.relations.values())
-        self._macro_effects = MacroEffectsProjection(index.relations.values())
-        self._branches = BranchSelectionProjection(index.relations.values())
+        self._macro_terminals = proven_macro_terminals(graph_catalog.marked(index.relations.values(), "macroEffect"))
+        self._macro_effects = MacroEffectsProjection(graph_catalog.marked(index.relations.values(), "macroEffect"))
+        self._branches = BranchSelectionProjection(graph_catalog.marked(index.relations.values(), "branchSelection"))
         self._families = FamilyProjection(index.entities.values())
         self._multiversion = MultiversionProjection(index.entities.values(), index.observations.values(), source_context)
         self._usage = usage or CandidateUsageProjection(index, source_context)
         self._test_content = TestContentProjection(index, source_context)
 
     def map(self, snapshot: ClassificationSnapshot) -> tuple[Finding, ...]:
-        findings = [self._finding(item) for item in sorted(snapshot.classifications, key=lambda value: value.id)]
-        return tuple(sorted((item for item in findings if item is not None), key=lambda item: item.id))
+        return tuple(sorted(self.iter_findings(snapshot), key=lambda item: item.id))
+
+    def iter_findings(self, snapshot, *, store=None):
+        # 调用方消费完当前条目的 JSON、HTML 和日志才会恢复生成器。
+        # 按实际写入量及分类数限制复用窗口，预算紧张时每条释放。
+        start = store.written if store is not None else 0
+        count = 0
+        try:
+            for item in sorted(snapshot.classifications, key=lambda value: value.id):
+                finding = self._finding(item)
+                if finding is not None:
+                    yield finding
+                count += 1
+                if store is not None and (store.budget.pressure or count >= 128
+                                          or store.written - start >= store.budget.batch):
+                    self._release_batch()
+                    start, count = store.written, 0
+        finally:
+            if store is not None:
+                self._release_batch()
+
+    def _release_batch(self):
+        self._chain_builder.release_batch()
+        self._usage.release_batch()
+        self._source_context.release_batch()
 
     def _finding(self, classification):
         observations = [self._index.observations[item] for item in classification.observation_ids if item in self._index.observations]

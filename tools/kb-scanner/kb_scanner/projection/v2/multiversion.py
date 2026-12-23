@@ -1,6 +1,7 @@
 """有界自包含版本描述，不为编译器生成的 clone 伪造源码。"""
 from collections import defaultdict
 from dataclasses import dataclass
+from ...graph import catalog as graph_catalog
 import html
 
 from ...core import SourceLocation, SourceSpan
@@ -26,7 +27,7 @@ class ProjectionBudget:
 
 class MultiversionProjection:
     def __init__(self, entities, observations=(), context=None, budget=None):
-        catalogs = [e for e in entities if e.kind == CATALOG_KIND]
+        catalogs = list(graph_catalog.only(entities, CATALOG_KIND))
         if len(catalogs) > 1:
             raise ValueError("multiple function multiversion catalogs")
         self.catalog = to_json_compatible(catalogs[0].properties) if catalogs else None

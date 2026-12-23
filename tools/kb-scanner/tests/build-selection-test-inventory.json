@@ -1,8 +1,8 @@
 {
   "schemaVersion": "1.0",
   "coverageThresholds": {
-    "linePercent": 90.0,
-    "branchPercent": 90.0
+    "linePercent": 90,
+    "branchPercent": 90
   },
   "layers": {
     "unit": "tests/unit/build_selection; filesystem, parser, GraphStore, machine metadata and command boundaries are isolated or in-memory",
@@ -69,6 +69,9 @@
       "unit": "tests/unit/build_selection/test_workspace_frontend.py",
       "higherLayers": [
         "tests/test_build_selection_component.py"
+      ],
+      "supportingUnits": [
+        "tests/unit/test_exclusion_scope.py"
       ]
     },
     "frontends/build/make.py": {
@@ -86,6 +89,9 @@
       "unit": "tests/unit/build_selection/test_adapters.py",
       "higherLayers": [
         "tests/test_build_selection_component.py"
+      ],
+      "supportingUnits": [
+        "tests/unit/test_exclusion_scope.py"
       ]
     },
     "frontends/build/frontend.py": {
@@ -96,7 +102,8 @@
       "supportingUnits": [
         "tests/unit/autoconf/test_project.py",
         "tests/unit/test_make_effect_frontend.py",
-        "tests/unit/test_usage_frontend.py"
+        "tests/unit/test_usage_frontend.py",
+        "tests/unit/test_exclusion_scope.py"
       ]
     },
     "normalization/build.py": {
@@ -140,6 +147,7 @@
         "tests/test_build_selection_component.py"
       ],
       "supportingUnits": [
+        "tests/unit/test_memory_bounded.py",
         "tests/unit/knowledge_detection/test_composite_index.py",
         "tests/unit/test_function_multiversion_pipeline.py",
         "tests/unit/test_source_chain_quality_edges.py",

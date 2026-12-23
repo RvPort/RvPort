@@ -24,6 +24,7 @@ class KbCandidateDatabaseTests {
                     symbol text,evidence jsonb,suggestion text,fingerprint text,status text,created_at timestamptz)
                     """);
             dsl.execute("create index on findings(scan_run_id)");
+            dsl.execute("create temporary view kb_finding_summaries as select *,null::text as disposition,null::boolean as uncertain,null::boolean as blocking from findings");
             dsl.execute("create temporary table kb_large_snapshot(payload jsonb)");
             dsl.execute("insert into kb_large_snapshot select jsonb_build_object('evidence',string_agg(md5(i::text),'')) from generate_series(1,1638400) i");
             assertThat(dsl.fetchOne("select octet_length(payload::text) from kb_large_snapshot").get(0,Integer.class)).isGreaterThanOrEqualTo(50*1024*1024);

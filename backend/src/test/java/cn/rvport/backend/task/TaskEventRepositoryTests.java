@@ -16,6 +16,24 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 class TaskEventRepositoryTests {
+    @Test void kbProgressReplaysEnglishWithoutSourcePayload() throws Exception {
+        try (var db = new JooqMockDatabase()) {
+            var repository = new TaskEventRepository(db.dsl(),new ObjectMapper());
+            var task = TestDataFixtures.task();
+            var record=eventRecord(JSONB.valueOf("{}"),JSONB.valueOf("[]"));
+            enqueueMetadata(db);
+            db.enqueueRecord(record);
+            enqueueMetadata(db);
+            String english="Parsing files";
+            assertThat(repository.appendProgress(task,english).messageEn()).isEqualTo(english);
+            assertThat(db.executions().get(1).bindings()).contains(english);
+            var joined=joinedEvent(db,record,new Object[]{"KB_SCAN","kb-scan",null,null,null,null});
+            var values=joined.getFirst().intoArray();
+            values[record.size()+1]=english;
+            db.enqueueResult(db.result(joined.fields(),values));
+            assertThat(repository.listAfter(TestDataFixtures.PROJECT_ID,0,1).getFirst().messageEn()).isEqualTo(english);
+        }
+    }
     @Test void sourceEventsPersistBilingualPayloadAndReplaySameSourceIdentity() throws Exception {
         try(var database=new JooqMockDatabase()) {
             var repository=new TaskEventRepository(database.dsl(),new ObjectMapper());

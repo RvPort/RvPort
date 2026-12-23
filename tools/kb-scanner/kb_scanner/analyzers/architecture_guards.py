@@ -10,6 +10,7 @@ negation, redefinition and missing macro provenance never prove exclusion.
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 
 ARM_SELECTORS = frozenset({'__aarch64__', '__arm__', '_M_ARM', '_M_ARM64'})
 # 已知的 ARM 平台选择宏（frozen，不可变集合）。
@@ -64,6 +65,136 @@ def _split(text: str, operator: str) -> list[str]:
     return [*result, text[start:]]
 
 
+class Containment:
+    """起点二分，前缀最大终点剪枝。跨度相同仍按输入顺序选取。"""
+
+    def __init__(self, pairs):
+        self.rows = sorted((self.point(item.location.start), i, item, value)
+                           for i, (item, value) in enumerate(pairs))
+        self.ends = []
+        latest = ()
+        for _, _, item, _ in self.rows:
+            latest = max(latest, self.point(item.location.end))
+            self.ends.append(latest)
+
+    @staticmethod
+    def point(location):
+        return location.line, location.column or 1
+
+    def closest(self, span, exclude=None):
+        i = bisect_right(self.rows, (self.point(span.start), len(self.rows))) - 1
+        end = self.point(span.end)
+        best = result = None
+        while i >= 0 and self.ends[i] >= end:
+            _, order, item, value = self.rows[i]
+            outer = item.location
+            if item.id != exclude and self.point(outer.end) >= end:
+                rank = (outer.end.line - outer.start.line,
+                        (outer.end.column or 1) - (outer.start.column or 1), order)
+                if best is None or rank < best:
+                    best, result = rank, (item, value)
+            i -= 1
+        return result
+
+
+class GuardIndex:
+    """本文件的歧义定义和 undef 只需存在性，保留唯一的定义位置。"""
+
+    def __init__(self, subject, items):
+        self.subject = subject
+        self.definitions = {}
+        self.undefined = set()
+        self.ambiguous = self.overridden = False
+        conditions = []
+        for item in items:
+            if item.subject_id != subject or not item.location:
+                continue
+            name = item.metadata.get("macroUndefName")
+            if name in ARM_SELECTORS:
+                self.overridden = True
+            if item.kind == "macro_definition":
+                if item.value in ARM_SELECTORS:
+                    self.overridden = True
+                self.definitions[item.value] = None if item.value in self.definitions else item
+            elif item.kind == "macro_expansion":
+                if name:
+                    self.undefined.add(name)
+                elif item.value == "#undef":
+                    self.ambiguous = True
+            elif item.kind in {"preprocessor_condition", "preprocessor_branch"}:
+                conditions.append((item, None))
+        self.parents = Containment(conditions)
+
+    def definition(self, name):
+        return None if self.ambiguous or name in self.undefined else self.definitions.get(name)
+
+    def closest(self, definition, exclude):
+        return self.parents.closest(definition.location, exclude)
+
+
+class StoredGuards(GuardIndex):
+    """按封存记录分区，SQL 只保存判定需要的键和区间，正文按需回读。"""
+
+    @staticmethod
+    def build(records, candidates, overrides):
+        from ..intermediate import database_errors
+        store = records.store
+        with database_errors():
+            db = store.db
+            db.execute("DROP TABLE IF EXISTS guard_rows")
+            db.execute("CREATE TABLE guard_rows(subject, name, key, line, col, last, tail)")
+            for item in candidates:
+                name = item.metadata.get("macroUndefName")
+                if overrides is not None and name:
+                    overrides.add(name)
+                if not item.location:
+                    continue
+                if name in ARM_SELECTORS or item.kind == "macro_definition" and item.value in ARM_SELECTORS:
+                    tag = "!"
+                elif item.kind == "macro_definition":
+                    tag = "=" + str(item.value)
+                elif item.kind == "macro_expansion" and (name or item.value == "#undef"):
+                    tag = "-" + (name or "")
+                elif item.kind in {"preprocessor_condition", "preprocessor_branch"}:
+                    tag = "?"
+                else:
+                    continue
+                store._account(256 + len(tag) * 4)
+                db.execute("INSERT INTO guard_rows VALUES(?,?,?,?,?,?,?)",
+                           (item.subject_id, tag, item.id, *Containment.point(item.location.start),
+                            *Containment.point(item.location.end)))
+            store.flush()
+            db.execute("CREATE INDEX guard_key ON guard_rows(subject, name, line, col)")
+
+    def __init__(self, subject, records):
+        from ..spool import RecordIndex, Records
+        self.records = RecordIndex(records) if isinstance(records, Records) else records
+        self.subject = subject
+        self.overridden = bool(self._query("name='!' LIMIT 1"))
+
+    def _query(self, clause, *args):
+        from ..intermediate import database_errors
+        with database_errors():
+            return self.records.records.store.db.execute(
+                "SELECT key FROM guard_rows WHERE subject=? AND " + clause,
+                (self.subject, *args)).fetchall()
+
+    def definition(self, name):
+        rows = self._query("name IN ('-',?,?) LIMIT 2", "-" + name, "=" + name)
+        if len(rows) == 1:
+            item = self.records[rows[0][0]]
+            if item.kind == "macro_definition" and item.value == name:
+                return item
+        return None
+
+    def closest(self, definition, exclude):
+        span = definition.location
+        rows = self._query("name='?' AND (line,col)<=(?,?) AND (last,tail)>=(?,?) AND key<>? "
+                           "ORDER BY last-line, tail-col, rowid LIMIT 1",
+                           *Containment.point(span.start), *Containment.point(span.end), exclude)
+        return (self.records[rows[0][0]], None) if rows else None
+
+
 def foreign_guard_proof(condition, evidence_items, seen=frozenset()) -> tuple[str, ...]:
     """Return defining Evidence IDs for a same-file, unambiguous selector.
 
@@ -78,8 +209,9 @@ No project preprocessing or expression execution is performed.
         return ()
     if condition.metadata.get('nodeType') == 'preproc_ifndef' or condition.metadata.get('conditionNegated'):
         return ()
-    same_file = [item for item in evidence_items if item.subject_id == condition.subject_id and item.location is not None]
-    if any((item.kind == 'macro_definition' and item.value in ARM_SELECTORS) or item.metadata.get('macroUndefName') in ARM_SELECTORS for item in same_file):
+    index = (evidence_items if isinstance(evidence_items, GuardIndex)
+             else GuardIndex(condition.subject_id, evidence_items))
+    if index.overridden or index.subject != condition.subject_id:
         return ()
     provenance = {condition.id}
 
@@ -87,28 +219,20 @@ No project preprocessing or expression execution is performed.
         # 宏名追溯回调：检查同文件内该宏是否被 #undef；要求恰好一处
         # 位置在条件之前的定义，且该定义被一个 if（非 else/elif）守卫包裹，
         # 再递归证明外层守卫，逐步收集 provenance 证据。
-        if any(item.kind == 'macro_expansion' and (item.metadata.get('macroUndefName') == name or (str(item.value) == '#undef' and not item.metadata.get('macroUndefName'))) for item in same_file):
+        definition = index.definition(name)
+        if definition is None:
             return ()
-        definitions = [item for item in same_file if item.kind == 'macro_definition' and item.value == name]
-        if len(definitions) != 1:
-            return ()
-        definition = definitions[0]
         if definition.location.start.line >= condition.location.start.line:
             return ()
-        parents = [item for item in same_file if item.kind in {'preprocessor_condition', 'preprocessor_branch'} and item.id != condition.id and _contains(item.location, definition.location)]
-        if not parents:
+        match = index.closest(definition, condition.id)
+        if not match:
             return ()
-        parent = min(parents, key=lambda item: (item.location.end.line - item.location.start.line, (item.location.end.column or 1) - (item.location.start.column or 1)))
+        parent, _ = match
         if parent.kind == 'preprocessor_branch' or parent.metadata.get('nodeType') == 'preproc_elif':
             return ()
-        proof = foreign_guard_proof(parent, evidence_items, seen | {condition.id})
+        proof = foreign_guard_proof(parent, index, seen | {condition.id})
         if proof:
             provenance.update((*proof, definition.id))
         return proof
 
     return tuple(sorted(provenance)) if required_foreign(str(condition.value), resolve) else ()
-
-
-def _contains(outer, inner):
-    """判断位置 span inner 是否完全位于 outer 内（行列坐标比较）。"""
-    return (outer.start.line, outer.start.column or 1) <= (inner.start.line, inner.start.column or 1) and (inner.end.line, inner.end.column or 1) <= (outer.end.line, outer.end.column or 1)

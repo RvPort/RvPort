@@ -18,6 +18,22 @@ import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
 
 class TaskRepositoryTests {
+    @Test void kbDiagnosticProjectionAndRetryUpdateAreSmallAndAttemptFenced() throws Exception {
+        try(var database=new JooqMockDatabase()) {
+            var repository=new TaskRepository(database.dsl());
+            var field=DSL.field("diagnostics",JSONB.class);var rows=database.result(new Field<?>[]{field});
+            var row=database.dsl().newRecord(field);row.set(field,JSONB.valueOf("{\"reasonCode\":\"KB_SCAN_TIMEOUT\"}"));rows.add(row);database.enqueueResult(rows);
+            UUID task=UUID.randomUUID(), attempt=UUID.randomUUID();
+            assertThat(repository.kbDiagnostics(task).orElseThrow().data()).contains("KB_SCAN_TIMEOUT");
+            assertThat(database.lastExecution().sql()).contains("summary->'failureDiagnostics'","task_id=?").doesNotContain("findings");
+            database.enqueueResult(database.result(new Field<?>[]{field}));assertThat(repository.kbDiagnostics(task)).isEmpty();
+            database.enqueueRows(1);database.enqueueRows(1);
+            repository.kbRetryDecision(task,attempt,JSONB.valueOf("{\"retryScheduled\":false}"));
+            assertThat(database.lastExecution().sql()).contains("tool_runs","attemptId", "summary || ?::jsonb");
+            assertThat(database.lastExecution().bindings()).contains(attempt.toString(),task);
+            database.verifyComplete();
+        }
+    }
     @Test void resumesOnlyRunningReportWithinRetryBudgetAndPreservesInputIdentity() throws Exception {
         try (var database = new JooqMockDatabase()) {
             var repository = new TaskRepository(database.dsl());

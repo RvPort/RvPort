@@ -29,7 +29,7 @@ def write_bundle(root: Path, *, mutate=None) -> None:
 
 class FakeDatabase:
     def __init__(self, result): self.result = result; self.calls = []
-    def read(self, path, root): self.calls.append((path, root)); return self.result
+    def read(self, path, root, **kwargs): self.calls.append((path, root)); return self.result
 
 
 class BundleCliTests(unittest.TestCase):
@@ -75,7 +75,7 @@ class BundleCliTests(unittest.TestCase):
         )
         request = scan_request_from_namespace(ns)
         self.assertEqual(("c", "cpp"), request.languages)
-        self.assertEqual(("vendor",), request.exclude_paths)
+        self.assertEqual((" vendor ", ""), request.exclude_paths)
         self.assertFalse(request.include_comment_hints)
         self.assertEqual(("json",), request.formats)
 

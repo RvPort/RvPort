@@ -161,6 +161,8 @@ class KbScanRepositoryTests {
             KbScanRepository repository = new KbScanRepository(database.dsl(), mapper);
             database.enqueueRows(1).enqueueRows(1).enqueueRows(1).enqueueRows(1);
             repository.markRunning(RUN_ID);
+            assertThat(database.lastExecution().normalizedSql()).contains("summary =", "finished_at =");
+            assertThat(database.lastExecution().bindings()).contains("{\"resultAvailable\":false}");
             repository.markSucceeded(RUN_ID, Map.of("count", 2));
             repository.markFailed(RUN_ID, null);
             repository.markCancelled(RUN_ID, Map.of());
@@ -173,18 +175,15 @@ class KbScanRepositoryTests {
     }
 
     @Test
-    void replacesFindingsAndNormalizesOptionalText() throws Exception {
+    void publishesOnlyTheClaimedVersionAndKeepsEvidenceOutOfFindings() throws Exception {
         try (JooqMockDatabase database = new JooqMockDatabase()) {
             KbScanRepository repository = repository(database);
-            database.enqueueRows(3).enqueueRows(1).enqueueRows(1);
-            repository.replaceFindings(RUN_ID, List.of(
-                    new KbFindingInput(PROJECT_ID, RUN_ID, REVISION_ID, "R1", "PORTABILITY", "high", "title",
-                            " description ", " src/a.c ", 3, 4, " fn ", Map.of("line", 3), " fix ", "fp1"),
-                    new KbFindingInput(PROJECT_ID, RUN_ID, REVISION_ID, "R2", "PORTABILITY", "low", "other",
-                            " ", null, null, null, "", null, "", "fp2")));
-            assertThat(database.executions()).hasSize(3);
-            assertThat(database.executions().get(1).bindings()).contains("description", "src/a.c", "fn", "fix", "DETECTED");
-            assertThat(database.executions().get(2).bindings()).containsNull();
+            database.enqueueRows(1).enqueueRows(1).enqueueRows(2);
+            repository.append(RUN_ID,PROJECT_ID,Map.of());
+            repository.publishStorage(RUN_ID,PROJECT_ID,2,4,"hash");
+            assertThat(database.executions().get(0).bindings()).contains(RUN_ID,PROJECT_ID);
+            assertThat(database.executions().get(1).normalizedSql()).contains("attempt_id","STAGING");
+            assertThat(database.executions().get(2).normalizedSql()).contains("storage_version","kb_finding_index").doesNotContain("evidence");
             database.verifyComplete();
         }
     }

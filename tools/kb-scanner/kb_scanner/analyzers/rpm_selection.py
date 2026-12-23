@@ -4,6 +4,7 @@
 # unknown，绝不升格为 complete。位于 analyzer 阶段，由
 # BuildSelectionAnalyzer 检测到 rpm 方言事实时调用。
 from __future__ import annotations
+from ..graph import catalog as graph_catalog
 from dataclasses import replace
 
 from ..core import AnalysisSnapshot, CompletionStatus, Diagnostic, DiagnosticSeverity, Entity, ProofPath, Relation, StageResult, stable_id
@@ -23,9 +24,10 @@ def analyze_rpm(context, facts, base, max_relations, max_paths):
       max_relations/max_paths: 本阶段新增关系/路径预算。
     返回 StageResult；不完整/预算截断以去重后的 WARNING 诊断标注 PARTIAL。
     """
-    selected = [f for f in facts.facts if 'rpm' in f.metadata]
+    from ..spool import build_partition
+    selected = [f for f in build_partition(facts.facts) if 'rpm' in f.metadata]
     by_key = {(f.subject_id,f.metadata['rpm']['key']):f for f in selected}
-    entities = {e.id:e for e in (*facts.entities,*base.entities)}
+    entities = graph_catalog.fork(base.entities, facts.entities)
     selector_id = stable_id('build_entity',1,'architecture_selector',context.target_arch)
     root = entities.get(selector_id) or Entity(selector_id,'architecture_selector',context.target_arch,
                   properties={'identityVersion':1,'targetArchitecture':context.target_arch})
@@ -35,7 +37,7 @@ def analyze_rpm(context, facts, base, max_relations, max_paths):
             'architecture_probe' if f.kind=='build_arch_probe' else f.kind.removeprefix('build_'),
             f.canonical_value,properties={'rpm':dict(f.metadata['rpm']),'factId':f.id,
                                          'sourceEvidenceId':f.evidence_ids[0] if f.evidence_ids else None})
-    relations = {r.id:r for r in base.relations}
+    relations = graph_catalog.fork(base.relations)
     proofs = {p.id:p for p in base.proof_paths}
     counts = [0,0]
     memo = {}
@@ -124,8 +126,8 @@ def analyze_rpm(context, facts, base, max_relations, max_paths):
 
     for fact in sorted(selected,key=lambda f:(f.subject_id,f.scope,f.id)):
         visit(fact)
-    snapshot=AnalysisSnapshot(entities=tuple(sorted(entities.values(),key=lambda e:e.id)),
-                              relations=tuple(sorted(relations.values(),key=lambda r:r.id)),
+    snapshot=AnalysisSnapshot(entities=graph_catalog.freeze(entities),
+                              relations=graph_catalog.freeze(relations),
                               proof_paths=tuple(sorted(proofs.values(),key=lambda p:p.id)))
     unique={d.message:d for d in diagnostics}
     return StageResult(snapshot,CompletionStatus.PARTIAL if unique else CompletionStatus.COMPLETE,

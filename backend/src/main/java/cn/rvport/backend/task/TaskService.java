@@ -5,6 +5,7 @@ import cn.rvport.backend.common.web.PageResponse;
 import cn.rvport.backend.project.ProjectAccessService;
 import cn.rvport.backend.queue.TaskCancelQueueClient;
 import cn.rvport.backend.queue.TaskCancelQueueMessage;
+import cn.rvport.backend.worker.TaskDomainFinalizationService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
@@ -28,6 +29,7 @@ public class TaskService {
     private final TaskCancelQueueClient taskCancelQueueClient;
     private final TaskLogSseBroker taskLogSseBroker;
     private final TaskMetadataResolver taskMetadataResolver;
+    private final TaskDomainFinalizationService domains;
     private final cn.rvport.backend.source.baseline.SourceTaskGate sourceGate;
 
     public TaskService(
@@ -40,7 +42,8 @@ public class TaskService {
             TaskCancelQueueClient taskCancelQueueClient,
             TaskLogSseBroker taskLogSseBroker,
             TaskMetadataResolver taskMetadataResolver,
-            cn.rvport.backend.source.baseline.SourceTaskGate sourceGate
+            cn.rvport.backend.source.baseline.SourceTaskGate sourceGate,
+            TaskDomainFinalizationService domains
     ) {
         this.taskRepository = taskRepository;
         this.taskEventService = taskEventService;
@@ -52,6 +55,7 @@ public class TaskService {
         this.taskLogSseBroker = taskLogSseBroker;
         this.taskMetadataResolver = taskMetadataResolver;
         this.sourceGate=sourceGate;
+        this.domains=domains;
     }
 
     @Transactional
@@ -76,11 +80,11 @@ public class TaskService {
     public TaskResponse get(UUID taskId, UUID actorUserId, boolean superAdmin) {
         var task=projectAccessService.requireTaskAccess(taskId,actorUserId,superAdmin);
         var response=TaskResponse.from(task);
-        if(!RvPortTaskTypes.REPORT_GENERATE.equals(task.type()))return response;
-        var diagnostics=taskRepository.reportDiagnostics(taskId).orElse(null);
+        if(!RvPortTaskTypes.REPORT_GENERATE.equals(task.type()) && !RvPortTaskTypes.KB_SCAN.equals(task.type()))return response;
+        var diagnostics=(RvPortTaskTypes.KB_SCAN.equals(task.type()) ? taskRepository.kbDiagnostics(taskId) : taskRepository.reportDiagnostics(taskId)).orElse(null);
         if(diagnostics==null)return response;
         try {return response.withDiagnostics(objectMapper.readValue(diagnostics.data(),new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>(){}));}
-        catch(java.io.IOException invalid){throw new IllegalStateException("REPORT_DIAGNOSTICS_INVALID");}
+        catch(java.io.IOException invalid){throw new IllegalStateException(RvPortTaskTypes.KB_SCAN.equals(task.type()) ? "KB_DIAGNOSTICS_INVALID" : "REPORT_DIAGNOSTICS_INVALID");}
     }
 
     @Transactional(readOnly = true)
@@ -104,15 +108,7 @@ public class TaskService {
             if (cancelled == null) {
                 return TaskResponse.from(requireTask(taskId));
             }
-            taskEventService.append(
-                    cancelled.projectId(),
-                    cancelled.id(),
-                    TaskEventType.CANCELLED,
-                    TaskStatus.CANCELLED,
-                    cancelled.progress(),
-                    cancelled.message()
-            );
-            taskLogSseBroker.publishTerminal(cancelled);
+            publishCancellation(cancelled);
             runtimeHandleRepository.findActiveByTaskId(taskId)
                     .ifPresent(handle -> publishCancelAfterCommit(new TaskCancelQueueMessage(
                             cancelled.id(),
@@ -130,6 +126,16 @@ public class TaskService {
         if (cancelled == null) {
             return TaskResponse.from(requireTask(taskId));
         }
+        publishCancellation(cancelled);
+        return TaskResponse.from(cancelled);
+    }
+
+    private void publishCancellation(TaskView cancelled) {
+        // 任务取消后 attempt 围栏已关闭，Worker 不能再写扫描终态。
+        // 在同一事务中收敛活动记录，保留已发布结果及其他任务的取消流程。
+        if (RvPortTaskTypes.KB_SCAN.equals(cancelled.type())) {
+            domains.finish(cancelled);
+        }
         taskEventService.append(
                 cancelled.projectId(),
                 cancelled.id(),
@@ -139,7 +145,6 @@ public class TaskService {
                 cancelled.message()
         );
         taskLogSseBroker.publishTerminal(cancelled);
-        return TaskResponse.from(cancelled);
     }
 
     TaskView requireTask(UUID taskId) {

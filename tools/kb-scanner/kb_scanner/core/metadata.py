@@ -64,20 +64,21 @@ def freeze_json(value: Any, *, field_name: str = "value") -> JsonValue:
     不支持的类型抛 TypeError。已经是 _SharedJsonMapping 的值原样返回
     （跨 DTO 共享已冻结子树时避免重复拷贝）。
     """
-    if type(value) is _SharedJsonMapping:
+    if value is None or type(value) in (str, int, bool, _SharedJsonMapping):
         return value
     if isinstance(value, float) and not math.isfinite(value):
         raise TypeError(f"{field_name} must contain finite JSON numbers")
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
-    if isinstance(value, Mapping):
+    if type(value) is dict or isinstance(value, Mapping):
         frozen: dict[str, JsonValue] = {}
         for key, item in value.items():
             if not isinstance(key, str):
                 raise TypeError(f"{field_name} keys must be strings")
-            frozen[key] = freeze_json(item, field_name=f"{field_name}.{key}")
+            frozen[key] = (item if item is None or type(item) in (str, int, bool)
+                           else freeze_json(item, field_name=f"{field_name}.{key}"))
         return MappingProxyType(frozen)
-    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+    if type(value) in (list, tuple) or isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
         return tuple(freeze_json(item, field_name=field_name) for item in value)
     raise TypeError(f"{field_name} must contain JSON-safe values, got {type(value).__name__}")
 

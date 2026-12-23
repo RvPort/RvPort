@@ -4,11 +4,16 @@
   "change": "implement-kb-scanner-schema-v2-projection",
   "coverageThresholds": {
     "linePercent": 90,
-    "branchPercent": 90.0
+    "branchPercent": 90
   },
   "container": "kb-scanner-test",
   "boundaries": "synthetic snapshots, fake readers/projectors/replacers, and temporary project/output roots only",
   "modules": {
+    "projection/v3/canonical.py": {"unit":"tests/unit/test_schema_v3.py"},
+    "projection/v3/location.py": {"unit":"tests/unit/test_schema_v3.py"},
+    "projection/v3/projector.py": {"unit":"tests/unit/test_schema_v3.py"},
+    "projection/v3/dictionary.py": {"unit":"tests/unit/test_schema_v3.py"},
+    "source_manifest.py": {"unit":"tests/unit/test_schema_v3.py"},
     "projection/v2/suggestions.py": {
       "unit": "tests/unit/schema_v2_projection/test_suggestions.py",
       "supportingUnits": [
@@ -19,20 +24,28 @@
       ]
     },
     "projection/versioned.py": {
+      "supportingUnits": ["tests/unit/test_schema_v3.py"],
       "unit": "tests/unit/schema_v2_projection/test_version_selector.py"
     },
     "projection/publisher.py": {
+      "supportingUnits": ["tests/unit/test_memory_bounded.py"],
       "unit": "tests/unit/schema_v2_projection/test_projector.py"
     },
     "projection/v2/models.py": {
       "unit": "tests/unit/schema_v2_projection/test_models.py"
     },
+    "projection/v2/memo.py": {"unit": "tests/unit/schema_v2_projection/test_projection_cache.py"},
+    "projection/v2/bindings.py": {"unit": "tests/unit/schema_v2_projection/test_projection_paths.py"},
+    "projection/v2/demand.py": {"unit": "tests/unit/schema_v2_projection/test_projection_paths.py"},
+    "projection/v2/endpoints.py": {"unit": "tests/unit/schema_v2_projection/test_projection_cache.py"},
+    "projection/v2/pages.py": {"unit": "tests/unit/schema_v2_projection/test_projection_cache.py", "supportingUnits": ["tests/unit/test_memory_bounded.py"]},
     "projection/v2/context.py": {
       "unit": "tests/unit/schema_v2_projection/test_source_context.py"
     },
     "projection/v2/index.py": {
       "unit": "tests/unit/schema_v2_projection/test_evidence_chain_builder.py",
       "supportingUnits": [
+        "tests/unit/test_graph_catalog.py",
         "tests/unit/candidate_semantics/test_projection.py"
       ]
     },
@@ -63,7 +76,10 @@
       "unit": "tests/unit/schema_v2_projection/test_diagnostics.py"
     },
     "projection/v2/summary.py": {
-      "unit": "tests/unit/schema_v2_projection/test_summary.py"
+      "unit": "tests/unit/schema_v2_projection/test_summary.py",
+      "supportingUnits": [
+        "tests/unit/test_exclusion_scope.py"
+      ]
     },
     "projection/v2/validation.py": {
       "unit": "tests/unit/schema_v2_projection/test_reference_validator.py",
@@ -80,6 +96,10 @@
       ]
     },
     "projection/v2/projector.py": {
+      "supportingUnits": [
+        "tests/unit/test_memory_bounded.py",
+        "tests/unit/test_failure_diagnostics.py"
+      ],
       "unit": "tests/unit/schema_v2_projection/test_projector.py"
     },
     "adapters/cli.py": {

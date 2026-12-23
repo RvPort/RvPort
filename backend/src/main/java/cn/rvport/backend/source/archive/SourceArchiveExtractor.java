@@ -18,7 +18,7 @@ import org.apache.commons.compress.archivers.ArchiveEntry;
 import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry;
 import org.apache.commons.compress.archivers.sevenz.SevenZFile;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
-import org.apache.commons.compress.archivers.zip.ZipArchiveInputStream;
+import org.apache.commons.compress.archivers.zip.ZipFile;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream;
 import org.apache.commons.compress.compressors.xz.XZCompressorInputStream;
 import org.springframework.stereotype.Component;
@@ -36,14 +36,7 @@ public class SourceArchiveExtractor {
             deleteRecursively(tempDir);
             deleteRecursively(absoluteTarget);
             Files.createDirectories(tempDir);
-            int fileCount = switch (format) {
-                case ZIP -> extractZip(archiveFile, tempDir);
-                case SEVEN_Z -> extractSevenZip(archiveFile, tempDir);
-                case RAR -> extractRar(archiveFile, tempDir);
-                case TAR_GZ -> extractTarGz(archiveFile, tempDir);
-                case TAR_XZ -> extractTarXz(archiveFile, tempDir);
-                case GZIP -> extractGzip(archiveFile, originalFilename, tempDir);
-            };
+            int fileCount = read(archiveFile,originalFilename,format,new Pass(tempDir, false));
             if (fileCount <= 0) {
                 throw new SourceArchiveException(SourceArchiveErrorCode.SOURCE_ARCHIVE_EMPTY, "源码包没有可用文件");
             }
@@ -61,24 +54,84 @@ public class SourceArchiveExtractor {
         }
     }
 
-    private int extractZip(Path archiveFile, Path targetDir) throws IOException {
+    // 仅当存在缺失挂载点时，按上传请求重读一次。该目录永远不会成为 Git 工作目录。
+    void evidence(Path archive, String name, Path target) throws IOException {
+        try {
+            read(archive,name,ArchiveFormat.detect(name,archive),new Pass(target,true));
+        } catch (RarException ex) {
+            throw new IOException("SOURCE_ARCHIVE_UNSUPPORTED_STRUCTURE",ex);
+        }
+    }
+
+    private int read(Path archiveFile, String originalFilename, ArchiveFormat format, Pass pass)
+            throws IOException, RarException {
+            return switch (format) {
+                case ZIP -> extractZip(archiveFile, pass);
+                case SEVEN_Z -> extractSevenZip(archiveFile, pass);
+                case RAR -> extractRar(archiveFile, pass);
+                case TAR_GZ -> extractTarGz(archiveFile, pass);
+                case TAR_XZ -> extractTarXz(archiveFile, pass);
+                case GZIP -> extractGzip(archiveFile, originalFilename, pass);
+            };
+    }
+
+    private static final class Pass {
+        private final Path root;
+        private final boolean evidence;
+        private long remaining;
+        private int entries;
+
+        Pass(Path root, boolean evidence) {
+            this.root=root;
+            this.evidence=evidence;
+            remaining=evidence ? 2L<<30 : 1L<<30;
+        }
+
+        Path output(String name) throws IOException {
+            Path file=safeEntryPath(root,name);
+            if (++entries>300_000 || Thread.currentThread().isInterrupted()) throw new IOException("SOURCE_ARCHIVE_LIMIT");
+            Path relative=root.relativize(file);
+            for (Path part:relative) {
+                if (part.toString().equalsIgnoreCase(".git")) {
+                    return evidence && ArchiveLocks.allowed(relative.toString()) ? file : null;
+                }
+            }
+            return evidence ? null : file;
+        }
+
+        OutputStream open(Path file) throws IOException {
+            var stream=Files.newOutputStream(file,java.nio.file.StandardOpenOption.CREATE_NEW);
+            return new java.io.FilterOutputStream(stream) {
+                @Override public void write(int value) throws IOException {
+                    write(new byte[]{(byte)value},0,1);
+                }
+                @Override public void write(byte[] bytes,int off,int count) throws IOException {
+                    if ((remaining-=count)<0) throw new IOException("SOURCE_ARCHIVE_LIMIT");
+                    out.write(bytes,off,count);
+                }
+            };
+        }
+    }
+
+    private int extractZip(Path archiveFile, Pass targetDir) throws IOException {
         int files = 0;
-        try (InputStream input = Files.newInputStream(archiveFile);
-             ZipArchiveInputStream zip = new ZipArchiveInputStream(new BufferedInputStream(input))) {
-            ArchiveEntry entry;
-            while ((entry = zip.getNextEntry()) != null) {
-                if (!zip.canReadEntryData(entry)) {
+        // Unix 类型位保存在 ZIP 中央目录，仅从本地文件头无法判断链接。
+        try (ZipFile zip = ZipFile.builder().setPath(archiveFile).get()) {
+            var entries = zip.getEntries();
+            while (entries.hasMoreElements()) {
+                var entry = entries.nextElement();
+                if (!zip.canReadEntryData(entry) || entry.isUnixSymlink()) {
                     throw new SourceArchiveException(SourceArchiveErrorCode.SOURCE_ARCHIVE_UNSUPPORTED_STRUCTURE, "源码包包含不可读取条目");
                 }
-                if (extractStreamEntry(zip, targetDir, entry.getName(), entry.isDirectory())) {
-                    files++;
+                try (InputStream input = zip.getInputStream(entry)) {
+                    if (extractStreamEntry(input, targetDir, entry.getName(), entry.isDirectory())) files++;
                 }
             }
         }
         return files;
     }
 
-    private int extractTarGz(Path archiveFile, Path targetDir) throws IOException {
+    private int extractTarGz(Path archiveFile, Pass targetDir) throws IOException {
         try (InputStream input = Files.newInputStream(archiveFile);
              GzipCompressorInputStream gzip = new GzipCompressorInputStream(new BufferedInputStream(input));
              TarArchiveInputStream tar = new TarArchiveInputStream(gzip)) {
@@ -86,7 +139,7 @@ public class SourceArchiveExtractor {
         }
     }
 
-    private int extractTarXz(Path archiveFile, Path targetDir) throws IOException {
+    private int extractTarXz(Path archiveFile, Pass targetDir) throws IOException {
         try (InputStream input = Files.newInputStream(archiveFile);
              XZCompressorInputStream xz = new XZCompressorInputStream(new BufferedInputStream(input));
              TarArchiveInputStream tar = new TarArchiveInputStream(xz)) {
@@ -94,33 +147,40 @@ public class SourceArchiveExtractor {
         }
     }
 
-    private int extractTar(TarArchiveInputStream tar, Path targetDir) throws IOException {
+    private int extractTar(TarArchiveInputStream tar, Pass targetDir) throws IOException {
         int files = 0;
         ArchiveEntry entry;
         while ((entry = tar.getNextEntry()) != null) {
-            if (!tar.canReadEntryData(entry)) {
+            if (!tar.canReadEntryData(entry) || !(entry instanceof org.apache.commons.compress.archivers.tar.TarArchiveEntry item)
+                    || item.isSymbolicLink() || item.isLink() || item.isBlockDevice() || item.isCharacterDevice() || item.isFIFO()) {
                 throw new SourceArchiveException(SourceArchiveErrorCode.SOURCE_ARCHIVE_UNSUPPORTED_STRUCTURE, "源码包包含不可读取条目");
             }
             if (extractStreamEntry(tar, targetDir, entry.getName(), entry.isDirectory())) {
                 files++;
+            } else if ((targetDir.remaining-=entry.getSize())<0) {
+                throw new IOException("SOURCE_ARCHIVE_LIMIT");
             }
         }
         return files;
     }
 
-    private int extractSevenZip(Path archiveFile, Path targetDir) throws IOException {
+    private int extractSevenZip(Path archiveFile, Pass targetDir) throws IOException {
         int files = 0;
         try (SevenZFile sevenZ = new SevenZFile(archiveFile.toFile())) {
             SevenZArchiveEntry entry;
             byte[] buffer = new byte[8192];
             while ((entry = sevenZ.getNextEntry()) != null) {
-                Path output = safeEntryPath(targetDir, entry.getName());
+                Path output = targetDir.output(entry.getName());
+                if (output == null) {
+                    if ((targetDir.remaining-=entry.getSize())<0) throw new IOException("SOURCE_ARCHIVE_LIMIT");
+                    continue;
+                }
                 if (entry.isDirectory()) {
                     Files.createDirectories(output);
                     continue;
                 }
                 Files.createDirectories(output.getParent());
-                try (OutputStream out = Files.newOutputStream(output)) {
+                try (OutputStream out = targetDir.open(output)) {
                     int read;
                     while ((read = sevenZ.read(buffer)) > 0) {
                         out.write(buffer, 0, read);
@@ -132,19 +192,20 @@ public class SourceArchiveExtractor {
         return files;
     }
 
-    private int extractRar(Path archiveFile, Path targetDir) throws IOException, RarException {
+    private int extractRar(Path archiveFile, Pass targetDir) throws IOException, RarException {
         int files = 0;
         try (Archive archive = new Archive(archiveFile.toFile())) {
             FileHeader header;
             while ((header = archive.nextFileHeader()) != null) {
                 String name = header.getFileNameString();
-                Path output = safeEntryPath(targetDir, name);
+                Path output = targetDir.output(name);
+                if (output == null) continue;
                 if (header.isDirectory()) {
                     Files.createDirectories(output);
                     continue;
                 }
                 Files.createDirectories(output.getParent());
-                try (OutputStream out = Files.newOutputStream(output)) {
+                try (OutputStream out = targetDir.open(output)) {
                     archive.extractFile(header, out);
                 }
                 files++;
@@ -153,33 +214,35 @@ public class SourceArchiveExtractor {
         return files;
     }
 
-    private int extractGzip(Path archiveFile, String originalFilename, Path targetDir) throws IOException {
+    private int extractGzip(Path archiveFile, String originalFilename, Pass targetDir) throws IOException {
         String outputName = gzipOutputName(originalFilename);
         if (outputName == null) {
             throw new SourceArchiveException(SourceArchiveErrorCode.SOURCE_ARCHIVE_UNSUPPORTED_STRUCTURE, "gzip 源码包无法形成可用文件名");
         }
-        Path output = safeEntryPath(targetDir, outputName);
+        Path output = targetDir.output(outputName);
+        if (output == null) return 0;
         Files.createDirectories(output.getParent());
         try (InputStream input = Files.newInputStream(archiveFile);
              GzipCompressorInputStream gzip = new GzipCompressorInputStream(new BufferedInputStream(input));
-             OutputStream out = Files.newOutputStream(output)) {
+             OutputStream out = targetDir.open(output)) {
             gzip.transferTo(out);
         }
         return Files.size(output) > 0 ? 1 : 0;
     }
 
-    private boolean extractStreamEntry(InputStream input, Path targetDir, String entryName, boolean directory) throws IOException {
-        Path output = safeEntryPath(targetDir, entryName);
+    private boolean extractStreamEntry(InputStream input, Pass targetDir, String entryName, boolean directory) throws IOException {
+        Path output = targetDir.output(entryName);
+        if (output == null) return false;
         if (directory) {
             Files.createDirectories(output);
             return false;
         }
         Files.createDirectories(output.getParent());
-        Files.copy(input, output, StandardCopyOption.REPLACE_EXISTING);
+        try (OutputStream out = targetDir.open(output)) { input.transferTo(out); }
         return true;
     }
 
-    private Path safeEntryPath(Path targetDir, String entryName) {
+    private static Path safeEntryPath(Path targetDir, String entryName) {
         if (entryName == null || entryName.isBlank()) {
             throw new SourceArchiveException(SourceArchiveErrorCode.SOURCE_ARCHIVE_UNSAFE_PATH, "源码包包含空路径条目");
         }

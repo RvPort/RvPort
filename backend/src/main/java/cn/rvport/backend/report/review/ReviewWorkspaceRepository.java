@@ -79,13 +79,23 @@ public class ReviewWorkspaceRepository {
                         cn.rvport.backend.task.TaskStatus.valueOf(row.get("status",String.class))));
     }
     public void createRun(UUID reportId,ReportReviewManifest manifest,UUID actor,cn.rvport.backend.modelprofile.ModelExecutionSelection model) {
+        if (!dsl.fetch("""
+                select 1 from worker_instances where status='ONLINE' and concurrency_limit>0
+                and last_heartbeat_at>=now()-interval '60 seconds'
+                and metadata->>'resultStorage' is distinct from '2' limit 1
+                """).isEmpty()) {
+            throw new cn.rvport.backend.common.error.ApiException(org.springframework.http.HttpStatus.CONFLICT,
+                    "REPORT_STORAGE_WORKER_INCOMPATIBLE","请先升级在线 Worker / Upgrade online workers before creating reports");
+        }
+        UUID version=UUID.randomUUID();
         dsl.execute("""
                 insert into report_review_runs(report_id,project_id,source_revision_id,mode,context_hash,manifest,
                   configuration_user_id,model_profile_id,agent_runtime_id,base_report_id,base_review_revision,generation_sequence)
                 select ?,?,?,?,?,?::jsonb,?,?,?,?,?,coalesce(max(generation_sequence),0)+1 from report_review_runs where project_id=?
-                """,reportId,manifest.projectId(),manifest.sourceRevisionId(),manifest.mode().name(),manifest.contextHash(),json(manifest),
+                """,reportId,manifest.projectId(),manifest.sourceRevisionId(),manifest.mode().name(),manifest.contextHash(),json(Map.of("format",2,"version",version,"itemCount",manifest.items().size())),
                 actor,model==null?null:model.modelProfileId(),model==null?null:model.agentRuntimeId(),manifest.baseReportId(),
                 manifest.baseReviewRevision(),manifest.projectId());
+        new ReportSnapshotStore(dsl,mapper).freeze(reportId,version,manifest);
     }
     public boolean matchesExecution(UUID report, UUID actor, cn.rvport.backend.modelprofile.ModelExecutionSelection model) {
         if(actor==null || model!=null && !actor.equals(model.configurationUserId())) return false;
@@ -96,9 +106,17 @@ public class ReviewWorkspaceRepository {
     }
 
     public ReportReviewManifest manifest(UUID reportId) {
-        var row=dsl.fetchOptional("select manifest from report_review_runs where report_id=?",reportId)
+        var row=dsl.fetchOptional("""
+                select case when s.id is null then r.manifest else s.header end as manifest,s.id as format_version
+                from report_review_runs r left join report_storage_versions s on s.report_id=r.report_id and s.state='PUBLISHED'
+                where r.report_id=?
+                """,reportId)
                 .orElseThrow(ReviewWorkspaceService::unavailable);
-        try { return mapper.readValue(row.get("manifest",JSONB.class).data(),ReportReviewManifest.class); }
+        try {
+            if (row.field("format_version")!=null && row.get("format_version") instanceof UUID version)
+                return new ReportSnapshotStore(dsl,mapper).load(version,row.get("manifest",JSONB.class));
+            return mapper.readValue(row.get("manifest",JSONB.class).data(),ReportReviewManifest.class);
+        }
         catch(java.io.IOException ex) { throw new IllegalStateException("REPORT_MANIFEST_INVALID",ex); }
     }
     public Optional<UUID> reportProject(UUID reportId) {
@@ -162,7 +180,7 @@ public class ReviewWorkspaceRepository {
             select i.*, p.display_evidence,p.display_evidence_origin,
                 (p.item_id is null or s.ready is distinct from true or s.schema_version is distinct from 1) as query_projection_missing,
             """ + MANUAL_DECISION + """
-            from report_review_items i left join report_item_query_projections p on p.report_id=i.report_id and p.item_id=i.id
+            from report_review_items_current i left join report_item_query_projections p on p.report_id=i.report_id and p.item_id=i.id
                 left join report_query_projection_state s on s.report_id=i.report_id where i.report_id=?
             """;
 
@@ -172,7 +190,7 @@ public class ReviewWorkspaceRepository {
         Map<?,?> fixed=manifest.displayEvidence()!=null && manifest.displayEvidence().get("items") instanceof Map<?,?> values?values:Map.of();
         UUID after=null;
         while(true) {
-            var rows=dsl.fetch("select i.* from report_review_items i where report_id=? and (?::uuid is null or id>?) order by id limit 100",report,after,after);
+            var rows=dsl.fetch("select i.* from report_review_items_current i where report_id=? and (?::uuid is null or id>?) order by id limit 100",report,after,after);
             if(rows.isEmpty()) break;
             for(var row:rows) {
                 var item=mapProjection(row);
@@ -205,12 +223,14 @@ public class ReviewWorkspaceRepository {
         dsl.execute("update report_query_projection_state set ready=true where report_id=?",report);
     }
 
+    // (report_id,item_id) 同时是投影主键和指向原条目的外键。单个快照内，
+    // 等量即可证明无缺项，避免新报告统计信息尚未刷新时对整个视图作嵌套反连接。
     public boolean projectionReady(UUID report) {
         return Boolean.TRUE.equals(dsl.fetchOne("""
                 select exists(select 1 from report_query_projection_state s where report_id=? and ready and schema_version=1
                   and file_count=(select count(*) from report_file_contexts f where f.report_id=s.report_id)
-                  and not exists(select 1 from report_review_items i left join report_item_query_projections p
-                    on p.report_id=i.report_id and p.item_id=i.id where i.report_id=s.report_id and p.item_id is null)) as ready
+                  and (select count(*) from report_review_items i where i.report_id=s.report_id)
+                    = (select count(*) from report_item_query_projections p where p.report_id=s.report_id)) as ready
                 """,report).get("ready",Boolean.class));
     }
 
@@ -221,7 +241,7 @@ public class ReviewWorkspaceRepository {
     public ReviewItemQuery.Result page(UUID report,ReviewItemQuery query) {
         var sql=ReviewQuerySql.from(report,query);
         requireProjection(report);
-        String join=" from report_review_items i join report_item_query_projections p on p.report_id=i.report_id and p.item_id=i.id where ";
+        String join=" from report_review_items_current i join report_item_query_projections p on p.report_id=i.report_id and p.item_id=i.id where ";
         var counts=dsl.fetchOne("""
                 select count(*) as total,count(*) filter(where i.review_state='PENDING_REVIEW') as pending,
                     count(*) filter(where i.review_state='TO_FIX') as to_fix,count(*) filter(where i.review_state='EXCLUDED') as excluded,
@@ -256,6 +276,7 @@ public class ReviewWorkspaceRepository {
     public List<Map<String,Object>> inheritanceItems(UUID reportId) {
         return dsl.fetch("""
                 select i.id,i.origin,i.identity_hash,i.evidence_hash,i.review_state,i.restore_state,
+                    i.source_ref_id, i.original_snapshot#>>'{evidence,evidenceSha256}' as fixed_kb_hash,
                     i.exclusion_reason,i.exclusion_reason_en,i.title,i.title_en,i.relative_path,
                     i.start_line,i.start_column,i.end_line,i.end_column,i.source_content_hash,
                     i.snippet_hash,i.manual_details,i.created_by,
@@ -268,7 +289,7 @@ public class ReviewWorkspaceRepository {
                            'migrationInputSourceRevisionId',i.original_snapshot->'migrationInputSourceRevisionId',
                            'migrationResultCommit',i.original_snapshot->'migrationResultCommit')) end as original_snapshot,
                 """ + MANUAL_DECISION + """
-                from report_review_items i where i.report_id=? order by i.created_at,i.id
+                from report_review_items_current i where i.report_id=? order by i.created_at,i.id
                 """, reportId).map(this::mapProjection);
     }
 
@@ -277,7 +298,7 @@ public class ReviewWorkspaceRepository {
         return dsl.fetch("""
                 select i.id,i.origin,i.source_type,i.source_ref_id,i.original_snapshot,
                     i.title,i.relative_path,i.start_line,i.end_line,i.review_state,r.project_id
-                from report_review_items i join report_review_runs r on r.report_id=i.report_id
+                from report_review_items_current i join report_review_runs r on r.report_id=i.report_id
                 where i.report_id=? order by i.created_at,i.id
                 """,reportId).map(this::mapProjection);
     }
@@ -417,16 +438,14 @@ public class ReviewWorkspaceRepository {
                 insert into report_fix_list_confirmations(id,report_id,draft_version,item_count,reviewed_item_count,confirmed_by)
                 values(?,?,?,?,?,?)
                 """,id,draft.reportId(),draft.version(),toFix,total,actorId);
-        Map<String,Object> display=new LinkedHashMap<>();
-        for(var item:items(draft.reportId())) display.put(item.get("id").toString(),Map.of(
-                "displayEvidence",item.getOrDefault("displayEvidence",List.of()),
-                "displayEvidenceOrigin",item.getOrDefault("displayEvidenceOrigin","READ_TIME")));
-        // 保留已发布的 snake_case 快照契约，仅附加独立展示字段，不改原始事实。
-        dsl.execute("""
+        int frozen=dsl.execute("""
                 insert into report_fix_list_items(confirmation_id,report_id,item_id,review_state,snapshot)
-                select ?,report_id,id,review_state,to_jsonb(report_review_items) || coalesce(?::jsonb->(id::text),'{}'::jsonb)
-                from report_review_items where report_id=?
-                """,id,json(display),draft.reportId());
+                select ?,i.report_id,i.id,i.review_state,to_jsonb(i) ||
+                    jsonb_build_object('displayEvidence',p.display_evidence,'displayEvidenceOrigin',p.display_evidence_origin)
+                from report_review_items_current i join report_item_query_projections p
+                  on p.report_id=i.report_id and p.item_id=i.id where i.report_id=?
+                """,id,draft.reportId());
+        if(frozen!=total) throw new IllegalStateException("REPORT_CONFIRMATION_INCOMPLETE");
         dsl.execute("""
                 update report_review_drafts set current_confirmation_id=?,review_revision=review_revision+1,updated_at=now()
                 where report_id=?

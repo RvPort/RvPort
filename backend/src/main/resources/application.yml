@@ -133,8 +133,8 @@ rvport:
     scanner-root: ${RVPORT_KB_SCAN_SCANNER_ROOT:./tools/kb-scanner}
     ruleset-path: ${RVPORT_KB_SCAN_RULESET_PATH:rulesets/riscv-porting}
     output-dir: ${RVPORT_KB_SCAN_OUTPUT_DIR:./backend/runtime/kb-scans}
-    timeout-seconds: ${RVPORT_KB_SCAN_TIMEOUT_SECONDS:1800}
-    max-output-bytes: ${RVPORT_KB_SCAN_MAX_OUTPUT_BYTES:10485760}
+    timeout-seconds: ${RVPORT_KB_SCAN_TIMEOUT_SECONDS:10800}
+    max-output-bytes: ${RVPORT_KB_SCAN_MAX_OUTPUT_BYTES:0}
     language: ${RVPORT_KB_SCAN_LANGUAGE:c,cpp}
     memory-limit-mib: ${RVPORT_KB_SCAN_MEMORY_LIMIT_MIB:2048}
     source-arch: ${RVPORT_KB_SCAN_SOURCE_ARCH:x86}

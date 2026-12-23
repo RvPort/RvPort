@@ -227,3 +227,18 @@ databaseChangeLog:
   - include:
       file: changes/0150-optimize-repair-kind.sql
       relativeToChangelogFile: true
+  - include:
+      file: changes/0147-kb-report-storage.sql
+      relativeToChangelogFile: true
+  - include:
+      file: changes/0148-report-migration-state.sql
+      relativeToChangelogFile: true
+  - include:
+      file: changes/0149-frozen-kb-evidence.sql
+      relativeToChangelogFile: true
+  - include:
+      file: changes/0150-report-input-projection.sql
+      relativeToChangelogFile: true
+  - include:
+      file: changes/0151-kb-schema-v3.sql
+      relativeToChangelogFile: true

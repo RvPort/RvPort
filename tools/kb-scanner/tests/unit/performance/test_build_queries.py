@@ -10,6 +10,25 @@ from tests.unit.projection_reachability.test_build_reachability import fixture
 
 
 class BuildQueryTests(unittest.TestCase):
+    def test_repeated_items_share_selection_and_preserve_exact_source_identity(self):
+        facts, knowledge = fixture()
+        source = facts.entities[1]
+        items = tuple(replace(facts.facts[1], id=stable_id("repeat", i),
+                              canonical_value="./" + source.name,
+                              metadata={"conditionGroup":"group","role":"x86","selectionStatus":"selected"})
+                      for i in range(30))
+        result = BuildSelectionAnalyzer()._analyze(context(), replace(facts, facts=items), knowledge)
+        branches = [n for n in result.value.entities if n.kind == "build_branch"]
+        self.assertEqual(len(branches), 1)
+        selected = [r for r in result.value.relations if r.target_id == branches[0].id]
+        self.assertEqual(len(selected), 1)
+        uses = [r for r in result.value.relations if r.source_id == branches[0].id]
+        self.assertEqual(len(uses), len(items))
+        self.assertEqual({r.target_id for r in uses}, {source.id})
+        paths = [p for p in result.value.proof_paths if p.target_id == source.id]
+        self.assertEqual(len(paths), len(items))
+        self.assertEqual({p.relation_ids[0] for p in paths}, {selected[0].id})
+
     def test_unreferenced_facts_are_not_matched(self):
         facts, knowledge = fixture(pattern=False)
         with patch('kb_scanner.analyzers.build_selection._knowledge_matches', side_effect=AssertionError('no reachable source')):

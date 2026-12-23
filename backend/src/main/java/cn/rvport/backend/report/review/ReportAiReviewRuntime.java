@@ -68,12 +68,13 @@ public class ReportAiReviewRuntime {
         try {
             // 投影：manifest SCANNER/KB_FINDING 条目 → v2 findings；骨架取 KB 原产 scan-result.json
             // （技能 --input-only 预检要求 scan/project/diagnostics 顶层键——纯合成文档会被拒收 INPUT_INVALID）
-            var baseResult=loadBaseScanResult(manifest.items(),context);
-            var projected=ExecutorEnhancementProjector.project(manifest.items(),mapper,baseResult);
-            if(projected.path("findings").size()==0) {
+            if(manifest.items().stream().allMatch(item -> ExecutorEnhancementProjector.findingId(item).isBlank())) {
                 return new Reviewed(List.of(),Map.of("execution","NOT_REQUIRED","expected",0,"valid",0,
                         "skippedInheritedExcluded",manifest.items().size()),List.of());
             }
+            var baseResult=loadBaseScanResult(manifest.items(),context);
+            var inputDir=java.nio.file.Files.createDirectories(workspace.resolve("input"));
+            var reader=new cn.rvport.backend.kb.KbEvidenceReader(dsl,mapper);
             // 源码快照物化（manifest.source.files 的 artifact → source/{path}）
             var sourceRoot=workspace.resolve("source");java.nio.file.Files.createDirectories(sourceRoot);
             // CommandFactory 对 input/baseline/source/output/.prompt.txt 全部 bind——目录必须存在
@@ -82,14 +83,16 @@ public class ReportAiReviewRuntime {
                 var target=sourceRoot.resolve(file.path()).normalize();
                 if(!target.startsWith(sourceRoot)) continue;
                 java.nio.file.Files.createDirectories(target.getParent());
-                try(var input=artifacts.download(file.artifactId()).resource().getInputStream()) {
-                    input.transferTo(java.nio.file.Files.newOutputStream(target));
+                try(var input=artifacts.download(file.artifactId()).resource().getInputStream();
+                    var output=java.nio.file.Files.newOutputStream(target)) {
+                    input.transferTo(output);
                 }
             }
-            // 输入文件落位
-            var inputDir=workspace.resolve("input");java.nio.file.Files.createDirectories(inputDir);
-            java.nio.file.Files.writeString(inputDir.resolve("scan-result.json"),
-                    mapper.writeValueAsString(projected),java.nio.charset.StandardCharsets.UTF_8);
+            if(ExecutorEnhancementProjector.write(manifest.items(),mapper,baseResult,reader,
+                    inputDir.resolve("scan-result.json"))==0) {
+                return new Reviewed(List.of(),Map.of("execution","NOT_REQUIRED","expected",0,"valid",0,
+                        "skippedInheritedExcluded",manifest.items().size()),List.of());
+            }
             // 技能经镜像内置路径加载（对齐独立增强链/verify 链）——workspace 复制方案不可行：
             // CommandFactory 的 bind 清单不含 workspace 根，复制进 workspace 的目录容器内不可见。
             // entrypoint.sh 读 /app/.prompt.txt 作为 pi 的用户指令（缺失 → pi 收到空 prompt）
@@ -107,7 +110,7 @@ public class ReportAiReviewRuntime {
                     "AI_MIGRATION_SKILL_PATH",cn.rvport.backend.ai.enhancement.AiEnhancementScanRuntime.ENHANCE_SKILL_PATH);
             var resultFile=executorRuntime.execute(workspace,ids,context,cn.rvport.backend.ai.migration.executor.ExecutorContainerService.CancellationToken.none(),modelEnv);
             // 翻译回 Reviewed
-            var enhanced=mapper.readTree(java.nio.file.Files.readString(resultFile,java.nio.charset.StandardCharsets.UTF_8));
+            var enhanced=cn.rvport.backend.ai.enhancement.EnhancementStream.read(resultFile,mapper,true).projection();
             return ExecutorEnhancementTranslator.translate(manifest.items(),enhanced,mapper);
         } finally {
             // workspace 清理（best-effort；执行器容器已由框架回收）
@@ -129,7 +132,7 @@ public class ReportAiReviewRuntime {
                         """,item.sourceRunId());
                 if(row==null) continue;
                 try(var input=artifacts.download(row.get("stored_artifact_id",UUID.class)).resource().getInputStream()) {
-                    return mapper.readTree(input.readAllBytes());
+                    return ExecutorEnhancementProjector.skeleton(input,mapper);
                 }
             } catch(IOException downloadFailed) {
                 context.log(TaskLogType.STDERR,"KB 原产产物读取失败，投影退回合成骨架 / KB artifact unavailable; falling back to synthetic skeleton");

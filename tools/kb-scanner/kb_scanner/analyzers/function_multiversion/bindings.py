@@ -6,6 +6,8 @@
 2. proof 绑定——复用 base 里已完成的 proof，验证链完整后把选择状态写入组的
    bindings，但 runtimeVersionSelection 恒为 unknown（不宣称运行时行为）。
 """
+from ...graph import catalog as graph_catalog
+from ...spool import record_index, by_id
 from bisect import bisect_right
 from collections import defaultdict
 
@@ -19,7 +21,7 @@ def associate(catalog, snapshot, base, budget):
     issues 为问题码集合。副作用：就地写入 group["dependencies"]、group["bindings"]，
     预算超限时回写组级 reasonCodes 并把过于乐观的状态退回 unknown。
     """
-    evidence = {e.id: e for e in snapshot.evidence}
+    evidence = record_index(snapshot.evidence)
     intervals, attributes = defaultdict(list), defaultdict(list)
     for group in catalog["groups"]:
         # 属性事实ID -> 组 的倒排，供第二遍按 factId 找组。
@@ -38,7 +40,7 @@ def associate(catalog, snapshot, base, budget):
         starts[key] = [v[0] for v in values]
     count, links, issues, bound = 0, [], set(), defaultdict(list)
     # 按 fact ID 排序遍历非声明类事实：声明/语义事实不属于"函数体内依赖"。
-    for fact in sorted(snapshot.facts, key=lambda item: item.id):
+    for fact in by_id(snapshot.facts):
         if fact.kind in {"function_declaration", "function_semantics"}:
             continue
         # 单一 context 才算有配置，否则标 source-unconfigured。
@@ -70,8 +72,8 @@ def associate(catalog, snapshot, base, budget):
         if issues:
             break
     # Exact fact endpoints only. A selected file is not a selected runtime clone.
-    relations = {r.id: r for r in base.relations}
-    entities = {e.id for e in base.entities}
+    relations = graph_catalog.lookup(base.relations)
+    entities = graph_catalog.lookup(base.entities)
     # 第二遍：按 proof 终点的 factId 找到关联组（属性直达 或 范围绑定）。
     for proof in sorted(base.proof_paths, key=lambda item: item.id):
         if not proof.relation_ids:

@@ -274,13 +274,14 @@ public class ManagedSourceGit {
         }
     }
 
-    private void validateSize(Path repository,List<Entry> entries) {
+    public long validateSize(Path repository,List<Entry> entries) {
         long total=0;
         for(var entry:entries) {
             long size=size(repository,entry.blob());
             if(size>MAX_FILE_BYTES || (total+=size)>MAX_TREE_BYTES) throw tooLarge();
             if(size<1024) rejectLfsAt(blob(repository,entry.blob()),entry.path());
         }
+        return total;
     }
     private long size(Path repository,String object) {
         return Long.parseLong(text(git.run(repository,null,4096,"cat-file","-s",object)));

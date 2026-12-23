@@ -90,7 +90,8 @@ class TreeSitterCppAdapter:
         """
         source_path = (workspace_root / relative_path).resolve()
         try:
-            source = source_path.read_bytes()
+            with source_path.open("rb") as stream:
+                source = stream.read(MAX_FILE_BYTES + 1)
         except OSError as exc:
             diagnostic = Diagnostic(
                 code="tree-sitter.read-failed",
@@ -131,6 +132,8 @@ class TreeSitterCppAdapter:
                         **({"test_record_limit": test_record_limit} if test_record_limit < 10000 else {}),
                     )
                 )
+        except MemoryError:
+            raise
         except Exception as exc:  # noqa: BLE001 - adapter initialization failure is isolated
             diagnostic = Diagnostic(
                 code="tree-sitter.initialization-failed",

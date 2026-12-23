@@ -87,7 +87,13 @@ public record RvPortProperties(
             Integer contextLines,
             Integer memoryLimitMib
     ) {
+        public static int timeoutOrDefault(Integer seconds) {
+            return seconds != null && seconds > 0 ? seconds : 10_800;
+        }
+
         public KbScan {
+            if (maxOutputBytes == null) maxOutputBytes = 0L;
+            if (maxOutputBytes < 0) throw new IllegalArgumentException("RVPORT_KB_SCAN_MAX_OUTPUT_BYTES must be non-negative");
             sourceArch = Bitcode.defaultText(sourceArch, "x86");
             // kb-scanner 进程级内存硬闸门（KB_SCANNER_MEMORY_LIMIT_MIB → RLIMIT_AS）。
             // 缺省 2048：超限分配在扫描器内转 FATAL 诊断（pipeline.memory-budget-exceeded）

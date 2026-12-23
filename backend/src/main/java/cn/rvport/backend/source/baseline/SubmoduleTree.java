@@ -51,6 +51,32 @@ public class SubmoduleTree {
         String raw;
         try { raw = text(process.run(repository, null, 1024 * 1024, "config", "--null", "--blob", commit + ":.gitmodules", "--list")); }
         catch (IllegalStateException ex) { throw invalid(); }
+        return parse(raw, false);
+    }
+
+    /** 读取暂存区内的普通配置文件，不加载 include 或运行更新命令。 */
+    public Map<String,Map<String,String>> archiveSections(Path file) {
+        return parse(text(process.run(null,null,1024*1024,"config","--no-includes","--file",
+                file.toAbsolutePath().toString(),"--null","--list")), true);
+    }
+
+    public void removeSection(Path file, String section) {
+        process.run(null,null,4096,"config","--no-includes","--file",file.toString(),"--remove-section",section);
+    }
+
+    public String lockedUrl(Path repository,String commit,String path) {
+        var matches=configuration(repository,commit).values().stream().filter(s->path.equals(s.get("path"))).toList();
+        if (matches.size()!=1) throw invalid();
+        return matches.getFirst().get("url");
+    }
+
+    public String lockedCommit(Path repository,String commit,String path) {
+        return entries(repository,commit,true).stream()
+                .filter(e->e.mode.equals("160000") && e.type.equals("commit") && path.equals(e.path))
+                .map(ObjectEntry::object).findFirst().orElseThrow(SubmoduleTree::invalid);
+    }
+
+    private Map<String, Map<String,String>> parse(String raw, boolean archive) {
         Map<String, Map<String, String>> result = new LinkedHashMap<>();
         for (String entry : raw.split("\0")) {
             if (entry.isEmpty()) continue;
@@ -60,6 +86,7 @@ public class SubmoduleTree {
             int last = key.lastIndexOf('.');
             if (last <= 10) throw invalid();
             String field = key.substring(last + 1), name = key.substring(0, last);
+            if (archive && field.equals("update") && entry.substring(newline+1).startsWith("!")) throw invalid();
             Map<String, String> fields = result.computeIfAbsent(name, ignored -> new LinkedHashMap<>());
             if ((field.equals("path") || field.equals("url")) && (newline < 0 || fields.putIfAbsent(field, entry.substring(newline + 1)) != null)) throw invalid();
         }
@@ -101,7 +128,7 @@ public class SubmoduleTree {
         try {
             Files.write(file, input);
             for (String section : configuration(repository, commit).keySet())
-                process.run(null, null, 4096, "config", "--file", file.toString(), "--remove-section", section);
+                removeSection(file, section);
             byte[] content = Files.readAllBytes(file);
             return new String(content, StandardCharsets.UTF_8).isBlank() ? new byte[0] : content;
         } finally { Files.deleteIfExists(file); }

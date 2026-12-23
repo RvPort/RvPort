@@ -111,35 +111,28 @@ public class AiEnhancementScanService {
         context.log(cn.rvport.backend.task.TaskLogType.STDOUT,
                 "MODEL_EXECUTION stage=REPORT_AI_REVIEW modelProfileId=" + config.modelProfile().getId());
         // 投影：SCAN_RESULT_JSON artifact → /app/input/scan-result.json
-        byte[] scanResult = loadScanResult(input.scanRunId());
+
         UUID workspaceId = UUID.randomUUID();
         Path workspace = Path.of(executorProperties.workspaceRoot(), "enhancement-" + workspaceId);
-        Path sourceSnapshot = locateSourceSnapshot(input);
-        runtime.projectInput(workspace, scanResult, sourceSnapshot);
         try {
+            prepare(input,workspace,context);
             Path resultFile = runtime.execute(workspace, new AiEnhancementScanRuntime.UUIDs(context.task().id(), input.runId()),
                     context, ExecutorContainerService.CancellationToken.none(), modelEnvironment);
             // 产物落 stored_artifacts（独立链不写建议表：report_id/item_id FK 指向报告域，
             // 增强扫描时报告尚不存在——真机 FK 违规教训；建议由 AI_ENHANCED 报告生成时投影产物产生）。
-            JsonNode enhanced;
-            try {
-                enhanced = mapper.readTree(java.nio.file.Files.readString(resultFile));
-            } catch (IOException parseFailure) {
-                throw new IOException("AI_ENHANCE_SCAN_OUTPUT_INVALID", parseFailure);
-            }
-            byte[] enhancedBytes = Files.readAllBytes(resultFile);
+            var enhanced=EnhancementStream.read(resultFile,mapper,false);
+            int total=enhanced.total(), reviewed=enhanced.reviewed();
             var summary = new LinkedHashMap<String, Object>();
-            int total = 0; int reviewed = 0;
-            for (JsonNode f : enhanced.path("findings")) {
-                total++;
-                if (!f.path("extensions").path("org.rvport.kb-scanner.enhance-review").isMissingNode()) reviewed++;
-            }
             summary.put("findings", total);
             summary.put("reviewed", reviewed);
             summary.put("scanRunId", input.scanRunId().toString());
-            var artifact = artifacts.store(new cn.rvport.backend.artifact.StoredArtifactCreateCommand(
+            var artifact = Files.size(resultFile)>65536
+                    ? artifacts.storeFile(input.projectId(),context.task().id(),
+                        cn.rvport.backend.artifact.StoredArtifactOwnerType.AI_ENHANCE_SCAN,input.runId(),RESULT_ARTIFACT_TYPE,
+                        resultFile,"application/json",summary,"json",context)
+                    : artifacts.store(new cn.rvport.backend.artifact.StoredArtifactCreateCommand(
                     input.projectId(), context.task().id(), cn.rvport.backend.artifact.StoredArtifactOwnerType.AI_ENHANCE_SCAN,
-                    input.runId(), RESULT_ARTIFACT_TYPE, "application/json", enhancedBytes,
+                    input.runId(), RESULT_ARTIFACT_TYPE, "application/json", smallFile(resultFile),
                     Map.copyOf(summary), "json"), context);
             UUID artifactId = artifact.id();
             context.publish(() -> {
@@ -160,6 +153,20 @@ public class AiEnhancementScanService {
                 // 发布失败不掩盖原始失败
             }
             throw failure;
+        } finally {
+            if (Files.isDirectory(workspace)) {
+                try (var paths=Files.walk(workspace)) {
+                    paths.sorted(java.util.Comparator.reverseOrder()).forEach(path -> path.toFile().delete());
+                }
+            }
+        }
+    }
+
+    private static byte[] smallFile(Path path) throws IOException {
+        try (var in=Files.newInputStream(path)) {
+            byte[] bytes=in.readNBytes(65537);
+            if (bytes.length>65536) throw new IOException("AI_ENHANCE_SCAN_OUTPUT_INVALID");
+            return bytes;
         }
     }
 
@@ -190,9 +197,10 @@ public class AiEnhancementScanService {
 
     private static boolean isBlank(String value) { return value == null || value.isBlank(); }
 
-    private byte[] loadScanResult(UUID scanRunId) throws java.io.IOException {
+    private void prepare(AiEnhancementScanInput task,Path workspace,TaskExecutionContext context) throws IOException {
+        UUID scanRunId=task.scanRunId();
         var row = dsl.fetchOne("""
-                select stored_artifact_id from kb_scan_artifacts
+                select stored_artifact_id,schema_version from kb_scan_artifacts
                 where scan_run_id=? and artifact_type='SCAN_RESULT_JSON' and stored_artifact_id is not null
                 """, scanRunId);
         if (row == null) {
@@ -200,18 +208,74 @@ public class AiEnhancementScanService {
                     "扫描运行无 SCAN_RESULT_JSON 产物", Map.of());
         }
         try (var in = artifacts.download(row.get("stored_artifact_id", UUID.class)).resource().getInputStream()) {
-            return in.readAllBytes();
+            Path root=locateSourceSnapshot(task);
+            if ("3.0".equals(row.get("schema_version",String.class))) {
+                if (root==null) throw new IOException("AI_ENHANCE_SCAN_SOURCE_MISSING");
+                runtime.projectInput(workspace,new byte[0],root);
+                var header=cn.rvport.backend.report.review.ExecutorEnhancementProjector.skeleton(in,mapper);
+                writeStandalone(task,workspace,header,context);
+            } else {
+                byte[] prefix=in.readNBytes(65536);
+                runtime.projectInput(workspace,prefix,root);
+                if (prefix.length==65536) {
+                    try (var target=Files.newOutputStream(workspace.resolve("input/scan-result.json"),
+                            java.nio.file.StandardOpenOption.APPEND)) {
+                        in.transferTo(target);
+                    }
+                }
+            }
         } catch (java.io.IOException ex) {
+            if (ex.getMessage()!=null && ex.getMessage().startsWith("AI_ENHANCE_SCAN")) throw ex;
             throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "AI_ENHANCE_SCAN_SCAN_RESULT_UNREADABLE",
                     "扫描产物读取失败", Map.of());
+        }
+    }
+
+    private void writeStandalone(AiEnhancementScanInput task,Path workspace,
+            com.fasterxml.jackson.databind.node.ObjectNode header, TaskExecutionContext context) throws IOException {
+        var version=dsl.fetchOptional("""
+                select id,finding_count,source_manifest_sha256 from kb_result_versions
+                where scan_run_id=? and source_revision_id=? and project_id=? and state='PUBLISHED' and schema_version='3.0'
+                """,task.scanRunId(),task.sourceRevisionId(),task.projectId())
+                .orElseThrow(()->new IOException("AI_ENHANCE_SCAN_VERSION_MISMATCH"));
+        UUID id=version.get("id",UUID.class);
+        if (!"3.0".equals(header.path("schemaVersion").asText()) ||
+                !header.at("/scan/sourceManifestSha256").asText().equals(version.get("source_manifest_sha256",String.class)))
+            throw new IOException("AI_ENHANCE_SCAN_VERSION_MISMATCH");
+        header.put("schemaVersion","2.0");
+        ((com.fasterxml.jackson.databind.node.ObjectNode)header.get("scan")).remove("sourceManifestSha256");
+        var reader=new cn.rvport.backend.kb.KbEvidenceReader(dsl,mapper);
+        try (var output=mapper.getFactory().createGenerator(workspace.resolve("input/scan-result.json").toFile(),
+                com.fasterxml.jackson.core.JsonEncoding.UTF8)) {
+            var adapter=new cn.rvport.backend.kb.KbSkillWriter(output,workspace.resolve("source"),reader,id);
+            output.writeStartObject();
+            for (var pair:header.properties()) output.writeObjectField(pair.getKey(),pair.getValue());
+            output.writeArrayFieldStart("findings");
+            long count=0;
+            while (count<version.get("finding_count",Long.class)) {
+                context.throwIfCancellationRequested();
+                var selected=dsl.fetch("""
+                    select finding_id,scanner_id from kb_finding_index
+                    where version_id=? and ordinal>=? order by ordinal limit 128
+                    """,id,count);
+                if (selected.isEmpty()) throw new IOException("AI_ENHANCE_SCAN_VERSION_MISMATCH");
+                for (var entry:selected) {
+                    var finding=reader.reconstruct(id,entry.get("finding_id",UUID.class),false);
+                    if (!entry.get("scanner_id").equals(finding.get("id"))) throw new IOException("AI_ENHANCE_SCAN_VERSION_MISMATCH");
+                    adapter.write(finding);
+                    count++;
+                }
+            }
+            output.writeEndArray();
+            output.writeEndObject();
         }
     }
 
     private Path locateSourceSnapshot(AiEnhancementScanInput input) {
         // 源码快照：SourceRevision → workspace 目录（照报告复核快照布局）。缺省 null（技能仅用内嵌 context）
         var row = dsl.fetchOne("""
-                select w.repository_path from source_workspaces w
-                join source_revisions r on r.id=? where w.project_id=r.project_id and w.state='READY'
+                select r.working_copy_path as repository_path from source_revisions r
+                where r.id=?
                 """, input.sourceRevisionId());
         if (row == null) return null;
         Path repo = Path.of(row.get("repository_path", String.class));

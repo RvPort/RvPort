@@ -140,7 +140,7 @@
 | `POST` | `/api/projects/{projectId}/rechecks/latest` | [SourceController.java](../src/main/java/cn/rvport/backend/source/SourceController.java) |
 | `GET` | `/api/rechecks/{recheckRunId}/diff-items` | [SourceController.java](../src/main/java/cn/rvport/backend/source/SourceController.java) |
 | `GET` | `/api/rechecks/{recheckRunId}/diff-items/{diffItemId}` | [SourceController.java](../src/main/java/cn/rvport/backend/source/SourceController.java) |
-| `POST` | `/api/projects/{projectId}/sources/archive` | [SourceController.java](../src/main/java/cn/rvport/backend/source/SourceController.java) |
+| `POST` | `/api/projects/{projectId}/sources/archive` | [SourceController.java](../src/main/java/cn/rvport/backend/source/SourceController.java) · [含 Git 元数据的压缩包与故障排查](Git子模块展开与来源契约.md#源码压缩包上传) |
 | `POST` | `/api/projects/{projectId}/sources/git-sync` | [SourceController.java](../src/main/java/cn/rvport/backend/source/SourceController.java) |
 | `POST` | `/api/projects/{projectId}/sources/{sourceRevisionId}/activate` | [SourceController.java](../src/main/java/cn/rvport/backend/source/SourceController.java) |
 | `GET` | `/api/projects/{projectId}/script-executions` | [ScriptExecutionController.java](../src/main/java/cn/rvport/backend/task/ScriptExecutionController.java) |

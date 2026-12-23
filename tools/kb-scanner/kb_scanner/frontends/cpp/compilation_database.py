@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import shlex
 from pathlib import Path
+from ...exclusion import ExclusionPolicy, compilation_entry_allowed
 
 from ...core import (
     CompilationUnitContext,
@@ -36,6 +37,7 @@ class CompilationDatabaseReader:
         self,
         path: Path | None,
         project_root: Path,
+        policy: ExclusionPolicy | None = None,
     ) -> StageResult[tuple[CompilationUnitContext, ...]]:
         """读取并校验编译数据库，返回排序后的编译单元上下文元组。
 
@@ -54,6 +56,8 @@ class CompilationDatabaseReader:
             return StageResult(value=None, status=CompletionStatus.UNAVAILABLE, diagnostics=(diagnostic,))
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
+        except MemoryError:
+            raise
         except Exception as exc:  # noqa: BLE001 - invalid external input is a supported path
             return _unavailable("compilation-database.invalid-json", f"Compilation database is invalid: {type(exc).__name__}")
         if not isinstance(payload, list):
@@ -86,6 +90,8 @@ class CompilationDatabaseReader:
                 )
                 continue
 
+            if policy is not None and not compilation_entry_allowed(entry, path, root, policy):
+                continue
             tokens, raw_command, token_error = _entry_tokens(entry)
             if token_error is not None:
                 diagnostics.append(_entry_diagnostic("compilation-database.invalid-command", entry_index, token_error))

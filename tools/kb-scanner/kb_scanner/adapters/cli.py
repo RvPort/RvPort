@@ -11,6 +11,7 @@ import argparse
 from pathlib import Path
 
 from .. import __version__
+from ..exclusion import ExclusionPolicy
 from ..bundle import BundleError, load_bundle_descriptor
 from ..core import CompletionStatus, Diagnostic, DiagnosticSeverity, ScanContext, ScanRequest, StageResult
 from ..frontends.cpp.compilation_database import CompilationDatabaseReader
@@ -24,7 +25,7 @@ def scan_request_from_namespace(args: argparse.Namespace) -> ScanRequest:
         output_path=args.output,
         languages=_split_csv(args.language),
         excludes=_split_csv(args.exclude),
-        exclude_paths=tuple(item.strip() for item in args.exclude_path if item.strip()),
+        exclude_paths=tuple(args.exclude_path),
         formats=_split_csv(args.format),
         context_infer=args.context_infer,
         target_arch=args.target_arch,
@@ -53,6 +54,10 @@ class StagedContextFactory:
         syntax_scan（纯语法扫描）。编译数据库缺失不阻断（仅诊断降级为
         partial），但输入目录/规则包无效直接 FAILED。
         """
+        try:
+            policy = ExclusionPolicy(request.excludes, request.exclude_paths)
+        except ValueError as exc:
+            return _failed("context.exclusion-invalid", str(exc))
         root = Path(request.input_path).resolve()
         rule_dir = Path(request.rules_path).resolve()
         output_dir = Path(request.output_path).resolve()
@@ -65,8 +70,9 @@ class StagedContextFactory:
         candidate = Path(request.compile_commands_path).resolve() if request.compile_commands_path else root / "compile_commands.json"
         # 编译数据库缺省位置是输入根下的 compile_commands.json；
         # "compilation-database.missing" 诊断被过滤（缺失不算错误），其余诊断保留。
-        database = self._database.read(candidate if candidate.exists() else None, root)
-        contexts = database.value or ()
+        database = self._database.read(candidate if candidate.exists() else None, root, policy=policy)
+        contexts = tuple(unit for unit in (database.value or ())
+                         if unit.path.is_relative_to(root) and not policy.matches(unit.path.relative_to(root).as_posix()))
         diagnostics = tuple(
             item for item in database.diagnostics if item.code != "compilation-database.missing"
         )
@@ -80,8 +86,8 @@ class StagedContextFactory:
                 output_dir=output_dir,
                 rule_dir=rule_dir,
                 languages=request.languages,
-                excludes=request.excludes,
-                exclude_paths=request.exclude_paths,
+                excludes=policy.names,
+                exclude_paths=policy.paths,
                 formats=request.formats,
                 context_infer=request.context_infer,
                 target_arch=request.target_arch,

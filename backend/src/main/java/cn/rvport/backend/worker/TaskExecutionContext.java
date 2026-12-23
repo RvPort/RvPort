@@ -19,6 +19,10 @@ public interface TaskExecutionContext {
 
     void progress(int progress, String message);
 
+    default void progress(int progress, String message, String messageEn) {
+        progress(progress, message);
+    }
+
     Optional<TaskLogResponse> log(TaskLogType logType, String content);
 
     /** A short database-only publication; never wrap external execution or uploads. */

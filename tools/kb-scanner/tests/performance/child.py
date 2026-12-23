@@ -9,6 +9,9 @@ from pathlib import Path
 
 from kb_scanner.adapters.cli import StagedContextFactory
 from kb_scanner.core import ScanRequest
+from kb_scanner.intermediate import IntermediateStore
+from kb_scanner.scratch import scratch
+from kb_scanner.working_set import MemoryBudget, effective_limit, configured_limit
 from kb_scanner.pipeline.default import create_default_profile
 from kb_scanner.pipeline.orchestrator import StagedPipelineRunner
 from tests.performance.observation import observe
@@ -49,7 +52,9 @@ def main():
     if args.profile:
         profile = replace(profile, analyzer=ProfiledAnalyzer(profile.analyzer, Path(args.output).parent / "profile.pstats"))
         runner = StagedPipelineRunner(profile)
-    result = runner.run(context.value, context.diagnostics)
+    with scratch((args.source, args.output, request.rules_path), emit) as directory:
+        with IntermediateStore(directory, MemoryBudget(effective_limit(configured_limit()))):
+            result = runner.run(context.value, context.diagnostics)
     emit({"event": "resource", "maxRssKiB": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
           "exitCode": result.exit_code})
     faulthandler.cancel_dump_traceback_later()

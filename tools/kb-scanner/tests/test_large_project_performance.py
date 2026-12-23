@@ -14,10 +14,14 @@ ROOT = Path(__file__).resolve().parents[1]
 class PerformanceCompatibilityTests(unittest.TestCase):
     def test_container_command_enforces_isolation_and_exit_propagation(self):
         launcher = (ROOT / "tests/run-performance-container.ps1").read_text()
-        for fragment in ("'--cpus', '2'", "'--memory', '2g'", "'--memory-swap', '2g'",
+        for fragment in ("$cpus = if ($Profile -and $env:RVPORT_KB_SCANNER_TEST_CPUS) "
+                         "{ $env:RVPORT_KB_SCANNER_TEST_CPUS } else { '2' }",
+                         "'--cpus', $cpus", "'--env', 'RVPORT_KB_SCANNER_TEST_CPUS'",
+                         "'--env', 'TMPDIR=/scratch'", "'--volume', '/scratch'",
+                         "'--memory', '2g'", "'--memory-swap', '2g'",
                          "'--network', 'none'", "'--read-only'", "'--cap-drop', 'ALL'",
                          "target=/fixture,readonly", "target=/workspace/tools/kb-scanner,readonly",
-                         "$scanExit = $LASTEXITCODE", "exit $scanExit", "docker rm -f $createdId",
+                         "$scanExit = $LASTEXITCODE", "exit $scanExit", "docker rm -fv $createdId",
                          "{{json .State}}", "if ($Profile)"):
             self.assertIn(fragment, launcher)
         self.assertNotIn("compose", launcher.lower())
@@ -35,5 +39,10 @@ class PerformanceCompatibilityTests(unittest.TestCase):
                                              timeout_seconds=60)
                 self.assertEqual(0, result.returncode, result)
                 payload = json.loads((out / "scan-result.json").read_text())
+                scope = payload["summary"]["extensions"].pop("org.rvport.kb-scanner.scan-scope")
+                self.assertEqual("kb-exclusion-v1", scope["version"])
+                self.assertIsNone(scope["excludedDescendantFileCount"])
+                if not payload["summary"]["extensions"]:
+                    del payload["summary"]["extensions"]
                 digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
                 self.assertEqual(expected[version], digest)
