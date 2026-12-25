@@ -40,7 +40,7 @@ public class ManagedSourceGit {
         if(parent!=null) SourceWorkspace.requireCommit(parent);
         if(message==null || message.isBlank() || message.length()>4096) throw invalid();
         long[] budget={0,0};
-        String tree=writeTree(repository,source,budget);
+        String tree=writeTree(repository,source,budget,true);
         if(parent!=null && tree.equals(tree(repository,parent))) return new Prepared(parent,tree,false);
         var args=new ArrayList<>(List.of("commit-tree",tree));
         if(parent!=null) { args.add("-p");args.add(parent); }
@@ -164,7 +164,7 @@ public class ManagedSourceGit {
         long[] budget={0,0};
         try(var root=new ByteArrayOutputStream()) {
             for(String part:List.of("baseline","input","source")) {
-                String tree=writeTree(repository,workspace.resolve(part),budget);
+                String tree=writeTree(repository,workspace.resolve(part),budget,!part.equals("input"));
                 root.write(("040000 tree "+tree+"\t"+part+"\0").getBytes(StandardCharsets.UTF_8));
             }
             String tree=text(git.run(repository,root.toByteArray(),4096,"mktree","-z"));
@@ -194,18 +194,32 @@ public class ManagedSourceGit {
         SourceWorkspace.requireCommit(commit);
         byte[] raw=git.run(repository,null,16*1024*1024,"ls-tree","-r","-z",commit);
         var result=new ArrayList<Entry>();
-        for(String entry:new String(raw,StandardCharsets.UTF_8).split("\u0000")) {
+        var links=new SourceLinks();
+        var names=new java.util.HashSet<String>();
+        for(String entry:SourceLinks.decode(".",raw).split("\u0000")) {
             if(entry.isEmpty()) continue;
             int tab=entry.indexOf('\t');
             if(tab<0) throw invalid();
             String path=entry.substring(tab+1);requirePath(path);
+            if (!names.add(path)) throw unsupported(path);
             String[] metadata=entry.substring(0,tab).split(" ");
             if(metadata.length!=3 || !"blob".equals(metadata[1])
-                    || !("100644".equals(metadata[0]) || "100755".equals(metadata[0]))) throw unsupported(path);
+                    || !("100644".equals(metadata[0]) || "100755".equals(metadata[0]) || SourceLinks.MODE.equals(metadata[0]))) throw unsupported(path);
             SourceWorkspace.requireCommit(metadata[2]);
+            if (SourceLinks.MODE.equals(metadata[0])) {
+                if (size(repository,metadata[2]) > SourceLinks.MAX_TARGET)
+                    throw SourceLinks.invalid(path,"SYMLINK_TARGET_INVALID");
+                byte[] bytes=git.run(repository,null,4096,"cat-file","blob",metadata[2]);
+                links.add(path,SourceLinks.decode(path,bytes));
+            }
             result.add(new Entry(path,metadata[0],metadata[2]));
             if(result.size()>MAX_FILES) throw tooLarge();
         }
+        for (var path:names) {
+            for(int pos=path.indexOf('/');pos>=0;pos=path.indexOf('/',pos+1))
+                if (names.contains(path.substring(0,pos))) throw unsupported(path);
+        }
+        links.validate();
         return List.copyOf(result);
     }
 
@@ -229,6 +243,7 @@ public class ManagedSourceGit {
         // 必须为平台新建目录，不能覆盖历史快照或跟随已有链接。
         Files.createDirectory(target);
         for(var entry:entries) {
+            if (SourceLinks.MODE.equals(entry.mode())) continue;
             Path file=target.resolve(entry.path()).normalize();
             if(!file.startsWith(target.normalize())) throw invalid();
             Files.createDirectories(file.getParent());
@@ -240,17 +255,37 @@ public class ManagedSourceGit {
                 permissions.add(PosixFilePermission.OTHERS_EXECUTE);Files.setPosixFilePermissions(file,permissions);
             }
         }
+        for (Entry entry:entries) {
+            if (!SourceLinks.MODE.equals(entry.mode())) continue;
+            Path file=target.resolve(entry.path());
+            Files.createDirectories(file.getParent());
+            SourceLinks.create(file,SourceLinks.decode(entry.path(),blob(repository,entry.blob())));
+        }
     }
 
-    private String writeTree(Path repository,Path directory,long[] budget) throws IOException {
+    private String writeTree(Path repository,Path root,long[] budget,boolean allowLinks) throws IOException {
+        var links = new SourceLinks();
+        String tree=writeTree(repository,root,budget,root,links,allowLinks);
+        links.validate();
+        return tree;
+    }
+
+    private String writeTree(Path repository,Path directory,long[] budget,Path root,SourceLinks links,boolean allowLinks) throws IOException {
         if(Files.isSymbolicLink(directory) || !Files.isDirectory(directory,LinkOption.NOFOLLOW_LINKS)) throw unsupported();
         try(var children=Files.list(directory);var tree=new ByteArrayOutputStream()) {
             for(Path child:children.sorted(Comparator.comparing(path->path.getFileName().toString())).toList()) {
                 String name=child.getFileName().toString();requirePath(name);
                 String mode,type,object;
-                if(Files.isSymbolicLink(child)) throw unsupported();
-                if(Files.isDirectory(child,LinkOption.NOFOLLOW_LINKS)) {
-                    mode="040000";type="tree";object=writeTree(repository,child,budget);
+                if(Files.isSymbolicLink(child)) {
+                    if (!allowLinks) throw unsupported();
+                    String value=SourceLinks.read(child);
+                    links.add(root.relativize(child).toString(),value);
+                    byte[] content=value.getBytes(StandardCharsets.UTF_8);
+                    if (++budget[0]>MAX_FILES || (budget[1]+=content.length)>MAX_TREE_BYTES) throw tooLarge();
+                    mode=SourceLinks.MODE; type="blob";
+                    object=text(git.run(repository,content,4096,"hash-object","-w","--stdin"));
+                } else if(Files.isDirectory(child,LinkOption.NOFOLLOW_LINKS)) {
+                    mode="040000";type="tree";object=writeTree(repository,child,budget,root,links,allowLinks);
                     // Git 不表达空目录；避免物化后再次提交产生仅空目录差异。
                     if(text(git.run(repository,null,4096,"cat-file","-s",object)).equals("0"))continue;
                 } else {
@@ -279,7 +314,7 @@ public class ManagedSourceGit {
         for(var entry:entries) {
             long size=size(repository,entry.blob());
             if(size>MAX_FILE_BYTES || (total+=size)>MAX_TREE_BYTES) throw tooLarge();
-            if(size<1024) rejectLfsAt(blob(repository,entry.blob()),entry.path());
+            if(size<1024 && !SourceLinks.MODE.equals(entry.mode())) rejectLfsAt(blob(repository,entry.blob()),entry.path());
         }
         return total;
     }

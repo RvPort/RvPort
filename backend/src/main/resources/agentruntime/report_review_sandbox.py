@@ -39,14 +39,17 @@ def trusted_dependency_link(entry, runtime):
         return False
 
 
-def protect(path, writable=False, runtime=None):
+def protect(path, writable=False, runtime=None, *, source_tree=False):
     """ABI 1 不覆盖 truncate；root 所有权、降权和 DAC 同时保护只读输入。"""
     path = Path(path)
+    if path.is_symlink():
+        raise ValueError('REPORT_AI_WORKSPACE_PATH_UNSAFE')
     for root, directories, files in os.walk(path, followlinks=False):
         current = Path(root)
         for entry in [current] + [current / name for name in directories + files]:
             if entry.is_symlink():
-                if trusted_dependency_link(entry, runtime):
+                # 迁移源码树由 Worker 在执行前后逐分量校验。此处只处理实体，不能经别名更改目标权限。
+                if source_tree or trusted_dependency_link(entry, runtime):
                     continue
                 raise ValueError("REPORT_AI_WORKSPACE_PATH_UNSAFE")
             os.chown(entry, UID if writable else 0, UID if writable else 0)
@@ -60,16 +63,19 @@ def restrict(workspace):
     workspace = Path(workspace).resolve(strict=True)
     migration = os.environ.get("RVPORT_SANDBOX_WRITABLE_SOURCE") == "1"
     for name in (("input", "baseline", ".opencode") if migration else ("input", "source")):
-        protect(workspace / name)
+        protect(workspace / name, source_tree=migration and name == 'baseline')
     os.chmod(workspace, 0o755)
     writable = [workspace / "output", workspace / ".runtime"]
     if migration:
         writable.append(workspace / "source")
     for path in writable:
+        if path.is_symlink():
+            raise ValueError('REPORT_AI_WORKSPACE_PATH_UNSAFE')
         path.mkdir(exist_ok=True)
     (workspace / ".runtime/codex").mkdir(exist_ok=True)
     for path in writable:
-        protect(path, True, workspace / ".runtime" if path == workspace / ".runtime" else None)
+        protect(path, True, workspace / ".runtime" if path == workspace / ".runtime" else None,
+                source_tree=migration and path == workspace / "source")
     runtime = workspace / ".runtime"
     os.environ.update(HOME=str(runtime), TMPDIR=str(runtime), XDG_CONFIG_HOME=str(runtime / "config"),
                       XDG_CACHE_HOME=str(runtime / "cache"), XDG_DATA_HOME=str(runtime / "data"),

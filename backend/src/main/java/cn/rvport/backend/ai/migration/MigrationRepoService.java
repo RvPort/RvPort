@@ -344,18 +344,7 @@ public class MigrationRepoService {
     String commitOptimizeApply(Path repo, Path optimizedSource) throws IOException, InterruptedException {
         Path target = repo.resolve("source");
         Files.createDirectories(target);
-        try (var paths = Files.walk(optimizedSource)) {
-            paths.filter(Files::isRegularFile).forEach(source -> {
-                Path relative = optimizedSource.relativize(source);
-                Path destination = target.resolve(relative);
-                try {
-                    Files.createDirectories(destination.getParent());
-                    Files.copy(source, destination, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                } catch (IOException copyFailure) {
-                    throw new UncheckedIOException(copyFailure);
-                }
-            });
-        }
+        cn.rvport.backend.source.baseline.SourceLinks.copyTree(optimizedSource,target);
         return commit(repo, "ai", "end", "rvport-optimize", "optimize-apply", false);
     }
 

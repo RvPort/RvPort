@@ -102,6 +102,10 @@ class ValidationTestRuntimeTests {
         assertThat(shell(runtime.guard(input,root.toString()))).isEqualTo(126);
         Files.writeString(root.resolve(".rvport-validation-marker"),project+"/"+build+"/"+snapshot.sourceIdentity()+"/"+env+"/3\n");
         assertThat(shell(runtime.guard(input,root.toString()))).isZero();
+        Path marker=root.resolve(".rvport-validation-marker");
+        Files.move(marker,outside.resolve("same"));
+        Files.createSymbolicLink(marker,outside.resolve("same"));
+        assertThat(shell(runtime.guard(input,root.toString()))).isEqualTo(126);
     }
     int shell(String script) throws Exception {
         var process=new ProcessBuilder("sh","-c",script).redirectErrorStream(true).start();

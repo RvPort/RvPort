@@ -31,9 +31,6 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
-import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream;
 import org.springframework.stereotype.Component;
@@ -323,7 +320,7 @@ public class SourceDeployExecutor {
             throw new TaskExecutionException(TaskErrorCode.RESOURCE_NOT_FOUND, "源码工作副本不存在", null);
         }
         Path path = Path.of(sourceRevision.workingCopyPath()).toAbsolutePath().normalize();
-        if (!Files.isDirectory(path)) {
+        if (!Files.isDirectory(path,LinkOption.NOFOLLOW_LINKS)) {
             throw new TaskExecutionException(TaskErrorCode.RESOURCE_NOT_FOUND, "源码工作副本不存在", null);
         }
         return path;
@@ -350,41 +347,14 @@ public class SourceDeployExecutor {
 
     private SourceArchive createArchive(Path sourceRoot) throws IOException {
         Path archive = Files.createTempFile("rvport-source-deploy-", ".tar.gz");
-        AtomicInteger fileCount = new AtomicInteger();
-        AtomicLong totalBytes = new AtomicLong();
         try (OutputStream fileOut = new BufferedOutputStream(Files.newOutputStream(archive));
              GzipCompressorOutputStream gzipOut = new GzipCompressorOutputStream(fileOut);
-             TarArchiveOutputStream tarOut = new TarArchiveOutputStream(gzipOut);
-             var stream = Files.walk(sourceRoot)) {
-            tarOut.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX);
-            stream.filter(path -> !path.equals(sourceRoot))
-                    .forEach(path -> addEntry(sourceRoot, path, tarOut, fileCount, totalBytes));
-        } catch (RuntimeException ex) {
+             TarArchiveOutputStream tarOut = new TarArchiveOutputStream(gzipOut)) {
+            var counts = cn.rvport.backend.source.baseline.SourceTar.write(sourceRoot, tarOut);
+            return new SourceArchive(archive, counts.files(), counts.bytes());
+        } catch (IOException | RuntimeException ex) {
             deleteIfExists(archive);
-            if (ex.getCause() instanceof IOException io) {
-                throw io;
-            }
             throw ex;
-        }
-        return new SourceArchive(archive, fileCount.get(), totalBytes.get());
-    }
-
-    private void addEntry(Path sourceRoot, Path path, TarArchiveOutputStream tarOut, AtomicInteger fileCount, AtomicLong totalBytes) {
-        try {
-            if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
-                return;
-            }
-            String entryName = sourceRoot.relativize(path).toString().replace('\\', '/');
-            TarArchiveEntry entry = new TarArchiveEntry(path.toFile(), entryName);
-            tarOut.putArchiveEntry(entry);
-            if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
-                Files.copy(path, tarOut);
-                fileCount.incrementAndGet();
-                totalBytes.addAndGet(Files.size(path));
-            }
-            tarOut.closeArchiveEntry();
-        } catch (IOException ex) {
-            throw new IllegalStateException(ex);
         }
     }
 
@@ -409,27 +379,48 @@ public class SourceDeployExecutor {
         );
     }
 
-    private String deployCommand(String remotePath) {
+    private String archiveCommand(String remotePath, String writeMarker) {
         String deployPath = shellQuote(remotePath);
         return """
-                DEPLOY_PATH=__DEPLOY_PATH__
-                TMP_PATH="${DEPLOY_PATH}.tmp.$$"
+                set -eu
+                DEPLOY_PATH=%s
+                %s
+                parent=${DEPLOY_PATH%%/*}
+                mkdir -p -- "$parent"
+                cd -P -- "$parent"
+                test "$(pwd -P)" = "$parent"
+                name=./${DEPLOY_PATH##*/}
+                stage=$(mktemp -d -- ./.rvport-deploy.XXXXXXXX)
+                TMP_PATH=$stage/new
                 cleanup() {
-                  rm -rf "$TMP_PATH"
+                  if test -d "$stage/old"; then
+                    mv -T -- "$stage/old" "$name" || return 1
+                  fi
+                  rm -rf -- "$stage"
                 }
-                trap cleanup EXIT INT TERM
+                trap cleanup EXIT
+                trap 'exit 1' INT TERM
+                mkdir -- "$TMP_PATH"
                 if ! command -v tar >/dev/null 2>&1; then
                   echo "SOURCE_DEPLOY_REMOTE_TAR_REQUIRED" >&2
                   exit 127
                 fi
-                rm -rf "$TMP_PATH"
-                mkdir -p "$TMP_PATH"
                 tar -xzf - -C "$TMP_PATH"
-                rm -rf "$DEPLOY_PATH"
-                mv "$TMP_PATH" "$DEPLOY_PATH"
+                %s
+                test ! -L "$name"
+                if test -e "$name"; then
+                  test -d "$name"
+                  mv -T -- "$name" "$stage/old"
+                fi
+                mv -T -- "$TMP_PATH" "$name"
                 trap - EXIT INT TERM
+                rm -rf -- "$stage"
                 printf 'SOURCE_DEPLOY=ok\\n'
-                """.replace("__DEPLOY_PATH__", deployPath);
+                """.formatted(deployPath,guardDirectory(remotePath),writeMarker);
+    }
+
+    private String guardDirectory(String path) {
+        return "p="+shellQuote(path)+"; case \"$p\" in /*) ;; *) exit 1;; esac; while [ -n \"$p\" ]; do test ! -L \"$p\" || exit 1; p=${p%/*}; done";
     }
 
     private String marker(SourceDeployExecutionRequest request) {
@@ -437,18 +428,18 @@ public class SourceDeployExecutor {
                 +"/"+request.environmentId()+"/"+request.environmentConfigVersionValue();
     }
     private String deployCommand(String remotePath,SourceDeployExecutionRequest request) {
-        String command=deployCommand(remotePath);
-        if(request.validationSource()==null) return command;
-        return "set -eu\n"+command.replace("mv \"$TMP_PATH\" \"$DEPLOY_PATH\"",
-                "printf '%s' "+shellQuote(marker(request))+" > \"$TMP_PATH/.rvport-validation-marker\"\n"
-                +"mv \"$TMP_PATH\" \"$DEPLOY_PATH\"");
+        String write=request.validationSource()==null ? ":" :
+                "test ! -e \"$TMP_PATH/.rvport-validation-marker\" && test ! -L \"$TMP_PATH/.rvport-validation-marker\" || exit 1\n"
+                +"printf '%s' "+shellQuote(marker(request))+" > \"$TMP_PATH/.rvport-validation-marker\"";
+        return archiveCommand(remotePath,write);
     }
     private void verifyMarker(SourceDeployRunView run,SourceDeployExecutionRequest request,TaskExecutionContext context) {
         if(request.validationSource()==null) return;
         var environment=requireEnvironment(request);var jump=requireJumpHost(environment);
         var result=sshClientAdapter.execute(new SshCommandRequest(target(environment),jump==null?null:target(jump),
-                "test ! -L "+shellQuote(run.remotePath())+" && test \"$(cat -- "
-                    +shellQuote(run.remotePath()+"/.rvport-validation-marker")+")\" = "+shellQuote(marker(request)),
+                guardDirectory(run.remotePath()+"/.rvport-validation-marker")
+                        +"; test -f "+shellQuote(run.remotePath()+"/.rvport-validation-marker")+" && test \"$(cat -- "
+                        +shellQuote(run.remotePath()+"/.rvport-validation-marker")+")\" = "+shellQuote(marker(request)),
                 null,true,Duration.ofSeconds(30),Duration.ofSeconds(30),context));
         if(result.exitCode()!=0) throw cn.rvport.backend.source.validation.ValidationSourceErrors.unavailable();
     }

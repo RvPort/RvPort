@@ -54,6 +54,19 @@ class KbSourceInventoryTests {
         assertThat(KbSourceInventory.inspect(root,excluded,10).scanScope()).containsEntry("reasonCodes",List.of("EMPTY_SCAN_SCOPE"));
     }
 
+    @Test void skipsInternalAliasesAndCyclesWithoutDuplicatingSourceFiles() throws Exception {
+        var id = identity("c", Map.of("mode","ALL"), List.of());
+        Files.writeString(root.resolve("main.c"),"int main(){}");
+        Files.createSymbolicLink(root.resolve("alias.c"),Path.of("main.c"));
+        Files.createSymbolicLink(root.resolve("back"),Path.of("."));
+        Files.createSymbolicLink(root.resolve("dangling"),Path.of("missing"));
+        var inventory=KbSourceInventory.inspect(root,id,4);
+        assertThat(inventory.files()).extracting(f->f.get("path")).containsExactly("main.c");
+        assertThat(inventory.excludedPaths()).containsExactly("alias.c","back","dangling");
+        Files.createSymbolicLink(root.resolve("outside"),Path.of("back/../x"));
+        assertThatThrownBy(()->KbSourceInventory.inspect(root,id,5)).hasMessageContaining("INVALID");
+    }
+
     @Test void rejectsUnboundedUnsafeAndSpecialInputs() throws Exception {
         var id = identity("c", Map.of("mode", "ALL"), List.of());
         assertThatThrownBy(() -> KbSourceInventory.inspect(root.resolve("absent"), id, 1)).hasMessageContaining("INVALID");

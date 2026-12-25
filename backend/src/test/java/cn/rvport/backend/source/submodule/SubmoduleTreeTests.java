@@ -69,6 +69,33 @@ class SubmoduleTreeTests {
             assertThatThrownBy(()->new SubmoduleTree(mocked,managed).links(repo,sha)).isInstanceOf(SubmoduleFailure.class);
         }
     }
+    @Test void validatesLinksInFinalMountContextIncludingRepeatedMounts() throws Exception {
+        Path repo=root.resolve("mount.git");git.initialize(repo);
+        String inner=tree(repo,"120000 blob "+blob(repo,"../../root.c")+"\tfile\0");
+        String child=tree(repo,"040000 tree "+inner+"\tnested\0");
+        String sha=commit(repo,child);
+        String upstream=commit(repo,tree(repo,"100644 blob "+blob(repo,"ok")+"\troot.c\0"
+                +"160000 commit "+sha+"\tleft\0"+"160000 commit "+sha+"\tright\0"));
+        String expanded=trees.flatten(repo,upstream,Map.of("left",child,"right",child));
+        Path copy=root.resolve("files");
+        git.materialize(repo,commit(repo,expanded),copy);
+        for (String side:List.of("left","right")) {
+            Path link=copy.resolve(side+"/nested/file");
+            assertThat(Files.readSymbolicLink(link)).isEqualTo(Path.of("../../root.c"));
+            assertThat(Files.readString(link)).isEqualTo("ok");
+        }
+        String unsafe=trees.flatten(repo,upstream,Map.of("left",inner,"right",child));
+        assertThatThrownBy(()->git.entries(repo,commit(repo,unsafe)))
+                .isInstanceOfSatisfying(cn.rvport.backend.common.error.ApiException.class,
+                    e->assertThat(e.details()).containsEntry("relativePath","left/file"));
+        for (String bad:List.of("s".repeat(5000),"./.git/HEAD")) {
+            String badTree=tree(repo,"120000 blob "+blob(repo,bad)+"\talias\0");
+            assertThatThrownBy(()->git.entries(repo,commit(repo,badTree)))
+                    .isInstanceOfSatisfying(cn.rvport.backend.common.error.ApiException.class,
+                        e->assertThat(e.details()).containsEntry("mode","120000"));
+        }
+    }
+
     @Test void unsupportedDependencyObjectsRetainTheirRelativeLocation()throws Exception {
         Path repo=root.resolve("unsupported.git");git.initialize(repo);
         String lfs=blob(repo,"version https://git-lfs.github.com/spec/v1\noid sha256:test\n");

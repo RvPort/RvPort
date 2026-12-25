@@ -1,6 +1,8 @@
 package cn.rvport.backend.kb.runtime;
 
 import cn.rvport.backend.analysis.AnalysisInputPlan;
+import cn.rvport.backend.source.baseline.SourceLinks;
+import cn.rvport.backend.common.error.ApiException;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.FileVisitResult;
@@ -42,11 +44,12 @@ final class KbSourceInventory {
         boolean scoped = "PATHS".equals(identity.scanScope().get("mode"));
         int[] counts = new int[3]; // 实际访问条目、进入目录、剪枝目录；不推测排除后代数量
         List<String> pruned = new ArrayList<>();
+        var links = new SourceLinks();
         Files.walkFileTree(root, new SimpleFileVisitor<>() {
             private String check(Path path, BasicFileAttributes attrs) throws IOException {
                 if (++counts[0] > limit) throw new IOException("ANALYSIS_SOURCE_MANIFEST_LIMIT_EXCEEDED");
                 String relative = root.relativize(path).toString().replace('\\', '/');
-                if (attrs.isSymbolicLink() || relative.contains(":") || relative.chars().anyMatch(Character::isISOControl))
+                if (relative.contains(":") || relative.chars().anyMatch(Character::isISOControl))
                     throw new IOException("ANALYSIS_SOURCE_INPUT_INVALID");
                 return relative;
             }
@@ -69,6 +72,16 @@ final class KbSourceInventory {
             }
             @Override public FileVisitResult visitFile(Path path, BasicFileAttributes attrs) throws IOException {
                 String relative = check(path, attrs);
+                if (attrs.isSymbolicLink()) {
+                    // 固定树在导入时已完整校验。清单只计实际访问的链接，不进入剪枝子树。
+                    try {
+                        links.add(relative, SourceLinks.read(path));
+                    } catch (ApiException ex) {
+                        throw new IOException("ANALYSIS_SOURCE_INPUT_INVALID", ex);
+                    }
+                    excluded.add(relative);
+                    return FileVisitResult.CONTINUE;
+                }
                 if (!attrs.isRegularFile()) throw new IOException("ANALYSIS_SOURCE_INPUT_INVALID");
                 List<String> languages = languages(path.getFileName().toString());
                 String status = "PLANNED";
@@ -83,6 +96,11 @@ final class KbSourceInventory {
                 return FileVisitResult.CONTINUE;
             }
         });
+        try {
+            links.validate();
+        } catch (ApiException ex) {
+            throw new IOException("ANALYSIS_SOURCE_INPUT_INVALID", ex);
+        }
         files.sort(java.util.Comparator.comparing(value -> value.get("path").toString()));
         List<String> finalExcludes = excluded.stream().distinct().sorted().toList();
         if (finalExcludes.size() > 4096 || finalExcludes.stream().mapToInt(value ->

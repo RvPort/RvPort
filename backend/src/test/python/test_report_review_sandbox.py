@@ -97,6 +97,11 @@ def test_migration_child_can_edit_source_but_not_git_inputs_or_other_projects(tm
         (workspace / part).mkdir(parents=True)
     for part in ("input", "baseline", "source", ".git"):
         (workspace / part / "probe").write_text("original")
+    for part in ("source", "baseline"):
+        (workspace / part / "alias").symlink_to("probe")
+        (workspace / part / "back").symlink_to(".")
+        (workspace / part / "loop").symlink_to("loop")
+        (workspace / part / "dangling").symlink_to("missing")
     executable = workspace / "source/build.sh"
     executable.write_text("#!/bin/sh\nexit 0\n")
     executable.chmod(0o755)
@@ -106,7 +111,10 @@ def test_migration_child_can_edit_source_but_not_git_inputs_or_other_projects(tm
 from pathlib import Path
 import os
 assert Path('source/probe').read_text() == 'original'
-Path('source/probe').write_text('edited')
+Path('source/alias').write_text('edited')
+assert Path('source/back/probe').read_text() == 'edited'
+assert Path('baseline/alias').read_text() == 'original'
+assert os.readlink('source/loop') == 'loop'
 assert os.access('source/build.sh', os.X_OK)
 for name in ('input/probe', 'baseline/probe'):
     assert Path(name).read_text() == 'original'
@@ -128,6 +136,19 @@ assert 'RVPORT_DATABASE_PASSWORD' not in os.environ
     assert result.returncode == 0, result.stderr
     assert (workspace / "source/probe").read_text() == "edited"
     assert (workspace / ".git/probe").read_text() == "original"
+
+
+def test_rejects_aliased_tree_roots_and_output_before_permissions_change(tmp_path):
+    real = tmp_path / "real"
+    real.mkdir()
+    alias = tmp_path / "source"
+    alias.symlink_to(real)
+    with pytest.raises(ValueError):
+        sandbox.protect(alias, source_tree=True)
+    (tmp_path / "output").symlink_to(real)
+    with patch.dict(os.environ, RVPORT_SANDBOX_WRITABLE_SOURCE="1"), pytest.raises(ValueError):
+        sandbox.restrict(tmp_path)
+    assert not list(real.iterdir())
 
 
 def test_missing_configuration_and_kernel_failure_are_explicit():

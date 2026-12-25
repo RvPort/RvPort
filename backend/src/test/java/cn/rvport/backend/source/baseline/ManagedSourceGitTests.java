@@ -100,7 +100,9 @@ class ManagedSourceGitTests {
     @Test void malformedTreeAndUnsupportedModesFailClosed() {
         var mock=mock(ManagedGitProcess.class);var adapter=new ManagedSourceGit(mock);Path repo=root.resolve("repo");
         for(String tree:List.of("invalid\0","100644 blob\ta\0","160000 commit "+"a".repeat(40)+"\tx\0",
-                "120000 blob "+"a".repeat(40)+"\tx\0")) {
+                "100600 blob "+"a".repeat(40)+"\tx\0",
+                ("100644 blob "+"a".repeat(40)+"\tx\0").repeat(2),
+                "100644 blob "+"a".repeat(40)+"\tx\0"+"100644 blob "+"a".repeat(40)+"\tx/y\0")) {
             when(mock.run(eq(repo),isNull(),eq(16*1024*1024),eq("ls-tree"),eq("-r"),eq("-z"),anyString()))
                     .thenReturn(tree.getBytes(StandardCharsets.UTF_8));
             assertThatThrownBy(()->adapter.entries(repo,"a".repeat(40))).isInstanceOf(ApiException.class);

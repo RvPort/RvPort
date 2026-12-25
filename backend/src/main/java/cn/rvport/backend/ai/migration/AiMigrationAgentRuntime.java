@@ -15,6 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import cn.rvport.backend.source.baseline.SourceLinks;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -153,6 +154,7 @@ public class AiMigrationAgentRuntime {
         context.log(TaskLogType.STDOUT, selection.attemptAudit(config));
         Path workspace = createWorkspace(runId);
         // 任务级 git 仓库（design D1/D2）：有 repo 服务且带 runId 时启用持久仓库与提交挂点。
+        checkControlPaths(workspace);
         boolean gitBacked = repo != null && runId != null;
         boolean fresh = !gitBacked || !repo.isInitialized(workspace);
         String baselineCommit = null;
@@ -164,6 +166,9 @@ public class AiMigrationAgentRuntime {
                 // 物化在仓库内进行（source/ baseline/），首次物化后打基线提交
                 Files.createDirectories(workspace.resolve("source"));
                 Files.createDirectories(workspace.resolve("baseline"));
+            }
+            for (String part:List.of("input","source","baseline","output")) {
+                if (Files.isSymbolicLink(workspace.resolve(part))) throw new IOException("AI_MIGRATION_SOURCE_SYMLINK");
             }
             Path input = Files.createDirectories(workspace.resolve("input"));
             Path source = Files.createDirectories(workspace.resolve("source"));
@@ -188,6 +193,7 @@ public class AiMigrationAgentRuntime {
                     removeTree(expected);
                 }
             }
+            validateLinks(source,context);
             java.util.Set<String> entryFiles = new java.util.LinkedHashSet<>();
             for (AiMigrationProjector.Item item : projection.suggestionClass()) {
                 if (item.file() == null || item.file().isBlank()) {
@@ -199,7 +205,7 @@ public class AiMigrationAgentRuntime {
                     // 条目路径逃逸出源码根：输入注入信号，硬拒绝而不是按缺失文件降级
                     throw new IOException("AI_MIGRATION_SOURCE_PATH_UNSAFE");
                 }
-                if (!Files.isRegularFile(resolved, LinkOption.NOFOLLOW_LINKS)) {
+                if (SourceLinks.crosses(sourceRoot,resolved) || !Files.isRegularFile(resolved, LinkOption.NOFOLLOW_LINKS)) {
                     missingFiles.add(item.file());
                 }
             }
@@ -232,6 +238,8 @@ public class AiMigrationAgentRuntime {
             Files.deleteIfExists(workspace.resolve("output/migration_result.json"));
             context.throwIfCancellationRequested();
             var execution = executeAgent(config, workspace, context.task().id(), context);
+            validateLinks(source,context);
+            checkControlPaths(workspace);
             // agent 结束（含失败/取消路径）：worker 侧统一收尾提交（design D2）。
             if (gitBacked) {
                 try {
@@ -256,7 +264,8 @@ public class AiMigrationAgentRuntime {
             if (execution.exitCode() != 0) {
                 throw new IOException("AI_MIGRATION_AGENT_FAILED");
             }
-            if (!entriesHash.equals(sha256(entries)) || !manifestHash.equals(sha256(manifestFile))) {
+            if (SourceLinks.crosses(workspace,entries) || SourceLinks.crosses(workspace,manifestFile)
+                    || !entriesHash.equals(sha256(entries)) || !manifestHash.equals(sha256(manifestFile))) {
                 throw new IOException("AI_MIGRATION_INPUT_MODIFIED");
             }
             if (!baselineHash.equals(treeDigest(baseline))) {
@@ -270,7 +279,7 @@ public class AiMigrationAgentRuntime {
             // .migrate_verify/ 验证产物除外。越界即失败——不静默吞掉，也绝不把越界改动带进补丁。
             enforceDiffScope(baseline, source, entryFiles, context);
             Path resultFile = workspace.resolve("output/migration_result.json");
-            if (!Files.isRegularFile(resultFile, LinkOption.NOFOLLOW_LINKS) || Files.size(resultFile) > MAX_RESULT_BYTES) {
+            if (SourceLinks.crosses(workspace,resultFile) || !Files.isRegularFile(resultFile, LinkOption.NOFOLLOW_LINKS) || Files.size(resultFile) > MAX_RESULT_BYTES) {
                 // 结果文件缺失/超大时把模型输出摘录进日志：退出码为 0 但未按合同执行
                 // （模型用文本应答而不发起工具调用）的场景，只有这里能提供诊断依据。
                 context.log(TaskLogType.STDERR, "AGENT_RESULT_FILE_MISSING stdout_excerpt="
@@ -290,7 +299,6 @@ public class AiMigrationAgentRuntime {
                 context.log(TaskLogType.STDERR, "AGENT_RESULT_ALL_MISSING " + excerpt(resultFile));
                 throw new IOException("AGENT_OUTPUT_INVALID");
             }
-            rejectSymbolicLinks(workspace.resolve("source"), context);
             byte[] patch = gitBacked
                     ? gitDiffPatch(workspace, baselineCommit, context)
                     : diffPatch(workspace, context);
@@ -319,7 +327,19 @@ public class AiMigrationAgentRuntime {
         }
     }
 
+    static void checkControlPaths(Path workspace) throws IOException {
+        for (String name : List.of(".git", ".prompt.txt", ".opencode/agent", ".runtime",
+                "opencode.json", "dsh-rvport-provider.patch.yml", "output/executor.log")) {
+            if (SourceLinks.crosses(workspace,workspace.resolve(name))) throw new IOException("AI_MIGRATION_CONTROL_PATH_UNSAFE");
+        }
+        for (String skill:SKILL_FILES) {
+            if (Files.isSymbolicLink(workspace.resolve(".opencode/agent").resolve(skill)))
+                throw new IOException("AI_MIGRATION_CONTROL_PATH_UNSAFE");
+        }
+    }
+
     private void writeOrVerifyInput(Path file, Object value, boolean fresh) throws IOException {
+        if (Files.isSymbolicLink(file)) throw new IOException("AI_MIGRATION_INPUT_MODIFIED");
         if (fresh) {
             mapper.writerWithDefaultPrettyPrinter().writeValue(file.toFile(), value);
         } else if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
@@ -333,19 +353,8 @@ public class AiMigrationAgentRuntime {
         java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
         Path source = workspace.resolve("source");
         try (var tarOut = new java.util.zip.GZIPOutputStream(buffer);
-                var paths = Files.walk(source)) {
-            var out = new java.io.BufferedOutputStream(tarOut);
-            var archive = new org.apache.commons.compress.archivers.tar.TarArchiveOutputStream(out);
-            for (Path file : paths.filter(Files::isRegularFile).toList()) {
-                String relative = source.relativize(file).toString();
-                var entry = new org.apache.commons.compress.archivers.tar.TarArchiveEntry(relative);
-                entry.setSize(Files.size(file));
-                archive.putArchiveEntry(entry);
-                Files.copy(file, archive);
-                archive.closeArchiveEntry();
-            }
-            archive.finish();
-            out.flush();
+             var archive = new org.apache.commons.compress.archivers.tar.TarArchiveOutputStream(tarOut)) {
+            cn.rvport.backend.source.baseline.SourceTar.write(source, archive);
         }
         return buffer.toByteArray();
     }
@@ -382,28 +391,13 @@ public class AiMigrationAgentRuntime {
         return buffer.toByteArray();
     }
 
-    /** 写入任务日志的符号链接路径数量上限（仅为诊断，不逐条列全）。 */
-    private static final int SYMLINK_LOG_LIMIT = 20;
-
-    /**
-     * 迁移改动应是修改后的普通文件；source/ 里出现符号链接不是合法的迁移结果。
-     *
-     * <p>diff 运行在 worker 容器内，跟随 agent 留下的链接会把 worker 可读的任意文件
-     * （其他项目的源码、配置）内容写进补丁；物化阶段已拒绝符号链接，因此这里的链接
-     * 只可能来自 agent。发现即以明确原因失败，而不是交给 diff 报含糊的错误。
-     */
-    private static void rejectSymbolicLinks(Path source, TaskExecutionContext context) throws IOException {
-        List<String> links = new ArrayList<>();
-        try (Stream<Path> paths = Files.walk(source)) {
-            for (Path path : (Iterable<Path>) paths::iterator) {
-                if (Files.isSymbolicLink(path) && links.size() < SYMLINK_LOG_LIMIT) {
-                    links.add(source.relativize(path).toString());
-                }
-            }
-        }
-        if (!links.isEmpty()) {
-            context.log(TaskLogType.STDERR, "AI_MIGRATION_SOURCE_SYMLINK " + String.join(", ", links));
-            throw new IOException("AI_MIGRATION_SOURCE_SYMLINK");
+    private static void validateLinks(Path source, TaskExecutionContext context) throws IOException {
+        try {
+            SourceLinks.check(source);
+        } catch (cn.rvport.backend.common.error.ApiException invalid) {
+            context.log(TaskLogType.STDERR, "AI_MIGRATION_SOURCE_SYMLINK "
+                    + invalid.details().get("relativePath")+" "+invalid.details().get("reasonCode"));
+            throw new IOException("AI_MIGRATION_SOURCE_SYMLINK",invalid);
         }
     }
 
@@ -568,6 +562,7 @@ public class AiMigrationAgentRuntime {
         if (repo != null && runId != null) {
             // git 模式：runs/{runId}/ 持久目录（重试复用，design D1）
             Path runs = Path.of(executorProperties.workspaceRoot(), "runs", runId.toString());
+            if (SourceLinks.crosses(Path.of(executorProperties.workspaceRoot()),runs)) throw new IOException("AI_MIGRATION_CONTROL_PATH_UNSAFE");
             Files.createDirectories(runs);
             return runs;
         }
@@ -615,43 +610,30 @@ public class AiMigrationAgentRuntime {
         }
     }
 
-    /** 全量物化：把源码工作副本整树复制进 targetRoot（不跟随符号链接，符号链接由后续防御统一拒绝）。 */
+    /** 复制链接对象，禁止读取链接目标。 */
     private void materializeTree(Path sourceRoot, Path targetRoot) throws IOException {
-        try (var paths = Files.walk(sourceRoot)) {
-            for (Path file : paths.filter(p -> Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)).toList()) {
-                Path target = targetRoot.resolve(sourceRoot.relativize(file).toString());
-                Files.createDirectories(target.getParent());
-                Files.copy(file, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-            }
-        }
+        SourceLinks.copyTree(sourceRoot, targetRoot);
     }
 
     /**
      * 全量物化后的 diff 范围审计：相对 baseline 的改动若超出条目涉及的文件集合
      * （`.migrate_verify/` 验证产物除外），**记日志告警但不阻断**——真实迁移天然
      * 需要新建实现文件与更新构建配置（Makefile/CMakeLists），超出条目集合是正常
-     * 形态；真正的授权面由"只写 source/、baseline 不可覆盖、符号链接拒绝、
+     * 形态；真正的授权面由"只写 source/、baseline 不可覆盖、禁止链接越界、
      * diff 人工可审"共同承担。
      */
     private void enforceDiffScope(Path baseline, Path source, java.util.Set<String> entryFiles,
             TaskExecutionContext context) throws IOException {
         java.util.Set<String> changed = new java.util.TreeSet<>();
-        try (var paths = Files.walk(baseline)) {
-            for (Path b : paths.filter(p -> Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)).toList()) {
-                String rel = baseline.relativize(b).toString();
-                Path s = source.resolve(rel);
-                if (!Files.isRegularFile(s, LinkOption.NOFOLLOW_LINKS) || Files.mismatch(b, s) >= 0) {
-                    changed.add(rel);
-                }
-            }
-        }
-        try (var paths = Files.walk(source)) {
-            for (Path s : paths.filter(p -> Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)).toList()) {
-                String rel = source.relativize(s).toString();
-                if (!Files.isRegularFile(baseline.resolve(rel), LinkOption.NOFOLLOW_LINKS)) {
-                    changed.add(rel);
-                }
-            }
+        var before = leafPaths(baseline);
+        var after = leafPaths(source);
+        changed.addAll(after);
+        changed.removeAll(before);
+        for (String rel:before) {
+            Path left=baseline.resolve(rel), right=source.resolve(rel);
+            if (!after.contains(rel) || Files.isSymbolicLink(left)!=Files.isSymbolicLink(right)
+                    || (Files.isSymbolicLink(left) ? !SourceLinks.read(left).equals(SourceLinks.read(right))
+                        : Files.mismatch(left,right)>=0)) changed.add(rel);
         }
         List<String> beyond = new ArrayList<>();
         for (String path : changed) {
@@ -666,6 +648,13 @@ public class AiMigrationAgentRuntime {
         if (!beyond.isEmpty()) {
             context.log(TaskLogType.STDOUT, "AI_MIGRATION_DIFF_SCOPE_NOTE 条目外改动: "
                     + String.join(",", beyond));
+        }
+    }
+
+    private static java.util.Set<String> leafPaths(Path root) throws IOException {
+        try (var paths=Files.walk(root)) {
+            return paths.filter(p -> Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(p))
+                    .map(p -> root.relativize(p).toString()).collect(java.util.stream.Collectors.toSet());
         }
     }
 

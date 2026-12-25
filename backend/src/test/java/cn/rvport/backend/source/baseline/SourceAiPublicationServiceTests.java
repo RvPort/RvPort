@@ -82,6 +82,14 @@ class SourceAiPublicationServiceTests {
         when(publications.publish(any(),eq(context),any(),any(),any(),any(),any())).thenReturn(Map.of("status","NO_CHANGES","commit",a));
         assertThat(service.publish(input,context)).containsEntry("status","NO_CHANGES");verifyNoInteractions(mappings);
     }
+    @Test void resumeRejectsLinkToIdenticalCheckpointDirectory() throws Exception {
+        service.checkpoint(input,context,session,executed);
+        Path dir=Path.of(saved.get().payloadPath()).getParent();
+        Path elsewhere=Files.move(dir,root.resolve("other"));
+        Files.createSymbolicLink(dir,elsewhere);
+        assertThatThrownBy(()->service.resume(input,context)).isInstanceOf(cn.rvport.backend.common.error.ApiException.class);
+        assertThat(Files.isRegularFile(Path.of(saved.get().payloadPath()))).isTrue();
+    }
     @Test void tamperingAndAnotherFrozenInputCannotResume()throws Exception {
         service.checkpoint(input,context,session,executed);
         assertThatThrownBy(()->service.resume(new AiMigrationInput(project,run,null,UUID.randomUUID(),null,Map.of()),context)).isInstanceOf(cn.rvport.backend.common.error.ApiException.class);
