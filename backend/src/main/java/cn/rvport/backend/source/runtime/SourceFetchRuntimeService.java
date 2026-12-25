@@ -36,8 +36,8 @@ public class SourceFetchRuntimeService {
 
     private static final String TOOL_NAME = "rvport-git-sync";
     private static final String TOOL_VERSION = "1";
-    @org.springframework.beans.factory.annotation.Value("${rvport.source.submodules.total-timeout-seconds:300}")
-    private int totalTimeoutSeconds=300;
+    @org.springframework.beans.factory.annotation.Value("${rvport.source.submodules.total-timeout-seconds:" + GitSyncCommand.DEFAULT_TIMEOUT_SECONDS + "}")
+    private int totalTimeoutSeconds = GitSyncCommand.DEFAULT_TIMEOUT_SECONDS;
 
     private final SourceRepository sourceRepository;
     private final ProjectRepository projectRepository;

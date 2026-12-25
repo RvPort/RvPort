@@ -15,6 +15,8 @@ public record GitSyncCommand(
         Consumer<Process> processRegistrar,
         boolean objectsOnly
 ) {
+    static final int DEFAULT_TIMEOUT_SECONDS = 3600;
+
     public GitSyncCommand(String url, String branch, String commit, Path directory,
             CredentialService.GitRuntimeCredential credential, Duration timeout, Consumer<Process> registrar) {
         this(url, branch, commit, directory, credential, timeout, registrar, false);
