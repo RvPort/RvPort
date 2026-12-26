@@ -36,8 +36,8 @@ public class SourceFetchRuntimeService {
 
     private static final String TOOL_NAME = "rvport-git-sync";
     private static final String TOOL_VERSION = "1";
-    @org.springframework.beans.factory.annotation.Value("${rvport.source.submodules.total-timeout-seconds:300}")
-    private int totalTimeoutSeconds=300;
+    @org.springframework.beans.factory.annotation.Value("${rvport.source.submodules.total-timeout-seconds:" + GitSyncCommand.DEFAULT_TIMEOUT_SECONDS + "}")
+    private int totalTimeoutSeconds = GitSyncCommand.DEFAULT_TIMEOUT_SECONDS;
 
     private final SourceRepository sourceRepository;
     private final ProjectRepository projectRepository;
@@ -158,7 +158,7 @@ public class SourceFetchRuntimeService {
             throw ex;
         } catch (cn.rvport.backend.common.error.ApiException ex) {
             deleteRecursively(tempDir);
-            var details=new LinkedHashMap<String,Object>(ex.details());details.put("reasonCode",ex.code());
+            var details=new LinkedHashMap<String,Object>(ex.details());details.putIfAbsent("reasonCode",ex.code());
             details.put("phase","SOURCE_OBJECT_UNSUPPORTED".equals(ex.code())?"FLATTEN":"PUBLISH");details.put("retryable",false);
             context.publish(()->{sourceRepository.failImport(input.sourceImportId(),ex.getMessage());
                 toolRunRepository.finish(toolRunId,TaskStatus.FAILED,null,details);return null;});

@@ -106,6 +106,18 @@ class ProcessGitClientAdapterTests {
     }
 
     @Test
+    void cloneUsesOneHourByDefaultAndHonorsAnExplicitTimeout() throws Exception {
+        for (Duration timeout : new Duration[]{null, Duration.ofSeconds(42)}) {
+            Process clone = process(1, "", "clone failed");
+            var adapter = new ProcessGitClientAdapter((args, configurer) -> clone);
+            var result = adapter.sync(new GitSyncCommand("https://example.org/repo", null, null,
+                    Path.of("copy"), null, timeout, null, true));
+            verify(clone).waitFor(timeout == null ? 3_600_000L : 42_000L, TimeUnit.MILLISECONDS);
+            assertThat(result.exitCode()).isEqualTo(1);
+        }
+    }
+
+    @Test
     void stopsAfterCloneFailureAndSanitizesCredentialAndWorktree() throws Exception {
         List<List<String>> commands = new ArrayList<>();
         Map<String, String> environment = new HashMap<>();

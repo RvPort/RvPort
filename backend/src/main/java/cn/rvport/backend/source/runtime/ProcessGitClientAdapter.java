@@ -19,7 +19,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class ProcessGitClientAdapter implements GitClientAdapter {
 
-    private static final Duration DEFAULT_TIMEOUT = Duration.ofMinutes(5);
+    private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(GitSyncCommand.DEFAULT_TIMEOUT_SECONDS);
     private final ProcessStarter processStarter;
 
     public ProcessGitClientAdapter() {

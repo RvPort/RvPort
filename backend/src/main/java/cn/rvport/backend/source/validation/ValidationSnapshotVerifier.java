@@ -1,6 +1,7 @@
 package cn.rvport.backend.source.validation;
 
 import cn.rvport.backend.source.baseline.ManagedSourceGit;
+import cn.rvport.backend.source.baseline.SourceLinks;
 import cn.rvport.backend.source.baseline.SourceWorkspaceRepository;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -29,8 +30,15 @@ public class ValidationSnapshotVerifier {
         var expected=new HashSet<String>();
         for(var entry:git.entries(repository,source.commit())) {
             Path file=root.resolve(entry.path()).normalize();
-            if(!file.startsWith(root) || !Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS)
-                    || !file.toRealPath().startsWith(root.toRealPath()) || !expected.add(entry.path())
+            if(!file.startsWith(root) || SourceLinks.crosses(root,file.getParent()) || !expected.add(entry.path()))
+                throw ValidationSourceErrors.incomplete();
+            if(SourceLinks.MODE.equals(entry.mode())) {
+                if(!Files.isSymbolicLink(file) || !java.util.Arrays.equals(git.blob(repository,entry.blob()),
+                        SourceLinks.read(file).getBytes(StandardCharsets.UTF_8))) throw ValidationSourceErrors.incomplete();
+                continue;
+            }
+            if(!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS)
+                    || !file.toRealPath().startsWith(root.toRealPath())
                     || Files.isExecutable(file)!=entry.mode().equals("100755")
                     || !entry.blob().equals(blobHash(file,entry.blob().length()))) throw ValidationSourceErrors.incomplete();
         }

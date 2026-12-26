@@ -48,7 +48,7 @@ public class GitSubmoduleResolver {
         String tree = visit(state, repository, url, upstream, "", 0, new HashSet<>());
         if (state.modules.isEmpty() && !managed) return new Result(upstream, null);
         String commit = trees.commit(repository, tree, upstream, importId.toString());
-        git.entries(repository, commit); // 输出只允许普通文件；完整大小/内容校验在发布物化时再次执行。
+        git.entries(repository, commit); // 校验最终挂载路径及链接边界；完整大小/内容校验在发布物化时再次执行。
         GitOrigin origin = new GitOrigin(importId, "flatten-v1", url,
                 root.gitBranch() == null ? root.gitCommit() : root.gitBranch(), upstream, commit, tree, null, state.modules);
         return new Result(commit, origin);
@@ -87,6 +87,11 @@ public class GitSubmoduleResolver {
             String tree=visit(state,source.repository,url,sha,path,depth,new HashSet<>());
             String commit=trees.commit(source.repository,tree,sha,state.importId.toString());
             var entries=git.entries(source.repository,commit);
+            // 压缩包补齐的依赖仍沿用原有的无链接规则。
+            for (var entry:entries) {
+                if ("120000".equals(entry.mode())) throw new SubmoduleFailure("SOURCE_OBJECT_UNSUPPORTED",
+                        "FLATTEN",path+"/"+entry.path(),sha,"ARCHIVE_LINK_UNSUPPORTED",false);
+            }
             files+=entries.size();
             expandedBytes+=git.validateSize(source.repository,entries);
             if(files>100_000 || expandedBytes>1L<<30) throw limit(path,sha,"EXPANDED_TREE");

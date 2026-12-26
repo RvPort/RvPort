@@ -46,7 +46,7 @@ public class SourceAiPublicationService {
         if(result==null)return Optional.empty();
         Path payload=Path.of(result.payloadPath()).toAbsolutePath().normalize();
         Path root=Path.of(workspace(input.projectId()).repositoryPath()).toAbsolutePath().getParent().resolve("validated-results");
-        if(!payload.startsWith(root) || Files.isSymbolicLink(payload) || !Files.isRegularFile(payload,LinkOption.NOFOLLOW_LINKS)
+        if(!payload.startsWith(root) || SourceLinks.crosses(root,payload) || !Files.isRegularFile(payload,LinkOption.NOFOLLOW_LINKS)
                 || Files.size(payload)>MAX_PAYLOAD || !digest(payload).equals(result.payloadSha256()))throw invalid();
         try(var stream=Files.newInputStream(payload,LinkOption.NOFOLLOW_LINKS)) {
             var executed=mapper.readValue(stream,AiMigrationAgentRuntime.Executed.class);
@@ -91,7 +91,7 @@ public class SourceAiPublicationService {
         if(run==null || executed.result().invalid() || executed.result().allMissing())throw invalid();
         Path runRepository=Path.of(run.repositoryPath()).toAbsolutePath().normalize();
         Path expected=Path.of(executor.workspaceRoot(),"runs",input.migrationRunId().toString(),".git").toAbsolutePath().normalize();
-        if(!runRepository.equals(expected) || Files.isSymbolicLink(runRepository))throw invalid();
+        if(!runRepository.equals(expected) || SourceLinks.crosses(Path.of(executor.workspaceRoot()).toAbsolutePath().normalize(),runRepository))throw invalid();
         Path repository=Path.of(workspace(input.projectId()).repositoryPath());
         Path temp=Files.createTempDirectory(repository.getParent(),"validated-source-");
         Path payload=null;
@@ -102,7 +102,9 @@ public class SourceAiPublicationService {
             Path source=temp.resolve("source");git.materialize(runRepository,tree,source);
             var prepared=git.prepare(repository,source,session.expectedHead(),"AI 迁移修复 / AI migration repair");
             if(!prepared.tree().equals(tree))throw invalid();
-            Path directory=repository.getParent().resolve("validated-results");Files.createDirectories(directory);
+            Path directory=repository.getParent().resolve("validated-results");
+            if(Files.isSymbolicLink(directory))throw invalid();
+            Files.createDirectories(directory);
             payload=Files.createTempFile(directory,input.migrationRunId()+"-",".json");
             try(var stream=Files.newOutputStream(payload);var bounded=new java.io.FilterOutputStream(stream) {
                 long count;

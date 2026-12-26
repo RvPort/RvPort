@@ -65,9 +65,9 @@ Git 同步存在子模块时，第一次导入生成单父托管提交 B，父�
 | `rvport.source.submodules.max-depth` | 8 |
 | `rvport.source.submodules.max-modules` | 128 |
 | `rvport.source.submodules.max-cache-bytes` | 2147483648 |
-| `rvport.source.submodules.total-timeout-seconds` | 300 |
+| `rvport.source.submodules.total-timeout-seconds` | 3600（Git 同步时主仓库与子模块共享 1 小时） |
 
-一次导入共享时间和缓存预算；网络与对象命令关联真实 attempt，取消或超限时终止进程树。展开继续遵守既有 64 MiB 单文件、1 GiB 内容总量和 100000 文件上限。符号链接、LFS 指针及不支持对象明确拒绝，不生成看似完整的基线。
+一次导入共享时间和缓存预算，网络与对象命令关联真实 attempt，取消或超限时终止进程树。展开继续遵守既有 64 MiB 单文件、1 GiB 内容总量和 100000 文件上限。Git 软链接按[源码软链接规则](git-source-symlinks.zh-CN.md)校验，LFS 指针及不支持对象明确拒绝，不生成看似完整的基线。
 
 每个 stdout/stderr 独立并发、有界采集，在落盘前去除凭据、授权头及内部工作目录。任务诊断提供阶段、挂载路径、锁定提交、原因、是否可重试、中英文说明、退出码和截断标记；资源超限附阈值与观测值。未知错误只保留保守分类，不把无法解析的远端正文认定为“提交不存在”。明确的暂时网络错误沿用有限重试，认证、配置、对象及预算错误不自动重试。
 

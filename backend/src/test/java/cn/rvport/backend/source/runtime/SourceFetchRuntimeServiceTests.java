@@ -156,6 +156,7 @@ class SourceFetchRuntimeServiceTests {
                 .thenReturn(toolRunId);
 
         SourceFetchRuntimeService service = service(command -> {
+            assertThat(command.timeout()).isEqualTo(Duration.ofHours(1));
             writeFile(command.worktreeDir(), "README.md", "demo");
             return new GitSyncResult(0, "clone ok", "", "abc123", Duration.ofMillis(25));
         });

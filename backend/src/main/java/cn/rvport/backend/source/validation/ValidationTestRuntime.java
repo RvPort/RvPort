@@ -38,7 +38,9 @@ public class ValidationTestRuntime {
     public String guard(AutomatedTestInput input,String path) {
         String marker=input.projectId()+"/"+input.buildRunId()+"/"+input.validationSource().sourceIdentity()
                 +"/"+input.environmentId()+"/"+input.environmentConfigVersion();
+        String markerPath=ValidationPaths.quote(input.buildRoot()+"/.rvport-validation-marker");
         return ValidationPaths.guard(input.buildRoot(),path)
+                +"test ! -L "+markerPath+" && test -f "+markerPath+" && "
                 +"test \"$(cat -- "+ValidationPaths.quote(input.buildRoot()+"/.rvport-validation-marker")+")\" = "
                 +ValidationPaths.quote(marker)+" || { echo BUILD_VALIDATION_IDENTITY_UNAVAILABLE >&2; exit 126; }\n";
     }

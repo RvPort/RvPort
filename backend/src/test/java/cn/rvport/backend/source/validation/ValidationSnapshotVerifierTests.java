@@ -19,6 +19,8 @@ class ValidationSnapshotVerifierTests {
         Files.createDirectories(source.resolve("vendor/nested"));Files.writeString(source.resolve("vendor/nested/dep.h"),"DEPENDENCY_BEFORE\n");
         Files.writeString(source.resolve("test.sh"),"#!/bin/sh\necho AFTER\n");
         Files.setPosixFilePermissions(source.resolve("test.sh"),PosixFilePermissions.fromString("rwxr-xr-x"));
+        Files.createSymbolicLink(source.resolve("alias"),Path.of("main.c"));
+        Files.createSymbolicLink(source.resolve("back"),Path.of("."));
         var commit=git.prepare(repo,source,null,"initial");var project=UUID.randomUUID();var revision=UUID.randomUUID();
         var workspace=new SourceWorkspace(project,"ARCHIVE",commit.commit(),commit.commit(),commit.commit(),revision,revision,
                 SourceWorkspace.State.READY,1,1,0,repo.toString());
@@ -26,6 +28,20 @@ class ValidationSnapshotVerifierTests {
         var snapshot=new ValidationSourceSnapshot(project,revision,commit.commit(),commit.tree(),"BASELINE",null,null,null,
                 "identity",ValidationSourceSnapshot.Mode.CURRENT,1,List.of());
         Path fixed=root.resolve("fixed");git.materialize(repo,commit.commit(),fixed);verifier.verify(snapshot,fixed);
+        Path nested=fixed.resolve("vendor/nested");
+        Path moved=Files.move(nested,root.resolve("moved"));
+        Files.createSymbolicLink(nested,moved);
+        assertThatThrownBy(()->verifier.verify(snapshot,fixed)).hasMessageContaining("发布");
+        Files.delete(nested);
+        Files.move(moved,nested);
+        Path alias=fixed.resolve("alias");
+        Files.delete(alias);
+        assertThatThrownBy(()->verifier.verify(snapshot,fixed)).hasMessageContaining("发布");
+        Files.createSymbolicLink(alias,Path.of("./main.c"));
+        assertThatThrownBy(()->verifier.verify(snapshot,fixed)).hasMessageContaining("发布");
+        Files.delete(alias);Files.writeString(alias,"main.c");
+        assertThatThrownBy(()->verifier.verify(snapshot,fixed)).hasMessageContaining("发布");
+        Files.delete(alias);Files.createSymbolicLink(alias,Path.of("main.c"));
         Files.writeString(fixed.resolve("vendor/nested/dep.h"),"DEPENDENCY_AFTER\n");
         assertThatThrownBy(()->verifier.verify(snapshot,fixed)).hasMessageContaining("发布");
         Files.writeString(fixed.resolve("vendor/nested/dep.h"),"DEPENDENCY_BEFORE\n");verifier.verify(snapshot,fixed);

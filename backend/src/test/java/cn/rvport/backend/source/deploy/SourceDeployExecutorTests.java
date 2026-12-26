@@ -504,6 +504,49 @@ class SourceDeployExecutorTests {
         verify(sourceDeployRepository, never()).markRunning(any());
     }
 
+    @Test void deployScriptPreservesLinksAndRejectsMarkerAndParentAliases() throws Exception {
+        var executor=executor();
+        Path src=java.nio.file.Files.createDirectory(tempDir.resolve("incoming"));
+        Path dest=tempDir.resolve("deploy to");
+        java.nio.file.Files.writeString(src.resolve("real"),"proof");
+        java.nio.file.Files.createSymbolicLink(src.resolve("alias"),Path.of("real"));
+        var f=prepareDeployment();var r=f.request();
+        var snapshot=new cn.rvport.backend.source.validation.ValidationSourceSnapshot(r.projectId(),r.sourceRevisionId(),"commit","tree","MANUAL_REPAIR",UUID.randomUUID(),null,null,
+                "a".repeat(64),cn.rvport.backend.source.validation.ValidationSourceSnapshot.Mode.CURRENT,3,java.util.List.of());
+        var req=new SourceDeployExecutionRequest(r.projectId(),r.taskId(),null,r.sourceRevisionId(),r.environmentId(),3L,null,false,60,UUID.randomUUID(),snapshot);
+        String script=org.springframework.test.util.ReflectionTestUtils.invokeMethod(executor,"deployCommand",dest.toString(),req);
+        assertThat(extract(src,script)).isZero();
+        assertThat(java.nio.file.Files.readString(dest.resolve("alias"))).isEqualTo("proof");
+        assertThat(java.nio.file.Files.isSymbolicLink(dest.resolve("alias"))).isTrue();
+        assertThat(java.nio.file.Files.readString(dest.resolve(".rvport-validation-marker"))).contains(snapshot.sourceIdentity());
+        Files.writeString(src.resolve("real"),"new");
+        assertThat(extract(src,script.replace("mv -T -- \"$TMP_PATH\" \"$name\"","false"))).isNotZero();
+        assertThat(Files.readString(dest.resolve("real"))).isEqualTo("proof");
+        assertThat(extract(src,script.replace("test ! -L \"$name\"","mv \"$name\" saved && ln -s saved \"$name\"; test ! -L \"$name\""))).isNotZero();
+        assertThat(Files.isSymbolicLink(dest)).isTrue();
+        Files.delete(dest);
+        Files.move(tempDir.resolve("saved"),dest);
+        java.nio.file.Files.createSymbolicLink(src.resolve(".rvport-validation-marker"),Path.of("real"));
+        assertThat(extract(src,script)).isNotZero();
+        assertThat(java.nio.file.Files.readString(dest.resolve("real"))).isEqualTo("proof");
+        Path parent=java.nio.file.Files.createSymbolicLink(tempDir.resolve("indirect"),Path.of("deploy to"));
+        String indirect=org.springframework.test.util.ReflectionTestUtils.invokeMethod(executor,"deployCommand",parent.resolve("unsafe").toString(),req);
+        assertThat(extract(src,indirect)).isNotZero();
+        assertThat(dest.resolve("unsafe")).doesNotExist();
+    }
+
+    private int extract(Path source,String script) throws Exception {
+        var bytes=new java.io.ByteArrayOutputStream();
+        try(var tar=new org.apache.commons.compress.archivers.tar.TarArchiveOutputStream(
+                new java.util.zip.GZIPOutputStream(bytes))) {
+            cn.rvport.backend.source.baseline.SourceTar.write(source,tar);
+        }
+        Path input=Files.write(tempDir.resolve("incoming.tgz"),bytes.toByteArray());
+        var process=new ProcessBuilder("sh","-c",script).redirectInput(input.toFile()).redirectErrorStream(true).start();
+        process.getInputStream().readAllBytes();
+        return process.waitFor();
+    }
+
     @Test void repairDeploymentUsesIsolatedDirectoryAndOnlyReusesItsOwnVerifiedMarker() throws Exception {
         var f=prepareDeployment();var r=f.request();UUID build=UUID.randomUUID();
         var snapshot=new cn.rvport.backend.source.validation.ValidationSourceSnapshot(r.projectId(),r.sourceRevisionId(),"commit","tree","MANUAL_REPAIR",UUID.randomUUID(),null,null,

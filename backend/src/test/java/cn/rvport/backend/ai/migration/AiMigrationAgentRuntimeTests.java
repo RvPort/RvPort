@@ -304,10 +304,81 @@ class AiMigrationAgentRuntimeTests {
     }
 
     @Test
+    void keepsSafeLinkTopologyInWorkspacePatchAndSourceArchive() throws Exception {
+        prepareSource();
+        Files.createSymbolicLink(sourceRoot.resolve("alias"),Path.of("src"));
+        Files.createSymbolicLink(sourceRoot.resolve("src/back"),Path.of(".."));
+        Files.createSymbolicLink(sourceRoot.resolve("x"),Path.of("y"));
+        Files.createSymbolicLink(sourceRoot.resolve("y"),Path.of("x"));
+        Files.createSymbolicLink(sourceRoot.resolve("dangle"),Path.of("missing"));
+        when(adapter.run(any())).thenAnswer(invocation -> {
+            AgentRuntimeExecutionRequest request = invocation.getArgument(0);
+            Path work=request.workspace();
+            assertThat(Files.readSymbolicLink(work.resolve("source/alias"))).isEqualTo(Path.of("src"));
+            assertThat(Files.readSymbolicLink(work.resolve("baseline/x"))).isEqualTo(Path.of("y"));
+            runSuccessfulAgent(work);
+            Files.createSymbolicLink(work.resolve("source/post"),Path.of("src/a.c"));
+            byte[] data=org.springframework.test.util.ReflectionTestUtils.invokeMethod(service,"sourceSnapshot",work);
+            var found=new java.util.HashMap<String,String>();
+            try(var tar=new org.apache.commons.compress.archivers.tar.TarArchiveInputStream(
+                    new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(data)))) {
+                org.apache.commons.compress.archivers.tar.TarArchiveEntry e;
+                while((e=tar.getNextEntry())!=null) if(e.isSymbolicLink()) found.put(e.getName(),e.getLinkName());
+            }
+            assertThat(found).containsEntry("alias","src").containsEntry("post","src/a.c")
+                    .containsEntry("src/back","..").containsEntry("dangle","missing");
+            Files.delete(work.resolve("source/post"));
+            return new CodexProcessResult(0,false,"DONE","");
+        });
+        assertThat(new String(service.run(projection(),sourceRoot,selection,context).diffPatch(),StandardCharsets.UTF_8))
+                .contains("__riscv_vadd_vv_i32m1").doesNotContain("source/alias");
+    }
+
+    @Test
+    void controlPathsCannotAliasSourceOnRetry() throws Exception {
+        prepareSource();
+        Files.createSymbolicLink(sourceRoot.resolve(".opencode"),Path.of("src"));
+        assertThatThrownBy(()->AiMigrationAgentRuntime.checkControlPaths(sourceRoot)).hasMessage("AI_MIGRATION_CONTROL_PATH_UNSAFE");
+        Files.delete(sourceRoot.resolve(".opencode"));
+        Path skills=Files.createDirectories(sourceRoot.resolve(".opencode/agent"));
+        Files.createSymbolicLink(skills.resolve("migrator.md"),Path.of("../../src/a.c"));
+        assertThatThrownBy(()->AiMigrationAgentRuntime.checkControlPaths(sourceRoot)).hasMessage("AI_MIGRATION_CONTROL_PATH_UNSAFE");
+    }
+
+    @Test
+    void detectsRetargetedLinkWithoutIncludingTargetContent() throws Exception {
+        prepareSource();
+        Files.createSymbolicLink(sourceRoot.resolve("alias"),Path.of("src/a.c"));
+        when(adapter.run(any())).thenAnswer(invocation -> {
+            AgentRuntimeExecutionRequest request = invocation.getArgument(0);
+            runSuccessfulAgent(request.workspace());
+            Path alias=request.workspace().resolve("source/alias");
+            Files.delete(alias);
+            Files.createSymbolicLink(alias,Path.of("src/b.h"));
+            return new CodexProcessResult(0,false,"DONE","");
+        });
+        var patch=service.run(projection(),sourceRoot,selection,context).diffPatch();
+        assertThat(new String(patch,StandardCharsets.UTF_8)).contains("source/alias");
+    }
+
+    @Test
+    void rejectsResultThroughAliasedOutputDirectory() throws Exception {
+        prepareSource();
+        when(adapter.run(any())).thenAnswer(invocation -> {
+            AgentRuntimeExecutionRequest request = invocation.getArgument(0);
+            Path work=request.workspace();
+            runSuccessfulAgent(work);
+            Files.move(work.resolve("output"),work.resolve("other"));
+            Files.createSymbolicLink(work.resolve("output"),Path.of("other"));
+            return new CodexProcessResult(0,false,"DONE","");
+        });
+        assertThatThrownBy(()->service.run(projection(),sourceRoot,selection,context)).isInstanceOf(IOException.class).hasMessage("AI_MIGRATION_CONTROL_PATH_UNSAFE");
+    }
+
+    @Test
     void rejectsSymlinksInMigrationResultAndKeepsThemOutOfPatch() throws Exception {
         // 回归：diff 运行在 worker 容器内，跟随 source/ 里的符号链接会把 worker 可读的
-        // 任意文件内容写进补丁（其他项目源码等）。物化阶段已拒绝链接，source/ 里的链接
-        // 只可能来自 agent，因此直接判失败。
+        // 任意文件内容写进补丁。越界链接必须在差异生成前拒绝。
         prepareSource();
         Path outside = Files.createTempFile("rvport-outside-", ".c");
         Files.writeString(outside, "OUTSIDE-SECRET-CONTENT\nint stolen(){return 1;}\n");
