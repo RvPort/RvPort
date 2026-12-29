@@ -68,9 +68,14 @@ public class ReportReviewRuntimeService {
                 throw new TaskCancelledException("报告 AI 执行已中断 / Report AI execution interrupted");
             }
             String code=ex instanceof cn.rvport.backend.common.error.ApiException api?api.code():safeCode(ex.getMessage());
+            if(ex instanceof ReportAiFailure typed && "SOURCE_PREPARE".equals(typed.diagnostics().get("phase")))
+                code=typed.getMessage();
             TaskStatus status=TaskStatus.FAILED;
             var failure=new LinkedHashMap<String,Object>();failure.put("errorCode",code);failure.put("attemptId",context.attemptId());
-            if(ex instanceof ReportAiFailure typed)failure.put("diagnostics",typed.diagnostics());
+            if(ex instanceof ReportAiFailure typed) {
+                typed.context(Map.of("taskId",context.task().id(),"reportId",report.id(),"attemptId",context.attemptId()));
+                failure.put("diagnostics",typed.diagnostics());
+            }
             if(ex instanceof ReportAiExecutionFailure execution) {
                 execution.context(Map.of("taskId",context.task().id(),"reportId",report.id(),"attemptId",context.attemptId()));
                 try {context.log(TaskLogType.STDERR,"REPORT_AI_EXECUTION_FAILURE "+new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(execution.diagnostics())+"\n");}

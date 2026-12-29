@@ -11,10 +11,17 @@ public final class KbSkillWriter {
     private final Path source;
     private final KbEvidenceReader reader;
     private final UUID version;
+    private final java.util.function.Predicate<String> unavailable;
     private final LinkedHashMap<String,String> digests=new LinkedHashMap<>();
     private final LinkedHashMap<KbPinnedSource,Map<String,Object>> windows=new LinkedHashMap<>();
 
     public KbSkillWriter(JsonGenerator output,Path source,KbEvidenceReader reader,UUID version) {
+        this(output,source,reader,version,path->false);
+    }
+
+    public KbSkillWriter(JsonGenerator output,Path source,KbEvidenceReader reader,UUID version,
+                         java.util.function.Predicate<String> unavailable) {
+        this.unavailable=unavailable;
         this.output=output;
         this.source=source;
         this.reader=reader;
@@ -41,6 +48,9 @@ public final class KbSkillWriter {
     }
 
     private Map<String,Object> context(String path,Map<?,?> span,Map<?,?> state) {
+        if (unavailable.test(path)) return Map.of("status","unavailable","reasonCodes",List.of("context_unavailable"),
+                "lines",List.of(),"highlights",List.of(),"budget",Map.of("beforeLines",20,"afterLines",20,
+                "maxLines",256,"maxCharacters",65536,"truncated",false));
         if (digests.size()>=4096) digests.clear();
         String hash=digests.computeIfAbsent(path,k->reader.fileDigest(version,k));
         var start=(Map<?,?>)span.get("start");

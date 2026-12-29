@@ -82,10 +82,13 @@ class ReportReviewGenerationServiceTests {
         when(policy.current(project)).thenReturn(new ReportInputSelectionPolicy.Selection(project,source,"ctx",List.of(
                 new ReportInputSelectionPolicy.Source("KB_FINDING",UUID.randomUUID(),"SUCCEEDED",null,null,Map.of(),candidates,candidates))));
         var limited=new ReportReviewGenerationService(access,policy,reviews,sources,sourceSnapshots,new ReviewSnapshotFactory(mapper),models,
-                tasks,reports,mapper,transaction,capabilities,sourceBaseline,sourceWorkspaces,new ReportAiBudget(1,65536,65536,1,1L<<30,32L<<20,7200));
+                tasks,reports,mapper,transaction,capabilities,sourceBaseline,sourceWorkspaces,new ReportAiBudget(1,65536,65536,1,1L<<30,32L<<20,7200,false,0));
         var readiness=limited.readiness(project,source,actor,false);
         assertThat(readiness).containsEntry("canGenerateAi",false).containsEntry("canGenerateStandard",true);
-        assertThat(((Map<?,?>)readiness.get("inputBudget")).get("limits")).isNotNull();
+        var limits=(ReportAiBudget)((Map<?,?>)readiness.get("inputBudget")).get("limits");
+        assertThat(limits.batchingEnabled()).isFalse();
+        assertThat(limits.maxBatchItems()).isOne();
+        assertThat(limits.maxBatchInputBytes()).isZero();
         code("REPORT_AI_REVIEW_INPUT_TOO_LARGE",()->limited.create(project,request(ReportMode.AI_ENHANCED),"over-budget",actor,false));
         verify(sourceSnapshots,never()).prepare(any());verifyNoInteractions(tasks,reports);
         limited.create(project,request(ReportMode.STANDARD),"standard",actor,false);verify(tasks).create(any());

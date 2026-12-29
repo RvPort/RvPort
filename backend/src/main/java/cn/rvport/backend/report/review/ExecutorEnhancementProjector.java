@@ -54,7 +54,7 @@ public final class ExecutorEnhancementProjector {
                 .sorted(Comparator.comparing(ExecutorEnhancementProjector::findingId)).toList();
     }
 
-    private static ObjectNode header(JsonNode base, ObjectMapper mapper, int count) {
+    static ObjectNode header(JsonNode base, ObjectMapper mapper, int count) {
         var root = mapper.createObjectNode();
         if (base instanceof ObjectNode object) root.setAll(object);
         else root.put("schemaVersion", "2.0");
@@ -77,29 +77,47 @@ public final class ExecutorEnhancementProjector {
     /** 固定版本只在写执行器输入时逐项恢复，避免将分页证据转成整份报告的内存树。 */
     static int write(List<ReviewItemSnapshot> items, ObjectMapper mapper, JsonNode base,
             KbEvidenceReader reader, Path target) throws IOException {
+        return write(items,mapper,base,reader,target,null,null);
+    }
+
+    static int write(List<ReviewItemSnapshot> items, ObjectMapper mapper, JsonNode base,
+            KbEvidenceReader reader, Path target, ReportSourcePreparation.Prepared prepared,
+            ReviewBatchPlan plan) throws IOException {
         var selected = selected(items);
         var root = header(base, mapper, selected.size());
         cn.rvport.backend.kb.KbSkillWriter adapter=null;
         java.util.UUID pinned=null;
-        try (var output = mapper.getFactory().createGenerator(target.toFile(), com.fasterxml.jackson.core.JsonEncoding.UTF8)) {
+        try (var stream = new java.io.FileOutputStream(target.toFile());
+             var output = mapper.getFactory().createGenerator(stream)) {
             output.writeStartObject();
             for (var entry : root.properties()) output.writeObjectField(entry.getKey(), entry.getValue());
             output.writeArrayFieldStart("findings");
+            output.flush();
+            long start = stream.getChannel().position();
             for (var item : selected) {
                 var version = ReportSnapshotStore.reference(item.originalSnapshot());
+                Map<?, ?> finding;
                 if (version == null) {
-                    output.writeObject(evidence(item).get("finding"));
+                    finding = (Map<?, ?>) evidence(item).get("finding");
+                    output.writeObject(finding);
                 } else {
-                    var finding = reader.reconstruct(version, item.sourceRefId(),false);
+                    finding = reader.reconstruct(version, item.sourceRefId(),false);
                     if (!findingId(item).equals(finding.get("id"))) throw new IOException("REPORT_KB_FINDING_ID_MISMATCH");
                     if ("3.0".equals(evidence(item).get("schemaVersion")) || base!=null && "3.0".equals(base.path("schemaVersion").asText())) {
                         if (base==null || !"3.0".equals(base.path("schemaVersion").asText())) throw new IOException("REPORT_KB_VERSION_MISMATCH");
                         if (!version.equals(pinned)) {
                             pinned=version;
-                            adapter=new cn.rvport.backend.kb.KbSkillWriter(output,target.getParent().resolveSibling("source"),reader,version);
+                            adapter=new cn.rvport.backend.kb.KbSkillWriter(output,target.getParent().resolveSibling("source"),reader,version,
+                                    path -> prepared!=null && prepared.special(path));
                         }
                         adapter.write(finding);
                     } else output.writeObject(finding);
+                }
+                if (plan != null) {
+                    output.flush();
+                    long end = stream.getChannel().position();
+                    plan.append(item, finding, start, end);
+                    start = end + 1; // 跳过紧凑 JSON 数组的逗号，批内仍原样复制。
                 }
             }
             output.writeEndArray();

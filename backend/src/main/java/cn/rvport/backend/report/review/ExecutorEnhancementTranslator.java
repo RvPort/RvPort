@@ -16,6 +16,16 @@ import java.util.UUID;
  */
 public final class ExecutorEnhancementTranslator {
 
+    static ReportAiReviewRuntime.Reviewed reviewed(List<ReviewItemSnapshot> items, JsonNode enhanced,
+            ObjectMapper mapper, ReportSourcePreparation.Prepared prepared) throws java.io.IOException {
+        var limited=ReportEvidenceCheck.validate(items,enhanced,mapper,prepared);
+        var result=translate(items,enhanced,mapper,limited);
+        var summary=new LinkedHashMap<>(result.summary());
+        summary.put("sourcePreparation",prepared.summary());
+        summary.put("sourceEvidenceLimited",limited.size());
+        return new ReportAiReviewRuntime.Reviewed(result.results(),summary,result.enhancements());
+    }
+
     private ExecutorEnhancementTranslator() {
     }
 
@@ -24,6 +34,11 @@ public final class ExecutorEnhancementTranslator {
      */
     public static ReportAiReviewRuntime.Reviewed translate(List<ReviewItemSnapshot> items,
             JsonNode enhanced, ObjectMapper mapper) {
+        return translate(items,enhanced,mapper,java.util.Set.of());
+    }
+
+    private static ReportAiReviewRuntime.Reviewed translate(List<ReviewItemSnapshot> items,
+            JsonNode enhanced, ObjectMapper mapper, java.util.Set<String> limited) {
         Map<String, ReviewItemSnapshot> byFindingId = new HashMap<>();
         for (var item : items) {
             var findingId = ExecutorEnhancementProjector.findingId(item);
@@ -38,17 +53,20 @@ public final class ExecutorEnhancementTranslator {
             JsonNode review = finding.path("extensions").path("org.rvport.kb-scanner.enhance-review");
             if (item != null && !review.isMissingNode()) {
                 // 既有条目：verdict 回译 + 增强建议
-                String verdict = review.path("verdict").asText("");
+                boolean missing = limited.contains(findingId);
+                String verdict = missing ? "uncertain" : review.path("verdict").asText("");
+                String zh = missing ? "固定源码不可核验，缺少独立证据" : reason(review, "note");
+                String en = missing ? "Source could not be verified and independent evidence is insufficient" : zh;
                 var translated = translateVerdict(verdict);
                 var evidenceRefs = List.of("analysis:" + item.id());
                 resultMap.put(item.id(), new AiReviewValidator.Result(item.id(), translated,
-                        reason(review, "note"), reason(review, "note"), null, null, evidenceRefs));
+                        zh, en, null, null, evidenceRefs));
                 var enhancementVerdict = "not_needed".equals(verdict)
                         ? EnhancementVerdict.REMOVE : EnhancementVerdict.KEEP;
                 var confidence = "uncertain".equals(verdict) ? new BigDecimal("0.50") : new BigDecimal("0.80");
                 var prefix = "uncertain".equals(verdict) ? "[需人工复核] " : "";
                 enhancements.add(new ReportEnhancementSuggestion(item.id(), enhancementVerdict, confidence,
-                        prefix + reason(review, "note"), prefix + reason(review, "note"),
+                        prefix + zh, ("uncertain".equals(verdict) ? "[Review required] " : "") + en,
                         evidenceRefs, null, "PROPOSED"));
             } else if (item == null && !findingId.isBlank()) {
                 // 技能新增 finding（骨架遗留或合并去重产生）：不进建议表——建议表 item_id FK

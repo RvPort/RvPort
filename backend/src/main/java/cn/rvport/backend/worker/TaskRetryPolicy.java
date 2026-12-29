@@ -58,6 +58,10 @@ public class TaskRetryPolicy {
     public boolean shouldRetry(String errorCode, Throwable failure) {
         if (failure instanceof cn.rvport.backend.kb.runtime.KbScanFailure kb) return kb.retryable();
         if (failure instanceof cn.rvport.backend.source.submodule.SubmoduleFailure submodule) return shouldRetry(errorCode) && submodule.retryable();
+        if (failure instanceof cn.rvport.backend.task.TaskExecutionException
+                && failure.getCause() instanceof cn.rvport.backend.report.review.ReportAiFailure source
+                && "SOURCE_PREPARE".equals(source.diagnostics().get("phase")))
+            return Boolean.TRUE.equals(source.diagnostics().get("retryable"));
         var execution=reportFailure(failure);
         return shouldRetry(errorCode) && (execution==null || execution.retryable() && execution.budgetAvailable());
     }

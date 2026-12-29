@@ -137,6 +137,14 @@ public class ExecutorContainerService {
             java.nio.file.Path executorLogPath,java.util.function.Consumer<String> lineSink,
             java.nio.file.Path outputHostPath,java.nio.file.Path inputHostPath)
             throws IOException,InterruptedException {
+        return executeAttempt(taskId,workspace,hostWorkspace,environment,cancellation,registerCancellation,
+                attemptId,executorLogPath,lineSink,outputHostPath,inputHostPath,false);
+    }
+
+    public ExecutorContainerResult executeAttempt(UUID taskId,Path workspace,Path hostWorkspace,Map<String,String> environment,
+            CancellationToken cancellation,java.util.function.Consumer<Runnable> registerCancellation,UUID attemptId,
+            java.nio.file.Path executorLogPath,java.util.function.Consumer<String> lineSink,
+            Path outputHostPath,Path inputHostPath,boolean reportReview) throws IOException,InterruptedException {
         java.util.Objects.requireNonNull(attemptId,"AI_MIGRATION_ATTEMPT_REQUIRED");
         String containerName = ExecutorContainerCommandFactory.containerName(taskId)+(attemptId.equals(taskId)?"":"-"+attemptId);
         // 重试场景的孤儿容器：--rm 容器异常残留（如 daemon 重启窗口）时先移除。
@@ -145,7 +153,7 @@ public class ExecutorContainerService {
         java.io.BufferedWriter executorLog = openExecutorLog(executorLogPath);
         try {
             return executeAttempt(taskId,workspace,hostWorkspace,environment,cancellation,registerCancellation,
-                    attemptId,containerName,executorLog,lineSink,outputHostPath,inputHostPath);
+                    attemptId,containerName,executorLog,lineSink,outputHostPath,inputHostPath,reportReview);
         } finally {
             if(executorLog!=null)try{executorLog.close();}catch(IOException closeFailure){log.debug("executor log close failed",closeFailure);}
         }
@@ -154,13 +162,13 @@ public class ExecutorContainerService {
     private ExecutorContainerResult executeAttempt(UUID taskId,Path workspace,Path hostWorkspace,Map<String,String> environment,
             CancellationToken cancellation,java.util.function.Consumer<Runnable> registerCancellation,UUID attemptId,
             String containerName,java.io.BufferedWriter executorLog,java.util.function.Consumer<String> lineSink,
-            java.nio.file.Path outputHostPath,java.nio.file.Path inputHostPath)
+            java.nio.file.Path outputHostPath,java.nio.file.Path inputHostPath,boolean reportReview)
             throws IOException,InterruptedException {
         if(cli.ownsContainer(containerName))cli.runQuiet(ExecutorContainerCommandFactory.removeCommand(containerName));
 
         List<String> command = ExecutorContainerCommandFactory.runCommand(
                 properties.image(), containerName, workspace, hostWorkspace, environment, Map.of(),
-                properties.isolation(), outputHostPath, inputHostPath);
+                properties.isolation(), outputHostPath, inputHostPath, reportReview);
         log.info("executor container starting name={} image={}", containerName, properties.image());
         if(executorLog!=null)writeExecutorLog(executorLog,"[executor] container="+containerName+" image="+properties.image());
 

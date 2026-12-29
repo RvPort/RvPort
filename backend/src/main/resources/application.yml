@@ -140,6 +140,11 @@ rvport:
     source-arch: ${RVPORT_KB_SCAN_SOURCE_ARCH:x86}
     target-arch: ${RVPORT_KB_SCAN_TARGET_ARCH:riscv64}
     context-lines: ${RVPORT_KB_SCAN_CONTEXT_LINES:20}
+  report-ai-review:
+    batching-enabled: ${RVPORT_REPORT_AI_REVIEW_BATCHING_ENABLED:true}
+    max-batch-items: ${RVPORT_REPORT_AI_REVIEW_MAX_BATCH_ITEMS:32}
+    max-batch-input-bytes: ${RVPORT_REPORT_AI_REVIEW_MAX_BATCH_INPUT_BYTES:1048576}
+    max-batch-output-bytes: ${RVPORT_REPORT_AI_REVIEW_MAX_BATCH_OUTPUT_BYTES:268435456}
   ai-migration:
     executor:
       # container：一次性执行器容器（pi + 迁移技能 + QEMU + 工具链，默认）；process：worker 子进程（opencode）回退
