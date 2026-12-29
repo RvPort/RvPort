@@ -10,6 +10,26 @@ import org.springframework.util.unit.DataSize;
 class RvPortPropertiesTests {
 
     @Test
+    void bindsReportReviewBatchSettingsFromDeployment() {
+        var type=cn.rvport.backend.report.review.ReportAiBudget.class;
+        var defaults=ApplicationYamlTestSupport.environment();
+        defaults.getPropertySources().remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
+        defaults.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
+        assertThat(ApplicationYamlTestSupport.bind(defaults,"rvport.report-ai-review",type))
+                .isEqualTo(cn.rvport.backend.report.review.ReportAiBudget.defaults());
+        var overrides=ApplicationYamlTestSupport.environment(java.util.Map.of(
+                "RVPORT_REPORT_AI_REVIEW_BATCHING_ENABLED","false",
+                "RVPORT_REPORT_AI_REVIEW_MAX_BATCH_ITEMS","64",
+                "RVPORT_REPORT_AI_REVIEW_MAX_BATCH_INPUT_BYTES","0",
+                "RVPORT_REPORT_AI_REVIEW_MAX_BATCH_OUTPUT_BYTES","536870912"));
+        var budget=ApplicationYamlTestSupport.bind(overrides,"rvport.report-ai-review",type);
+        assertThat(budget.batchingEnabled()).isFalse();
+        assertThat(budget.maxBatchItems()).isEqualTo(64);
+        assertThat(budget.maxBatchInputBytes()).isZero();
+        assertThat(budget.maxBatchOutputBytes()).isEqualTo(512L << 20);
+    }
+
+    @Test
     void bindsRuntimeProperties() {
         RvPortProperties properties = properties();
 

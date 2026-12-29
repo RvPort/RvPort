@@ -60,7 +60,22 @@ public record EnhancementStream(int total,int reviewed,ObjectNode projection) {
                 String key=p.currentName();
                 if (p.nextToken()==JsonToken.VALUE_STRING &&
                         java.util.Set.of("verdict","note","reason_category").contains(key)) view.put(key,text(p));
-                else p.skipChildren();
+                else if ("evidence".equals(key) && p.currentToken()==JsonToken.START_ARRAY) {
+                    var citations=view.putArray("evidence");
+                    while (p.nextToken()!=JsonToken.END_ARRAY) {
+                        if (p.currentToken()!=JsonToken.START_OBJECT || citations.size()>=8) {
+                            p.skipChildren();
+                            continue;
+                        }
+                        var citation=citations.addObject();
+                        while (p.nextToken()!=JsonToken.END_OBJECT) {
+                            var field=p.currentName();
+                            if (p.nextToken()==JsonToken.VALUE_STRING && java.util.Set.of("quote","lines","source").contains(field)
+                                    && p.getTextLength()<=1024) citation.put(field,p.getText());
+                            else p.skipChildren();
+                        }
+                    }
+                } else p.skipChildren();
             }
         }
         return found;

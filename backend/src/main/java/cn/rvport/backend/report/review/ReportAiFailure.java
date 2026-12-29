@@ -22,6 +22,10 @@ public final class ReportAiFailure extends IOException {
         values.put("messageEn","Review input or execution resources exceed the limit; adjust the input or configuration and start a new task");
         diagnostics=Map.copyOf(values);
     }
+    ReportAiFailure(String code, Map<String,Object> details) {
+        super(code);
+        diagnostics=Map.copyOf(details);
+    }
     public Map<String,Object> diagnostics() {return diagnostics;}
     public ReportAiFailure context(Map<String,Object> facts) {
         var enriched=new LinkedHashMap<>(diagnostics);enriched.putAll(facts);diagnostics=Map.copyOf(enriched);return this;

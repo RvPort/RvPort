@@ -11,6 +11,25 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class ExecutorContainerCommandFactoryTests {
+    @Test void reportHasOnlyOneWritableMount() {
+        var root=Path.of("/work");
+        var env=Map.of("REPORT_REVIEW","false");
+        var isolation=ExecutorIsolationProperties.defaults();
+        var args=ExecutorContainerCommandFactory.runCommand("img","name",root,root,env,Map.of(),isolation,null,null,true);
+        assertThat(args.stream().filter(s->s.startsWith("type=bind")).toList()).containsExactly(
+                "type=bind,source=/work/input,target=/app/input,readonly",
+                "type=bind,source=/work/baseline,target=/app/baseline,readonly",
+                "type=bind,source=/work/source,target=/app/source,readonly",
+                "type=bind,source=/work/output,target=/app/output",
+                "type=bind,source=/work/.prompt.txt,target=/app/.prompt.txt,readonly");
+        for (boolean output:List.of(true,false)) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(()->ExecutorContainerCommandFactory.runCommand(
+                    "img","name",root,root,env,Map.of(),isolation,output?root:null,output?null:root,true))
+                    .hasMessage("REPORT_SOURCE_PATH_UNSAFE");
+        }
+        assertThat(ExecutorContainerCommandFactory.runCommand("img","name",root,root,Map.of("REPORT_REVIEW","true"),Map.of()))
+                .contains("type=bind,source=/work/source,target=/app/source");
+    }
 
     private static final UUID TASK = UUID.fromString("11111111-2222-3333-4444-555555555555");
     private static final String SKILL_DIR = "/root/.pi/agent/skills";

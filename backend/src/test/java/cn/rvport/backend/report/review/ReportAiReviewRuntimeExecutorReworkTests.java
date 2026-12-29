@@ -94,14 +94,14 @@ class ReportAiReviewRuntimeExecutorReworkTests {
         var hostRoot = Files.createDirectory(temp.resolve("host-root"));
         var properties = new AiMigrationExecutorProperties("container", "img", "vol",
                 java.time.Duration.ofMinutes(10), 1, "url", "master", workerRoot.toString(), null,
-                hostRoot.toString(), hostRoot.toString());
+                workerRoot.toString(), hostRoot.toString());
         when(context.attemptId()).thenReturn(attemptId);
         when(context.task()).thenReturn(new cn.rvport.backend.task.TaskView(UUID.randomUUID(), projectId,
                 "REPORT_GENERATE", cn.rvport.backend.task.TaskStatus.RUNNING, 0, null, actor,
                 null, null, null, null, 60, null, null, 0));
         when(models.resolveExecution(eq(actor), eq(projectId), any(), any())).thenReturn(resolvedConfig());
         var enhancedFile = Files.createDirectory(temp.resolve("out")).resolve("enhanced.json");
-        Files.writeString(enhancedFile, "{\"schemaVersion\":\"2.0\",\"findings\":[],\"diagnostics\":[]}");
+        Files.writeString(enhancedFile, "{\"schemaVersion\":\"2.0\",\"findings\":[{\"id\":\"f-1\",\"extensions\":{\"org.rvport.kb-scanner.enhance-review\":{\"verdict\":\"uncertain\",\"note\":\"not enough evidence\"}}}],\"diagnostics\":[]}");
         var workspaceCaptor = org.mockito.ArgumentCaptor.forClass(Path.class);
         var hostCaptor = org.mockito.ArgumentCaptor.forClass(Path.class);
         when(executorRuntime.execute(workspaceCaptor.capture(), any(AiEnhancementScanRuntime.UUIDs.class),
@@ -110,9 +110,8 @@ class ReportAiReviewRuntimeExecutorReworkTests {
         var runtime = new ReportAiReviewRuntime(models, artifacts, new ObjectMapper());
         runtime.setExecutorRuntime(executorRuntime, properties);
         runtime.run(manifest(ReportMode.AI_ENHANCED), selection(actor, projectId), context);
-        // 报告链 workspace 直接建在 workspaceHostRoot（daemon 可见路径）下——单参入口不再需要
-        // worker 内→宿主前缀替换（对照独立增强链的 hostWorkspace()）
-        assertThat(workspaceCaptor.getValue().toString()).startsWith(hostRoot.toString());
+        // 先在 Worker 内准备，再由执行器按宿主映射替换前缀。
+        assertThat(workspaceCaptor.getValue().toString()).startsWith(workerRoot.toString());
     }
 
     @Test
@@ -142,7 +141,9 @@ class ReportAiReviewRuntimeExecutorReworkTests {
         var context = mock(cn.rvport.backend.worker.TaskExecutionContext.class);
         var executor = mock(AiEnhancementScanRuntime.class);
         var dsl = mock(org.jooq.DSLContext.class);
-        var runtime = new ReportAiReviewRuntime(models, artifacts, mapper(), dsl);
+        var runtime = new ReportAiReviewRuntime(models, artifacts, mapper(), dsl,
+                new ReportSourcePreparation(artifacts,mock(cn.rvport.backend.source.SourceRepository.class),null,mapper()),
+                ReportAiBudget.defaults());
         runtime.setExecutorRuntime(executor, new AiMigrationExecutorProperties("container", "img", "vol",
                 java.time.Duration.ofMinutes(10), 1, "url", "master", temp.toString(), null,
                 temp.toString(), temp.toString()));
@@ -152,9 +153,11 @@ class ReportAiReviewRuntimeExecutorReworkTests {
         when(models.resolveExecution(eq(actor), eq(projectId), any(), any())).thenReturn(resolvedConfig());
         var source = UUID.randomUUID();
         var artifact = UUID.randomUUID();
+        String key=SourceSelection.hash("src/a.c".getBytes());
+        String hash=SourceSelection.hash("int frozen;".getBytes());
         var snapshot = new ReportSourceSnapshotService.Manifest(source, "digest", List.of(
-                new ReportSourceSnapshotService.File("k", "src/a.c", "digest", 1, artifact, true, null),
-                new ReportSourceSnapshotService.File("x", "../outside.c", "digest", 1, UUID.randomUUID(), true, null)), null);
+                new ReportSourceSnapshotService.File(key, "src/a.c", hash, 1, artifact, true, null),
+                new ReportSourceSnapshotService.File(SourceSelection.hash("test/divlu_fuzz_inputs/seed0".getBytes()), "test/divlu_fuzz_inputs/seed0", null, null, null, false, "INVALID_UTF8")), null);
         var manual = new ReviewItemSnapshot(UUID.randomUUID(), "MANUAL", "MANUAL", null, null,
                 "manual", "hash", Map.of(), "title", "title", "k", "src/a.c", 1, 1, 1, 1,
                 "digest", null, Map.of(), null, null, Map.of(), actor);
@@ -172,32 +175,37 @@ class ReportAiReviewRuntimeExecutorReworkTests {
         var kb = scannerItem("finding-1");
         var mixed = new ReportReviewManifest(projectId, source, "ctx", ReportMode.AI_ENHANCED, null,
                 snapshot, List.of(manual, other, kb), null, null);
-        when(artifacts.download(artifact)).thenReturn(new cn.rvport.backend.artifact.StoredArtifactResource(null,
+        var view=new cn.rvport.backend.artifact.StoredArtifactView(artifact,projectId,null,
+                cn.rvport.backend.artifact.StoredArtifactOwnerType.SOURCE_REVISION,UUID.randomUUID(),"SOURCE_"+key,
+                "bucket","object","text/plain",11,hash,Map.of("sourceRevisionId",source,"fileKey",key,"contentHash",hash),null);
+        when(artifacts.openReportSource(artifact)).thenReturn(new cn.rvport.backend.artifact.StoredArtifactResource(view,
                 new org.springframework.core.io.ByteArrayResource("int frozen;".getBytes(java.nio.charset.StandardCharsets.UTF_8))));
         when(executor.execute(any(Path.class), any(AiEnhancementScanRuntime.UUIDs.class), eq(context), any(), anyMap()))
                 .thenAnswer(invocation -> {
                     Path ws = invocation.getArgument(0);
                     assertThat(Files.readString(ws.resolve("source/src/a.c"))).isEqualTo("int frozen;");
-                    assertThat(ws.resolve("outside.c")).doesNotExist();
+                    assertThat(ws.resolve("source/test/divlu_fuzz_inputs/seed0")).doesNotExist();
+                    assertThat(mapper().readTree(ws.resolve("input/source-metadata.json").toFile()).at("/counts/skipped").asInt()).isOne();
                     var input = mapper().readTree(ws.resolve("input/scan-result.json").toFile());
                     assertThat(input.path("findings").size()).isOne();
                     assertThat(input.at("/findings/0/id").asText()).isEqualTo("finding-1");
                     return Files.writeString(Files.createDirectories(ws.resolve("output")).resolve("enhanced.json"),
-                            "{\"schemaVersion\":\"2.0\",\"findings\":[{\"id\":\"finding-1\"}]}");
+                            "{\"schemaVersion\":\"2.0\",\"findings\":[{\"id\":\"finding-1\",\"extensions\":{\"org.rvport.kb-scanner.enhance-review\":{\"verdict\":\"uncertain\",\"note\":\"not enough evidence\"}}}]}");
                 });
         var reviewed = runtime.run(mixed, selection(actor, projectId), context);
         assertThat(reviewed.results()).hasSize(3).allSatisfy(result ->
                 assertThat(result.verdict()).isEqualTo(AiReviewValidator.Verdict.INSUFFICIENT_EVIDENCE));
-        assertThat(reviewed.enhancements()).isEmpty();
-        verify(artifacts, only()).download(artifact);
+        assertThat(reviewed.enhancements()).singleElement().satisfies(s -> assertThat(s.verdict()).isEqualTo(EnhancementVerdict.KEEP));
+        verify(artifacts, only()).openReportSource(artifact);
         verify(dsl, only()).fetchOne(contains("kb_scan_artifacts"), eq(kb.sourceRunId()));
         assertThat(temp).isEmptyDirectory();
     }
 
     private ReportReviewManifest manifest(ReportMode mode) {
         var item = scannerItem("f-1");
-        return new ReportReviewManifest(projectId, UUID.randomUUID(), "ctx", mode, null,
-                new ReportSourceSnapshotService.Manifest(UUID.randomUUID(), "digest", List.of(), null),
+        var revision=UUID.randomUUID();
+        return new ReportReviewManifest(projectId, revision, "ctx", mode, null,
+                new ReportSourceSnapshotService.Manifest(revision, "digest", List.of(), null),
                 List.of(item), null, null);
     }
 
@@ -245,7 +253,7 @@ class ReportAiReviewRuntimeExecutorReworkTests {
                     Path ws = invocation.getArgument(0);
                     Files.createDirectories(ws.resolve("output"));
                     Path f = ws.resolve("output/scan-result-enhanced.json");
-                    Files.writeString(f, "{\"schemaVersion\":\"2.0\",\"findings\":[],\"diagnostics\":[]}");
+                    Files.writeString(f, "{\"schemaVersion\":\"2.0\",\"findings\":[{\"id\":\"f-1\",\"extensions\":{\"org.rvport.kb-scanner.enhance-review\":{\"verdict\":\"uncertain\",\"note\":\"not enough evidence\"}}}],\"diagnostics\":[]}");
                     return f;
                 });
         var runtime = new ReportAiReviewRuntime(models, artifacts, mapper(), dsl);

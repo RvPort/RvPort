@@ -276,6 +276,15 @@ public class StoredArtifactService {
         }
     }
 
+    /** 报告先核对元数据再打开流，保留存储端的失败类型。 */
+    @Transactional(readOnly = true)
+    public StoredArtifactResource openReportSource(UUID id) {
+        var artifact = repository.findById(id)
+                .orElseThrow(() -> notFound("ARTIFACT_NOT_FOUND", "制品不存在"));
+        return new StoredArtifactResource(artifact, new org.springframework.core.io.InputStreamResource(
+                () -> objectStorageService.open(artifact.bucket(), artifact.objectKey())));
+    }
+
     @Transactional(readOnly = true)
     public StoredArtifactResource download(UUID artifactId) {
         StoredArtifactView artifact = repository.findById(artifactId)

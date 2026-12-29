@@ -57,7 +57,18 @@ AI 迁移继续使用当前有效报告中全部可投影扫描项，沿用现�
 
 继承查询与 AI 迁移输入查询不提取报告 manifest 的展示证据。原始证据展示和导出保持独立；性能验证必须同时报告真实仓储 SQL 与 HTTP 耗时。
 
-AI 复核使用 `report-ai-review.v2`：索引只作导航，完整证据与公共分析信息按引用读取，固定源码只读。每批最多 32 条，读取页和索引页最多 64 KiB；不再按单条 256 KiB 或累计 16 MiB 原始证据直接拒绝。仍保留 10000 条、1 GiB 工作区、32 MiB 批输出和 7200 秒累计执行上限，可通过 `rvport.report-ai-review.*` 降低。累计执行预算跨 attempt 保留，已完成批通过协议、输入和配置摘要恢复。确定性资源超限携带结构化 diagnostics，不重试为 HANDLER_FAILED。
+结果评估的 AI 复核使用只读固定源码和 V2 执行器输入。可在根目录 `.env` 中设置以下参数。更新后重新创建 API 和 Worker，确保两端配置一致。通过 `GET /api/projects/{projectId}/reports/evaluation/readiness` 的 `inputBudget.limits` 核对生效值。独立增强扫描和 AI 迁移不使用这些分批参数。
+
+| 环境变量 | 默认值 | 作用 |
+|---|---|---|
+| `RVPORT_REPORT_AI_REVIEW_BATCHING_ENABLED` | `true` | 设为 `false` 时忽略条数和输入字节拆分阈值，每次任务尝试将全部可复核的 KB 发现送入同一个执行器。 |
+| `RVPORT_REPORT_AI_REVIEW_MAX_BATCH_ITEMS` | `32` | 每批最多 1 至 10000 条。 |
+| `RVPORT_REPORT_AI_REVIEW_MAX_BATCH_INPUT_BYTES` | `1048576` | 按 V2 投影后的实际 UTF-8 字节数拆批。设为 `0` 可关闭此软阈值。 |
+| `RVPORT_REPORT_AI_REVIEW_MAX_BATCH_OUTPUT_BYTES` | `268435456` | 单次执行器输出文件的字节上限，默认 256 MiB。关闭分批时对整个结果生效。必须大于 0 且小于工作区预算。 |
+
+开启分批时，条数或字节数任一超限就另起一批。单条证据超过软阈值时单独成批。举例来说，将每批条数设为 `64`、字节阈值设为 `0`，在输出预算允许时，218 条会分成 64、64、64、26 四批。同一任务重试时可复用输入和配置匹配且已通过校验的批次，全部成功后统一发布。
+
+两种模式均保留总条数和投影暂存限制，默认分别为 10000 条和 1 GiB。V2 增强结果需要保留原始发现，单批输入不能超过输出上限。输出文件超过上限时，任务以 `REPORT_AI_OUTPUT_LIMIT_EXCEEDED` 失败，诊断记录实际字节数和上限。关闭分批时不截断数据，也不自动切回分批。
 
 ## 本地验收与执行器
 

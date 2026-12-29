@@ -68,6 +68,15 @@ public final class ExecutorContainerCommandFactory {
     public static List<String> runCommand(String image, String containerName, Path workspace, Path hostWorkspace,
             Map<String,String> environment, Map<String,String> proxyVariables, ExecutorIsolationProperties isolation,
             Path outputHostPath, Path inputHostPath) {
+        return runCommand(image,containerName,workspace,hostWorkspace,environment,proxyVariables,
+                isolation,outputHostPath,inputHostPath,false);
+    }
+
+    static List<String> runCommand(String image,String containerName,Path workspace,Path hostWorkspace,
+            Map<String,String> environment,Map<String,String> proxyVariables,ExecutorIsolationProperties isolation,
+            Path outputHostPath,Path inputHostPath,boolean reportReview) {
+        if (reportReview && (inputHostPath!=null || outputHostPath!=null))
+            throw new IllegalArgumentException("REPORT_SOURCE_PATH_UNSAFE");
         List<String> command = new ArrayList<>();
         command.add("docker");
         command.add("run");
@@ -97,7 +106,7 @@ public final class ExecutorContainerCommandFactory {
         if (inputSource.contains(",") || inputSource.contains("\n") || inputSource.contains("\r"))
             throw new IllegalArgumentException("AI_MIGRATION_SOURCE_PATH_UNSAFE");
         for (String part : List.of("input", "baseline", "source", "output", ".prompt.txt")) {
-            boolean readOnly = !part.equals("source") && !part.equals("output");
+            boolean readOnly = !part.equals("output") && (reportReview || !part.equals("source"));
             command.add("--mount");
             String source;
             if (part.equals("output")) {

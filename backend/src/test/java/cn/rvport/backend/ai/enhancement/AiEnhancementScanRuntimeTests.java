@@ -43,9 +43,27 @@ class AiEnhancementScanRuntimeTests {
                 "https://skills.invalid/skills.git", "master", "/ws", null, "/ws-host", "/ws-host");
     }
 
+    @Test void reportPromptIsFinalAndAnOutputCannotHideFailure(@TempDir Path temp) throws Exception {
+        var runtime=runtimeWith(properties());
+        var ids=new AiEnhancementScanRuntime.UUIDs(taskId,runId,true);
+        when(containers.executeAttempt(eq(taskId),eq(temp),eq(temp),anyMap(),any(),any(),eq(attemptId),isNull(),
+                isNull(),isNull(),isNull(),eq(true))).thenReturn(new ExecutorContainerResult(0,false,"private","credential",""),
+                new ExecutorContainerResult(1,false,"","",""),new ExecutorContainerResult(0,true,"","",""));
+        Files.writeString(temp.resolve(".prompt.txt"),"secret filename");
+        var output=Files.createDirectory(temp.resolve("output")).resolve("scan-result-enhanced.json");
+        Files.writeString(output,"{\"schemaVersion\":\"2.0\"}");
+        assertThat(runtime.execute(temp,ids,context,ExecutorContainerService.CancellationToken.none(),null)).isEqualTo(output);
+        verify(context,never()).log(any(),contains("private"));
+        verify(context,never()).log(any(),contains("credential"));
+        assertThat(Files.readString(temp.resolve(".prompt.txt"))).contains("source-metadata.json","uncertain","Windows-1252",
+                "GB18030","BOM","只读").doesNotContain("secret filename");
+        for(int i=0;i<2;i++) assertThatThrownBy(()->runtime.execute(temp,ids,context,
+                ExecutorContainerService.CancellationToken.none(),null)).hasMessage("REPORT_AI_EXECUTION_FAILED");
+    }
+
     private void stubContainerWritesResult(Path workspace, String schemaVersion) throws IOException, InterruptedException {
         when(containers.executeAttempt(eq(taskId), any(Path.class), any(Path.class), anyMap(), any(), any(),
-                eq(attemptId), any(Path.class), any(), any(Path.class), any())).thenAnswer(invocation -> {
+                eq(attemptId), any(Path.class), any(), any(Path.class), any(), eq(false))).thenAnswer(invocation -> {
             capturedEnvironment = invocation.getArgument(3);
             Path ws = invocation.getArgument(1);
             Files.createDirectories(ws.resolve("output"));
@@ -68,6 +86,7 @@ class AiEnhancementScanRuntimeTests {
         var resultFile = runtime.execute(workspace, new AiEnhancementScanRuntime.UUIDs(taskId, runId), context,
                 ExecutorContainerService.CancellationToken.none(), null);
         assertThat(resultFile.getFileName().toString()).isEqualTo("scan-result-enhanced.json");
+        assertThat(Files.readString(workspace.resolve(".prompt.txt"))).doesNotContain("source-metadata");
         // 重载解析陷阱：6 参重载对前 6 参数类型兼容——verify 用全 any() 的 11 参形式强制选择，env 从 stub 的 invocation 捕获。
         assertThat(capturedEnvironment)
                 .containsEntry("AI_MIGRATION_SKILL_PATH", AiEnhancementScanRuntime.ENHANCE_SKILL_PATH)
@@ -103,6 +122,7 @@ class AiEnhancementScanRuntimeTests {
         var resultFile = runtime.execute(workspace, new AiEnhancementScanRuntime.UUIDs(taskId, runId), context,
                 ExecutorContainerService.CancellationToken.none(), null);
         assertThat(resultFile.getFileName().toString()).isEqualTo("scan-result-enhanced.json");
+        assertThat(Files.readString(workspace.resolve(".prompt.txt"))).doesNotContain("source-metadata");
     }
 
     @Test
@@ -119,7 +139,7 @@ class AiEnhancementScanRuntimeTests {
     void executeFailsWhenResultFileMissing(@TempDir Path temp) throws Exception {
         Path workspace = Files.createDirectory(temp.resolve("ws4"));
         when(containers.executeAttempt(eq(taskId), any(Path.class), any(Path.class), anyMap(), any(), any(),
-                eq(attemptId), any(Path.class), any(), any(Path.class), any()))
+                eq(attemptId), any(Path.class), any(), any(Path.class), any(), eq(false)))
                 .thenReturn(new ExecutorContainerResult(0, false, "DONE", "", "DONE"));
         var runtime = runtimeWith(properties());
         assertThatThrownBy(() -> runtime.execute(workspace, new AiEnhancementScanRuntime.UUIDs(taskId, runId), context,
@@ -144,7 +164,7 @@ class AiEnhancementScanRuntimeTests {
     void executePropagatesInterruptedException(@TempDir Path temp) throws Exception {
         Path workspace = Files.createDirectory(temp.resolve("ws6"));
         when(containers.executeAttempt(eq(taskId), any(Path.class), any(Path.class), anyMap(), any(), any(),
-                eq(attemptId), any(Path.class), any(), any(Path.class), any()))
+                eq(attemptId), any(Path.class), any(), any(Path.class), any(), eq(false)))
                 .thenThrow(new InterruptedException("interrupted"));
         var runtime = runtimeWith(properties());
         assertThatThrownBy(() -> runtime.execute(workspace, new AiEnhancementScanRuntime.UUIDs(taskId, runId), context,
@@ -166,7 +186,7 @@ class AiEnhancementScanRuntimeTests {
         // lineSink 的 parsed!=null 分支：喂 agent_end ndjson（PiEventStreamParser 命中）
         Path workspace = Files.createDirectory(temp.resolve("ws8"));
         when(containers.executeAttempt(eq(taskId), any(Path.class), any(Path.class), anyMap(), any(), any(),
-                eq(attemptId), any(Path.class), any(), any(Path.class), any())).thenAnswer(invocation -> {
+                eq(attemptId), any(Path.class), any(), any(Path.class), any(), eq(false))).thenAnswer(invocation -> {
             var sink = (java.util.function.Consumer) invocation.getArgument(8);
             if (sink != null) {
                 consumer_accept(sink);
@@ -181,6 +201,7 @@ class AiEnhancementScanRuntimeTests {
         var resultFile = runtime.execute(workspace, new AiEnhancementScanRuntime.UUIDs(taskId, runId), context,
                 ExecutorContainerService.CancellationToken.none(), null);
         assertThat(resultFile.getFileName().toString()).isEqualTo("scan-result-enhanced.json");
+        assertThat(Files.readString(workspace.resolve(".prompt.txt"))).doesNotContain("source-metadata");
     }
 
     @Test
@@ -189,7 +210,7 @@ class AiEnhancementScanRuntimeTests {
         // 伪造 lastFlushAt 走不到——改为喂 1 行然后跨 800ms 再喂 1 行（间隔 flush 生效，log 至少 2 次）。
         Path workspace = Files.createDirectory(temp.resolve("ws-blank"));
         when(containers.executeAttempt(eq(taskId), any(Path.class), any(Path.class), anyMap(), any(), any(),
-                eq(attemptId), any(Path.class), any(), any(Path.class), any())).thenAnswer(invocation -> {
+                eq(attemptId), any(Path.class), any(), any(Path.class), any(), eq(false))).thenAnswer(invocation -> {
             var sink = (java.util.function.Consumer) invocation.getArgument(8);
             if (sink != null) {
                 sink.accept(null);            // null 丢弃分支
@@ -235,7 +256,7 @@ class AiEnhancementScanRuntimeTests {
         // exit=0 但无产物 → OUTPUT_MISSING（不是 EXECUTOR_FAILED）——line 127 三元分支
         Path workspace = Files.createDirectory(temp.resolve("ws-missing"));
         when(containers.executeAttempt(eq(taskId), any(Path.class), any(Path.class), anyMap(), any(), any(),
-                eq(attemptId), any(Path.class), any(), any(Path.class), any()))
+                eq(attemptId), any(Path.class), any(), any(Path.class), any(), eq(false)))
                 .thenReturn(new ExecutorContainerResult(0, false, "DONE", "", "DONE"));
         var runtime = runtimeWith(properties());
         assertThatThrownBy(() -> runtime.execute(workspace, new AiEnhancementScanRuntime.UUIDs(taskId, runId), context,
@@ -252,8 +273,9 @@ class AiEnhancementScanRuntimeTests {
         var resultFile = runtime.execute(workspace, new AiEnhancementScanRuntime.UUIDs(taskId, runId), context,
                 ExecutorContainerService.CancellationToken.none(), null);
         assertThat(resultFile.getFileName().toString()).isEqualTo("scan-result-enhanced.json");
+        assertThat(Files.readString(workspace.resolve(".prompt.txt"))).doesNotContain("source-metadata");
         verify(containers).executeAttempt(eq(taskId), eq(workspace), eq(workspace.toAbsolutePath().normalize()),
-                anyMap(), any(), any(), eq(attemptId), any(Path.class), any(), any(Path.class), any());
+                anyMap(), any(), any(), eq(attemptId), any(Path.class), any(), any(Path.class), any(), eq(false));
     }
 
     @Test
@@ -262,7 +284,7 @@ class AiEnhancementScanRuntimeTests {
         // 必须截断进任务日志，且 LiveSink 定期 flush（20 行/800ms），不把百万级字符攒到 finally。
         Path workspace = Files.createDirectory(temp.resolve("ws9"));
         when(containers.executeAttempt(eq(taskId), any(Path.class), any(Path.class), anyMap(), any(), any(),
-                eq(attemptId), any(Path.class), any(), any(Path.class), any())).thenAnswer(invocation -> {
+                eq(attemptId), any(Path.class), any(), any(Path.class), any(), eq(false))).thenAnswer(invocation -> {
             var sink = (java.util.function.Consumer) invocation.getArgument(8);
             if (sink != null) {
                 // 2665 个巨型 message_update 事件（真实故障形态）+ 2 个巨型 tool_execution_end
@@ -281,6 +303,7 @@ class AiEnhancementScanRuntimeTests {
         var resultFile = runtime.execute(workspace, new AiEnhancementScanRuntime.UUIDs(taskId, runId), context,
                 ExecutorContainerService.CancellationToken.none(), null);
         assertThat(resultFile.getFileName().toString()).isEqualTo("scan-result-enhanced.json");
+        assertThat(Files.readString(workspace.resolve(".prompt.txt"))).doesNotContain("source-metadata");
         // 每次 flush ≤ 单行上限×批量行数：30 条截断行 → 全程缓冲不可能超过 maxLine×lines+ε
         var logged = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(context, atLeastOnce()).log(eq(cn.rvport.backend.task.TaskLogType.STDOUT), logged.capture());
